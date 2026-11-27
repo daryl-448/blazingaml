@@ -144,6 +144,7 @@ struct PatternInfo {
   CudaFn cuda;               // null in a build without CUDA
   bool cpu_sweep;            // the CPU driver is the sweep plan (SPEC v2 §7.1)
   bool cpu_reach;            // the CPU driver prunes by reachability when Params::reach_prune (SPEC v2 §8 S6)
+  bool cpu_slab_scc;         // the CPU driver filters by slab SCC when Params::slab_scc (SPEC v3 §5.3 H1)
   const char* family;        // "legacy" or "clean" (SPEC v3 §3.2); a profile mixes neither (E403)
   bool one_instance;         // at most one emit per trigger, at the root: may fill a count block (SPEC v3 R7)
 };

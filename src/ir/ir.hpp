@@ -135,6 +135,12 @@ struct Plan {
   std::string reach_target;    // the node every closing probe looks for (a trigger node)
   int reach_hops = 0;          // depth + 1: the first scan's node, then one hop per binding level
   Expr reach_lo;               // the window's inclusive lower bound
+  // Slab SCC filter (SPEC v3 §5.3 H1), planned for clean cycle patterns without a work limit:
+  // every emit closes a directed cycle from `slab_scc_start` to `slab_scc_target` in the window,
+  // so every vertex of the cycle has the same SCC label in the trigger's slab graph G_k.
+  bool slab_scc = false;
+  std::string slab_scc_start;   // trigger node that starts the cycle walk (V)
+  std::string slab_scc_target;  // trigger node every closing probe looks for (U)
   Opts opts;                   // the optimizations this plan was made with
   std::vector<std::string> notes;
 };

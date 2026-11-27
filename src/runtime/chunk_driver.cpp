@@ -4,6 +4,7 @@
 #include <chrono>
 #include <stdexcept>
 
+#include "blz/slab_scc.hpp"
 #include "runtime/clean_vstats.hpp"
 #include "runtime/fusion.hpp"
 
@@ -19,6 +20,10 @@ void add(CpuBlockTiming& a, const CpuBlockTiming& b) {
   a.loop_seconds += b.loop_seconds;
   a.sweep_seconds += b.sweep_seconds;
   a.saturated += b.saturated;
+  a.slab_triggers_filtered += b.slab_triggers_filtered;
+  a.slab_bindings_filtered += b.slab_bindings_filtered;
+  a.slab_built += b.slab_built;
+  a.slab_build_seconds += b.slab_build_seconds;
 }
 
 void add(CudaBlockTiming& a, const CudaBlockTiming& b) {
@@ -101,14 +106,16 @@ std::uint64_t ChunkDriver::row_buffer_bytes() const {
   return b;
 }
 
-std::uint64_t ChunkDriver::mine_part(const ProfileBlock& pb, BlockRun& r, const TriggerSel& part, std::uint32_t* out) {
+std::uint64_t ChunkDriver::mine_part(const ProfileBlock& pb, BlockRun& r, const TriggerSel& part, std::uint32_t* out,
+                                     SlabSccCache* slab_cache) {
   const BlockParams& p = r.params;
   switch (o_.backend) {
     case Backend::oracle:
       return part.sampled ? oracle_->mine(pb.block, p, part.eids, out)
                           : oracle_->mine(pb.block, p, part.first, part.last, out);
     case Backend::cpu: {
-      const CpuBlockTiming tm = mine_cpu(index_->view(), pb.patterns, p, prof_.visibility, part, o_.schedule, out);
+      const CpuBlockTiming tm =
+          mine_cpu(index_->view(), pb.patterns, p, prof_.visibility, part, o_.schedule, out, slab_cache);
       add(r.cpu, tm);
       return tm.saturated;
     }
@@ -140,12 +147,23 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
   std::unique_ptr<BlockStream> stream = sink.open({r.name, Cell::u32, rows, cols});
   r.whole = (o_.backend == Backend::cpu || o_.backend == Backend::hybrid) &&
             std::any_of(pb.patterns.begin(), pb.patterns.end(), [](const PatternInfo* pi) { return pi->cpu_sweep; });
+  // Share one SlabSccCache across all chunks of a slab-SCC-planned block on CPU (SPEC v3 §5.3 H1)
+  // so every slab touched by `sel` is built at most once; its build time is inside r.mine_seconds.
+  std::optional<SlabSccCache> slab_cache;
+  if (o_.backend == Backend::cpu && r.params.slab_scc && r.params.window > 0 && rows > 0 &&
+      std::any_of(pb.patterns.begin(), pb.patterns.end(), [](const PatternInfo* pi) { return pi->cpu_slab_scc; })) {
+    const auto ts0 = Clock::now();
+    const std::uint32_t lo_eid = std::uint32_t(sel.sampled ? sel.eids.front() : sel.first);
+    const std::uint32_t hi_eid = std::uint32_t(sel.sampled ? sel.eids.back() + 1u : sel.last);
+    slab_cache.emplace(index_->view(), r.params.window, lo_eid, hi_eid);
+    r.mine_seconds += since(ts0);
+  }
   const std::uint64_t part_rows = r.whole ? std::max<std::uint64_t>(rows, 1) : o_.chunk_rows;
   for (std::uint64_t a = 0; a < rows; a += part_rows) {
     const std::uint64_t b = a + std::min(part_rows, rows - a);
     std::uint32_t* buf = rows_buffer(0, (b - a) * cols);
     auto t0 = Clock::now();
-    std::uint64_t sat = mine_part(pb, r, slice(sel, a, b), buf);
+    std::uint64_t sat = mine_part(pb, r, slice(sel, a, b), buf, slab_cache ? &*slab_cache : nullptr);
     r.mine_seconds += since(t0);
     t0 = Clock::now();
     for (std::uint64_t c = a; c < b; c += o_.chunk_rows) {
@@ -154,6 +172,10 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
       sat = 0;  // a whole part's lost emits go with its first chunk
     }
     r.sink_seconds += since(t0);
+  }
+  if (slab_cache) {
+    r.cpu.slab_built += slab_cache->slabs_built();
+    r.cpu.slab_build_seconds += slab_cache->build_seconds();
   }
   const auto t1 = Clock::now();
   r.out = stream->finish();

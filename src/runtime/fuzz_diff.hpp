@@ -147,6 +147,9 @@ struct FuzzDiff {
   // Path hits of the optimised paths: the compared rows that each one computed (SPEC v3 §4.1 T2).
   std::uint64_t sweep_rows = 0;  // the CPU sweep drivers (SPEC v2 §7.1)
   std::uint64_t reach_rows = 0;  // reachability pruning (SPEC v2 §8 S6), on the CPU or the hybrid's CPU side
+  std::uint64_t slab_scc_rows = 0;               // slab SCC filter (SPEC v3 §5.3 H1), on CPU
+  std::uint64_t slab_scc_triggers_filtered = 0;  // non-loop triggers skipped at root (comp[V] != comp[U])
+  std::uint64_t slab_scc_bindings_filtered = 0;  // bindings skipped (comp[C] != comp[U])
   std::uint64_t fused_rows = 0;  // fused CUDA kernels (SPEC v2 §8 S7)
   std::array<std::uint64_t, 3> packed_rows{};  // --pack: rows copied at 1, 2 and 4 bytes per cell
   std::uint64_t light_triggers = 0, heavy_triggers = 0;            // cuda: triggers per kernel

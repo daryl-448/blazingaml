@@ -78,6 +78,7 @@ GeneratedFile emit_registry(const std::vector<ir::Pattern>& patterns, const std:
            ", &gen::" + p.name + "_cpu, &gen::" +
            p.name + "_work, BLZ_CUDA_FN(gen::" + p.name + "_cuda_bucket), BLZ_CUDA_FN(gen::" + p.name + "_cuda), " +
            (p.plan.sweep ? "true" : "false") + ", " + (p.plan.reach ? "true" : "false") + ", " +
+           (p.plan.slab_scc ? "true" : "false") + ", " +
            quoted(p.family == dsl::Family::clean ? "clean" : "legacy") + ", " + (p.one_instance ? "true" : "false") + "},");
   }
   w.close("};");

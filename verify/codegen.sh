@@ -159,7 +159,7 @@ def at(path):
 BLOCKS = {"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc", "lcyc", "tchain", "gs", "fan_oneway_out",
           "fan_total"}
 CONTRACTS = {"list", "prev_same", "range", "head_range", "distinct_first", "distinct_first_ts", "pair_exists",
-             "pair_latest", "search"}
+             "pair_latest", "search", "slab_scc"}
 def missing(name, build, r):
     """What a passing check's report does not show ran (SPEC v3 §4.4 item 6), or None."""
     if not r:
@@ -168,6 +168,8 @@ def missing(name, build, r):
         idle = sorted(c for c in CONTRACTS if not r["by_contract"].get(c, {}).get("checks"))
         if not r.get("search_nodes"):
             idle.append("search reaching a node besides the target")
+        if not r.get("slab_scc_filtered"):
+            idle.append("slab_scc filtering a trigger")
         return "no checks of " + ", ".join(idle) if idle else None
     parts = name.split("/")
     check, legacy = parts[1], parts[2].startswith("l2_legacy")
@@ -184,11 +186,12 @@ def missing(name, build, r):
     need = {"cuda": ["light_kernel_triggers", "heavy_kernel_triggers"],
             "cuda-fuse-pack": ["light_kernel_triggers", "heavy_kernel_triggers", "fused_rows"],
             "hybrid": ["hybrid_cpu_triggers", "hybrid_gpu_triggers"] + ["reach_pruned_rows"] * legacy}
-    need["cpu"] = ["sweep_rows"] * (build == "rel") + ["reach_pruned_rows"] * legacy
-    need["cpu-alone"] = ["sweep_rows"] + ["reach_pruned_rows"] * legacy
+    slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"] * (not legacy)
+    need["cpu"] = ["sweep_rows"] * (build == "rel") + ["reach_pruned_rows"] * legacy + slab
+    need["cpu-alone"] = ["sweep_rows"] + ["reach_pruned_rows"] * legacy + slab
     # Through the chunk driver (SPEC v3 H7): cpu runs dynamic without pruning, the hybrid sorted with
     # it; a sweep block on cpu or the hybrid is mined once and put in chunks (sweep_rows).
-    need["cpu-chunks"] = ["sweep_rows"]
+    need["cpu-chunks"] = ["sweep_rows"] + slab
     need["cuda-chunks"] = need["cuda"]
     need["cuda-fuse-pack-chunks"] = need["cuda-fuse-pack"]
     need["hybrid-chunks"] = need["hybrid"] + ["sweep_rows"]

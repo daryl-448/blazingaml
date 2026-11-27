@@ -180,6 +180,9 @@ struct GraphView {
   PCsrView pout, pin;
 };
 
+struct SlabSccCache;
+struct SlabSccStats;
+
 // A pattern's runtime parameters: its window span (seconds), taken from its block's config, and
 // the profile's visibility (SPEC v2 §6.1, D-22). Generated code turns the visibility into the
 // upper end of every range and probe once per trigger: eid <= e (stream) or ts <= t (timestamp).
@@ -191,6 +194,10 @@ struct Params {
   // Reachability pruning (SPEC v2 §8 S6, D-43): the OpenMP driver of a pattern planned for it runs
   // <pattern>_trigger_reach. The rows are the same either way; CUDA ignores it.
   bool reach_prune = false;
+  // Slab SCC filter (SPEC v3 §5.3 H1): on by default for clean tcyc on CPU; CUDA ignores it.
+  bool slab_scc = true;
+  SlabSccCache* slab_cache = nullptr;  // optional chunk-shared cache (host only)
+  SlabSccStats* slab_stats = nullptr;  // optional path-hit counters (host only)
 };
 
 // count_distinct / count_edges (SPEC §5.3): the number of distinct neighbours, or of edges, in

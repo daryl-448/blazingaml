@@ -36,6 +36,7 @@ add_executable(blz_unit_tests
   unit/test_coverage.cpp
   unit/test_sweep.cpp
   unit/test_reach.cpp
+  unit/test_slab_scc.cpp
   unit/test_fusion.cpp
   unit/test_clean.cpp
   unit/test_l3.cpp)

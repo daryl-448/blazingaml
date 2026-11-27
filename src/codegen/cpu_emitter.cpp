@@ -122,6 +122,12 @@ class CpuEmitter {
       w.line();
       w.line("#include \"blz/reach.hpp\"");
     }
+    if (p_.plan.slab_scc) {
+      w.line();
+      w.line("#include <algorithm>");
+      w.line("#include <optional>");
+      w.line("#include \"blz/slab_scc.hpp\"");
+    }
     w.line();
     w.line("namespace blz::gen {");
     w.line();
@@ -129,6 +135,12 @@ class CpuEmitter {
       reach_ = true;
       trigger_fn(w);
       reach_ = false;
+      w.line();
+    }
+    if (p_.plan.slab_scc) {
+      slab_scc_ = true;
+      trigger_fn(w);
+      slab_scc_ = false;
       w.line();
     }
     if (p_.work_limit) {
@@ -170,6 +182,48 @@ class CpuEmitter {
         w.line("RowSink sink = out.sink(e);");
         w.line(fn("trigger_reach") + "(g, p, e, sink, reach);");
         w.line("saturated += sink.saturated;");
+        w.close();
+        w.close();
+        w.line("out.saturated += saturated;");
+        w.line("return;");
+        w.close();
+      }
+      if (p_.plan.slab_scc) {
+        w.open("if (p.slab_scc && p.span > 0 && g.m > 0 && !triggers.empty()) {  // slab SCC filter (SPEC v3 §5.3 H1)");
+        w.line("std::optional<SlabSccCache> local_cache;");
+        w.line("SlabSccCache* cache = p.slab_cache;");
+        w.open("if (!cache) {");
+        w.line("const auto [lo_it, hi_it] = std::minmax_element(triggers.begin(), triggers.end());");
+        w.line("local_cache.emplace(g, p.span, *lo_it, *hi_it + 1u);");
+        w.line("cache = &*local_cache;");
+        w.close();
+        w.line("std::uint64_t trig_filt = 0, bind_filt = 0;");
+        w.open("for_each_slab_batch(*cache, triggers, [&](std::size_t b_lo, std::size_t b_hi, std::span<const std::uint32_t> group) {");
+        w.line("const std::int64_t gcount = std::int64_t(group.size());");
+        w.line("const auto& runs = cache->runs();");
+        w.line("#pragma omp parallel reduction(+ : saturated, trig_filt, bind_filt)");
+        w.open("{");
+        w.line("std::size_t cur_r = b_lo;");
+        w.line("const std::uint32_t* comp = cache->slot_labels(cur_r);");
+        w.line("#pragma omp for schedule(dynamic, chunk)");
+        w.open("for (std::int64_t i = 0; i < gcount; ++i) {");
+        w.line("const std::uint32_t e = group[std::size_t(i)];");
+        w.open("if (e < runs[cur_r].begin || e >= runs[cur_r].end) {");
+        w.line("cur_r = slab_run_of_range(runs, b_lo, b_hi, e);");
+        w.line("comp = cache->slot_labels(cur_r);");
+        w.close();
+        w.line("RowSink sink = out.sink(e);");
+        w.line(fn("trigger_slab") + "(g, p, e, sink, comp, trig_filt, bind_filt);");
+        w.line("saturated += sink.saturated;");
+        w.close();
+        w.close();
+        w.close("});");
+        w.open("if (p.slab_stats) {");
+        w.line("p.slab_stats->triggers_filtered += trig_filt;");
+        w.line("p.slab_stats->bindings_filtered += bind_filt;");
+        w.open("if (local_cache) {");
+        w.line("p.slab_stats->slabs_built += local_cache->slabs_built();");
+        w.line("p.slab_stats->build_seconds += local_cache->build_seconds();");
         w.close();
         w.close();
         w.line("out.saturated += saturated;");
@@ -755,6 +809,13 @@ class CpuEmitter {
       if (reach_)
         w.line("if (!reach.keep(" + L + ".nbr[" + j + "], " + L + ".ts[" + j + "])) continue;  // reach pruning: no walk to " +
                p_.plan.reach_target + " departs after this hop");
+      if (slab_scc_) {
+        w.open("if (slab_comp[" + L + ".nbr[" + j + "]] != scc_target) {  // slab SCC filter: node not in " +
+               p_.plan.slab_scc_target + "'s slab SCC");
+        w.line("++bind_filt;");
+        w.line("continue;");
+        w.close();
+      }
       if (used(o.edge) && s.latest_witness)  // SPEC v2 §8 S5: the neighbour's last edge in the same range
         w.line("const std::int64_t " + witness(o.edge) + " = " + pcsr(o.dir) + ".pair_latest(" + node(o.node) + ", " +
                L + ".nbr[" + j + "], " + lo_of(o.lo_incl) + ", " + hi_of(o.hi_incl) +
@@ -802,14 +863,27 @@ class CpuEmitter {
       w.line("template <class Sink>");
       w.open("inline void " + fn("trigger_reach") + "(const GraphView& g, const Params& p, std::uint32_t e, " + sink +
              ", ReachScratch& reach) {");
+    } else if (slab_scc_) {
+      w.line("// " + fn("trigger") + " with slab SCC filtering (SPEC v3 §5.3 H1): the same rows, CPU only.");
+      w.line("template <class Sink>");
+      w.open("inline void " + fn("trigger_slab") + "(const GraphView& g, const Params& p, std::uint32_t e, " + sink +
+             ", const std::uint32_t* slab_comp, std::uint64_t& trig_filt, std::uint64_t& bind_filt) {");
     } else {
       w.line("// One trigger's instances (SPEC §4.1): every emit adds to row e of block " + p_.block + ".");
       w.line("template <class Sink>");
       w.open("BLZ_HD inline void " + fn("trigger") + "(const GraphView& g, const Params& p, std::uint32_t e, " + sink +
              ") {");
     }
-    prologue(w, used(p_.src_var), used(p_.dst_var));
+    prologue(w, used(p_.src_var) || slab_scc_, used(p_.dst_var) || slab_scc_);
     for (const Expr& f : p_.trigger_filters) w.line("if (" + cx(f) + ") return;");
+    if (slab_scc_) {
+      w.line("// slab SCC root filter (SPEC v3 §5.3 H1): skip triggers whose endpoints differ in slab G_k");
+      w.line("const std::uint32_t scc_target = slab_comp[" + node(p_.plan.slab_scc_target) + "];");
+      w.open("if (slab_comp[" + node(p_.plan.slab_scc_start) + "] != scc_target) {");
+      w.line("++trig_filt;");
+      w.line("return;");
+      w.close();
+    }
     level(w, 0);
     w.close();
   }
@@ -859,7 +933,8 @@ class CpuEmitter {
   std::set<std::string> used_;
   bool has_emit_ = false;
   bool warp_ = false;
-  bool reach_ = false;  // writing <pattern>_trigger_reach (SPEC v2 §8 S6)
+  bool reach_ = false;     // writing <pattern>_trigger_reach (SPEC v2 §8 S6)
+  bool slab_scc_ = false;  // writing <pattern>_trigger_slab (SPEC v3 §5.3 H1)
 };
 
 }  // namespace

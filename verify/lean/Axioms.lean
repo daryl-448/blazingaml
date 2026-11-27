@@ -44,3 +44,11 @@ any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` 
 #print axioms Blz.Chunks.runBlock_flatten
 #print axioms Blz.Chunks.stream_hash
 #print axioms Blz.Chunks.runBlock_hash
+-- SlabScc: slab SCC filter for clean tcyc (H1)
+#print axioms Blz.SlabScc.cppFloorDiv_bounds
+#print axioms Blz.SlabScc.slab_contains_window
+#print axioms Blz.SlabScc.slab_contains_trigger
+#print axioms Blz.SlabScc.closed_walk_same_label
+#print axioms Blz.SlabScc.slab_scc_keeps_cycle
+#print axioms Blz.SlabScc.slab_scc_greedy_keeps_cycle
+#print axioms Blz.SlabScc.filter_rows_unchanged

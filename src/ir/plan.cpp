@@ -296,6 +296,45 @@ std::optional<std::string> chain_target(const Pattern& p) {
   return target;
 }
 
+// Whether p is a clean cycle pattern eligible for the slab SCC filter (SPEC v3 §5.3 H1):
+// clean family (open window (t - delta, t], timestamp visibility, loop-free index), no work_limit
+// (lcyc is excluded), every root check (if any) is an exists probe along start.out -> target in
+// the window, every level >= 1 binds via for_all out from the previous node (start at level 1) in
+// the window with no binding emit, and every check below root probes bind_var.out -> target in the
+// window. Then every emit closes a directed cycle through target -> start -> ... -> target inside
+// the trigger's slab graph G_k, so every vertex on the cycle shares target's SCC label.
+struct CycleEndpoints {
+  std::string start, target;
+};
+std::optional<CycleEndpoints> slab_scc_cycle(const Pattern& p) {
+  if (p.family != dsl::Family::clean || p.work_limit || p.levels.size() < 2) return std::nullopt;
+  const Stage& first_bind = *p.levels[1].binding;
+  if (first_bind.op != Op::for_all) return std::nullopt;
+  const std::string& start = first_bind.operands[0].node;
+  if (start != p.dst_var) return std::nullopt;
+  const std::string& target = p.src_var;
+  // Every root check must probe start.out -> target within the window (e.g. close_2).
+  for (const Stage& c : p.levels[0].checks) {
+    if (c.op != Op::exists || c.probe_node != target) return std::nullopt;
+    const Operand& q = c.operands[0];
+    if (q.node != start || q.dir != Dir::out || !window_lo(q)) return std::nullopt;
+  }
+  std::string prev_node = start;
+  for (std::size_t i = 1; i < p.levels.size(); ++i) {
+    const Stage& b = *p.levels[i].binding;
+    if (b.op != Op::for_all || b.latest_witness || b.emit) return std::nullopt;
+    const Operand& o = b.operands[0];
+    if (o.dir != Dir::out || o.node != prev_node || !window_lo(o)) return std::nullopt;
+    for (const Stage& c : p.levels[i].checks) {
+      if (c.op != Op::exists || c.probe_node != target) return std::nullopt;
+      const Operand& q = c.operands[0];
+      if (q.node != b.bind_var || q.dir != Dir::out || !window_lo(q)) return std::nullopt;
+    }
+    prev_node = b.bind_var;
+  }
+  return CycleEndpoints{start, target};
+}
+
 template <class F>
 void for_each_stage(Pattern& p, F&& f) {
   for (Level& lv : p.levels) {
@@ -400,6 +439,18 @@ void plan(Pattern& p, const Opts& opts) {
         to_string(pl.reach_lo) + ", t - 1], at most " + std::to_string(pl.reach_hops) +
         " hops) gives each node its latest departure time; " + o.node + " must depart at or after " + o.edge +
         "'s lower bound, and a binding whose node cannot depart after its hop's time is cut");
+  }
+
+  if (const auto cyc = slab_scc_cycle(p)) {
+    pl.slab_scc = true;
+    pl.slab_scc_start = cyc->start;
+    pl.slab_scc_target = cyc->target;
+    pl.notes.push_back(
+        "slab SCC filter (SPEC v3 §5.3 H1), CPU only, when Params::slab_scc: every emit closes a cycle " +
+        cyc->target + " -> " + cyc->start + " -> ... -> " + cyc->target +
+        " in (t - delta, t], which lies inside slab graph G_k = [(k - 1) * delta, (k + 1) * delta); skip a "
+        "trigger whose endpoints have different SCC labels and any binding whose node differs from " +
+        cyc->target + "'s label");
   }
 
   if (const Stage* s = sweep_stage(p)) {

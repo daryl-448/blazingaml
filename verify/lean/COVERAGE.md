@@ -53,6 +53,7 @@ theorem, and the last section names the executable check that verifies it on the
 | A sweep block mined once over the selection and put on its stream in chunks (D-79) | `run_block` when `r.whole` | `Chunks.runBlock_flatten` (any part size P ≥ 1) |
 | A chunk's rows as `slice(sel, a, b)`: a sub-range, or a sample's eids a … b − 1 | `slice` (src/runtime/triggers.cpp) | `Chunks.slice_eids` |
 | The block's FNV-1a continued across puts, not taken over the whole block | `BlockStream::put` (src/runtime/block_sink.cpp) | `Chunks.stream_hash`, `Chunks.runBlock_hash` |
+| Slab SCC root and binding filter for clean tcyc (H1) | `clean_tcyc_trigger_slab`, `clean_tcyc_cpu` (tests/snapshots/clean_tcyc_cpu.cpp), `include/blz/slab_scc.hpp` | `SlabScc.cppFloorDiv_bounds`, `SlabScc.slab_contains_window`, `SlabScc.slab_contains_trigger`, `SlabScc.closed_walk_same_label`, `SlabScc.slab_scc_keeps_cycle`, `SlabScc.slab_scc_greedy_keeps_cycle`, `SlabScc.filter_rows_unchanged` |
 
 ## Theorems
 
@@ -219,6 +220,36 @@ part (D-63's shape). That is H7's premise, "rows depend only on the trigger".
   buffers' reuse. L2's chunked runs and the unit tests (tests/unit/test_chunk_driver.cpp,
   test_block_sink.cpp) cover them.
 
+### SlabScc.lean: slab SCC filter for clean tcyc (H1)
+
+`clean_tcyc_trigger_slab` (tests/snapshots/clean_tcyc_cpu.cpp) and `include/blz/slab_scc.hpp` cut
+time into slabs of width δ using floor division `slab_floor_div(t, δ)`. Slab graph `G_k` holds every
+edge with `ts ∈ [(k - 1) * δ, (k + 1) * δ)`, equivalently `slab(ts) ∈ {k - 1, k}`. Per-run V-cert
+(`verify_slab_scc_cert`) checks label monotonicity `comp[dst] ≤ comp[src]` on every edge of `G_k`
+and aborts on failure. The generated trigger skips `U → V` when `comp[V] ≠ comp[U]` and skips every
+hop binding `c` when `comp[c] ≠ comp[U]`.
+
+- **`SlabScc.cppFloorDiv_bounds`**: `cppFloorDiv` (the C++ `slab_floor_div` formula `t / w - (t % w < 0)`)
+  satisfies `k * w ≤ t < (k + 1) * w` for every `t : Int` (positive, zero or negative) and `0 < w`.
+- **`SlabScc.slab_contains_window`** and **`SlabScc.slab_contains_trigger`**: for `0 < δ`, any edge
+  in `[t - δ, t]` (so `(t - δ, t]` and `t` itself) lies in `[(k - 1) * δ, (k + 1) * δ)` and has
+  `cppFloorDiv t' δ ∈ {k - 1, k}` where `k = cppFloorDiv t δ`.
+- **`SlabScc.closed_walk_same_label`**: under V-cert's `Mono E label` (`∀ e ∈ E, label e.dst ≤ label e.src`),
+  every vertex on a closed walk `U → V → ... → U` in `E` has `label x = label U`.
+- **`SlabScc.slab_scc_keeps_cycle`** and **`SlabScc.slab_scc_greedy_keeps_cycle`**: every clean R4
+  cycle witness (`Witness .le` and `greedy .le`) passes both the root check `label V = label U` and
+  every binding check `label c = label U`.
+- **`SlabScc.filter_rows_unchanged`**: filtering candidate instances by a predicate every valid
+  instance satisfies leaves emitted rows unchanged.
+- Generator: `slab_scc_cycle` (src/ir/plan.cpp), `CpuEmitter` (`slab_scc_`, src/codegen/cpu_emitter.cpp).
+- Generated functions: `clean_tcyc_trigger_slab`, `clean_tcyc_cpu`. Snapshot: tests/snapshots/clean_tcyc_cpu.cpp.
+- Contracts: `Mono` (checked on every run by `verify_slab_scc_cert`), `slab_edge_range` matching
+  `[(k - 1) * δ, (k + 1) * δ)` (checked by `blz index-contracts` contract `slab_scc` and `L3 arithmetic`),
+  and `hfirst` as in `EarliestWitness.lean`.
+- Out of the model: Tarjan's SCC producer (covered by per-run V-cert `verify_slab_scc_cert` and T4
+  `slab_scc`), the rolling-batch slab cache and OpenMP grouping (`SlabSccCache`, `for_each_slab_group`;
+  covered by L2 `cpu` and `cpu-chunks` and L3).
+
 ## Contracts and their executable checks
 
 | Lean hypothesis | What it says of the C++ | Executable check |
@@ -236,6 +267,8 @@ part (D-63's shape). That is H7's premise, "rows depend only on the trigger".
 | `hcols` (Chunks) | a block's row has `block_cols(params)` cells | the stream's own guard: `BlockStream::put` throws on a partial row, and fuzz-diff's chunked runs report a throw as a mismatch |
 | `hcells` (Chunks) | `fnv1a_cells` is byte-wise FNV-1a over the cells' bytes, from any value | the unit test "fnv1a_cells: equals FNV-1a over the bytes, from any start and with any split", and L2's chunked runs, which compare each stream's `fnv1a` with `fnv1a_bytes` over the oracle's rows |
 | `hk` (Chunks) | `chunk_rows` ≥ 1 | `ChunkDriver`'s constructor throws `--chunk-rows must be > 0`; a sweep block's part is max(rows, 1) |
+| `Mono` (SlabScc) | `comp[e.dst] <= comp[e.src]` on every edge `e` of slab graph `G_k` | V-cert: `verify_slab_scc_cert` runs on every built slab in every run and throws `SlabCertError` on any violation; also checked by `blz index-contracts` (`slab_scc`) and `tests/unit/test_slab_scc.cpp` |
+| `slabEdges` (SlabScc) | `build_slab_runs` + `slab_edge_range` produce `{ e : (k - 1) * δ <= ts[e] < (k + 1) * δ }` for every run `r` with `k = slab_floor_div(ts, δ)` | `blz index-contracts`, contract `slab_scc` (all canonical graphs of bound A and SMOKE, windows 1..t); `L3 arithmetic` in `tests/unit/test_l3.cpp` (negative and INT32_MIN/INT32_MAX timestamps, windows 1..INT32_MAX); `tests/unit/test_slab_scc.cpp` |
 
 ## Known gaps
 

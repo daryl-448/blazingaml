@@ -7,6 +7,7 @@ import Blz.Gs
 import Blz.Sweep
 import Blz.Prune
 import Blz.Chunks
+import Blz.SlabScc
 
 /-!
 # L1: the generated code's shortcuts against SPEC v3 §3.2's rules (T3), for all sizes
@@ -28,4 +29,6 @@ code. `verify/algorithms.sh` builds this library from scratch and fails if any t
 - `Prune`: reachability pruning never cuts a cycle; legacy strict order only.
 - `Chunks`: the chunk driver's range mining (H7): a selection mined in chunks gives the whole
   selection's rows and hash.
+- `SlabScc`: slab SCC filter for clean tcyc (H1): floor-division slab containment (negative t
+  included), one label on a closed walk under monotone labels (V-cert), and unchanged rows.
 -/

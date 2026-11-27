@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "blz/reach.hpp"
+#include "blz/slab_scc.hpp"
 
 namespace blz {
 
@@ -20,6 +21,7 @@ const char* contract_name(Contract c) {
     case Contract::pair_exists: return "pair_exists";
     case Contract::pair_latest: return "pair_latest";
     case Contract::search: return "search";
+    case Contract::slab_scc: return "slab_scc";
   }
   return "?";
 }
@@ -261,6 +263,81 @@ struct Direction {
         }
     }
   }
+
+  // slab_scc (SPEC v3 §5.3 H1): slab run partition, eid ranges against [(k - 1)*delta, (k + 1)*delta),
+  // label monotonicity (V-cert) and exact SCC agreement on every non-loop slab edge, for windows 1..t.
+  void check_slab_scc(const GraphView& v, std::int32_t windows) {
+    const std::uint32_t n = g.n;
+    const std::uint32_t m = std::uint32_t(g.src.size());
+    SlabSccScratch scratch(n);
+    std::vector<std::uint32_t> comp;
+    std::uint32_t prev_lo = 0, prev_hi = 0;
+    std::vector<std::uint8_t> reach(std::size_t(n) * n);
+    for (std::int32_t delta = 1; delta <= windows; ++delta) {
+      const std::vector<SlabRun> runs = build_slab_runs(v, delta);
+      std::string err;
+      std::uint32_t cursor = 0;
+      for (std::size_t r = 0; r < runs.size() && err.empty(); ++r) {
+        if (runs[r].begin != cursor || runs[r].begin >= runs[r].end || runs[r].end > m)
+          err = "delta " + std::to_string(delta) + ": bad run " + std::to_string(r);
+        else if (r > 0 && runs[r].id <= runs[r - 1].id)
+          err = "delta " + std::to_string(delta) + ": non-increasing slab id at run " + std::to_string(r);
+        for (std::uint32_t e = runs[r].begin; e < runs[r].end && err.empty(); ++e) {
+          const std::int64_t want_k = slab_floor_div(g.ts[e], delta);
+          if (want_k != runs[r].id || slab_run_of(runs, e) != r)
+            err = "delta " + std::to_string(delta) + ": eid " + std::to_string(e) + " mapped to wrong run";
+        }
+        cursor = runs[r].end;
+      }
+      if (err.empty() && cursor != m) err = "delta " + std::to_string(delta) + ": runs end at " + std::to_string(cursor);
+      for (std::size_t r = 0; r < runs.size() && err.empty(); ++r) {
+        const auto [e_lo, e_hi] = slab_edge_range(runs, r);
+        const std::int64_t k = runs[r].id;
+        const std::int64_t ts_lo = (k - 1) * std::int64_t(delta), ts_hi = (k + 1) * std::int64_t(delta);
+        for (std::uint32_t e = 0; e < m && err.empty(); ++e) {
+          const bool in_range = e >= e_lo && e < e_hi;
+          const bool in_ts = std::int64_t(g.ts[e]) >= ts_lo && std::int64_t(g.ts[e]) < ts_hi;
+          if (in_range != in_ts)
+            err = "delta " + std::to_string(delta) + ", slab " + std::to_string(k) + ": eid " + std::to_string(e) +
+                  " range [" + std::to_string(e_lo) + "," + std::to_string(e_hi) + ") disagrees with ts [" +
+                  std::to_string(ts_lo) + "," + std::to_string(ts_hi) + ")";
+        }
+        if (!err.empty()) break;
+        try {
+          scratch.build(v, e_lo, e_hi, k, comp, prev_lo, prev_hi);
+        } catch (const SlabCertError& ex) {
+          err = ex.what();
+          break;
+        }
+        // Transitive closure of non-loop edges in [e_lo, e_hi) (n <= 5 at L2 bounds).
+        std::fill(reach.begin(), reach.end(), std::uint8_t(0));
+        for (std::uint32_t x = 0; x < n; ++x) reach[std::size_t(x) * n + x] = 1;
+        for (std::uint32_t e = e_lo; e < e_hi; ++e)
+          if (g.src[e] != g.dst[e]) reach[std::size_t(g.src[e]) * n + g.dst[e]] = 1;
+        for (std::uint32_t mid = 0; mid < n; ++mid)
+          for (std::uint32_t a = 0; a < n; ++a)
+            if (reach[std::size_t(a) * n + mid])
+              for (std::uint32_t b = 0; b < n; ++b)
+                if (reach[std::size_t(mid) * n + b]) reach[std::size_t(a) * n + b] = 1;
+        for (std::uint32_t e = e_lo; e < e_hi && err.empty(); ++e) {
+          const std::uint32_t u = g.src[e], w = g.dst[e];
+          if (comp[w] > comp[u])
+            err = "delta " + std::to_string(delta) + ", slab " + std::to_string(k) + ": monotonicity failed at eid " +
+                  std::to_string(e);
+          if (u != w) {
+            const bool same_scc = reach[std::size_t(u) * n + w] && reach[std::size_t(w) * n + u];
+            if ((comp[u] == comp[w]) != same_scc)
+              err = "delta " + std::to_string(delta) + ", slab " + std::to_string(k) + ": edge " + std::to_string(e) +
+                    " (" + std::to_string(u) + "->" + std::to_string(w) + ") comp eq " +
+                    std::to_string(comp[u] == comp[w]) + ", want same_scc " + std::to_string(same_scc);
+          }
+        }
+        for (std::uint32_t e = runs[r].begin; e < runs[r].end && err.empty(); ++e)
+          if (g.src[e] != g.dst[e] && comp[g.src[e]] != comp[g.dst[e]]) ++res.slab_scc_filtered;
+      }
+      count(Contract::slab_scc, err.empty(), [&] { return err; });
+    }
+  }
 };
 
 std::string Direction::where() const {
@@ -281,7 +358,10 @@ void check_index_contracts(const EdgeList& g, std::uint64_t id, SelfLoops mode, 
     for (std::uint32_t e = 0; e < g.src.size(); ++e)
       if (mode == SelfLoops::keep || g.src[e] != g.dst[e]) d.list[out ? g.src[e] : g.dst[e]].push_back(e);
     d.check();
-    if (!out) d.check_search(windows);
+    if (!out) {
+      d.check_search(windows);
+      d.check_slab_scc(v, windows);
+    }
   }
   if (!had && !res.first.empty()) res.first_graph = id;
 }
@@ -301,6 +381,7 @@ IndexContracts check_index_contracts(const ExhaustiveGraphs& gs) {
           check_index_contracts(g, std::uint64_t(i), mode, gs.bound().t, one);
         ++mine.graphs;
         mine.search_nodes += one.search_nodes;
+        mine.slab_scc_filtered += one.slab_scc_filtered;
         for (std::size_t c = 0; c < kContracts; ++c) {
           mine.checks[c] += one.checks[c];
           mine.violations[c] += one.violations[c];
@@ -317,6 +398,7 @@ IndexContracts check_index_contracts(const ExhaustiveGraphs& gs) {
     {
       res.graphs += mine.graphs;
       res.search_nodes += mine.search_nodes;
+      res.slab_scc_filtered += mine.slab_scc_filtered;
       for (std::size_t c = 0; c < kContracts; ++c) {
         res.checks[c] += mine.checks[c];
         res.violations[c] += mine.violations[c];

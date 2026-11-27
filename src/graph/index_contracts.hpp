@@ -34,8 +34,14 @@ enum class Contract {
   // root_kept, bindings_kept and greedy_bindings_kept say pruning must keep. One check per search,
   // on the in-lists, with one ReachScratch per graph and mode, as the driver keeps one per thread.
   search,
+  // Slab SCC filter (include/blz/slab_scc.hpp, SPEC v3 §5.3 H1): slab_floor_div, build_slab_runs,
+  // slab_edge_range, slab_run_of, and SlabSccScratch::build + V-cert on every window 1..t: runs
+  // partition [0, m) by floor(ts / delta), slab_edge_range equals [(k - 1) * delta, (k + 1) * delta)
+  // exactly, labels are monotone on every slab edge, and comp[u] == comp[v] iff u and v are mutually
+  // reachable in the slab graph (on every non-loop slab edge).
+  slab_scc,
 };
-inline constexpr std::size_t kContracts = 9;
+inline constexpr std::size_t kContracts = 10;
 const char* contract_name(Contract c);
 
 struct IndexContracts {
@@ -43,6 +49,7 @@ struct IndexContracts {
   std::array<std::uint64_t, kContracts> checks{};      // queries compared, per contract
   std::array<std::uint64_t, kContracts> violations{};  // of them, answers that differ
   std::uint64_t search_nodes = 0;  // path hit of `search`: the nodes besides the target that ldJ reaches, summed
+  std::uint64_t slab_scc_filtered = 0;  // path hit of `slab_scc`: non-loop triggers with comp[V] != comp[U]
   // The first violation of the graph with the smallest index, in the code's terms.
   std::uint64_t first_graph = UINT64_MAX;
   std::string first;

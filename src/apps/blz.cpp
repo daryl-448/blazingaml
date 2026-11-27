@@ -1467,7 +1467,10 @@ nlohmann::json path_hits(const blz::FuzzHits& h, std::span<const std::uint64_t> 
 nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backend, bool fuse, bool pack) {
   const auto n = [](std::uint64_t x) { return std::to_string(x); };
   std::string line;
-  if (backend == "cpu") line = "sweep rows " + n(d.sweep_rows) + ", reach-pruned rows " + n(d.reach_rows);
+  if (backend == "cpu")
+    line = "sweep rows " + n(d.sweep_rows) + ", reach-pruned rows " + n(d.reach_rows) + ", slab-scc rows " +
+           n(d.slab_scc_rows) + " (filtered " + n(d.slab_scc_triggers_filtered) + " triggers, " +
+           n(d.slab_scc_bindings_filtered) + " bindings)";
   else {
     line = "light-kernel triggers " + n(d.light_triggers) + ", heavy-kernel triggers " + n(d.heavy_triggers);
     if (fuse) line += ", fused rows " + n(d.fused_rows);
@@ -1475,11 +1478,14 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
       line += ", packed rows at 1/2/4 bytes " + n(d.packed_rows[0]) + "/" + n(d.packed_rows[1]) + "/" + n(d.packed_rows[2]);
     if (backend == "hybrid")
       line += ", CPU-side triggers " + n(d.hybrid_cpu_triggers) + " (reach-pruned rows " + n(d.reach_rows) +
-              "), GPU-side triggers " + n(d.hybrid_gpu_triggers);
+              ", slab-scc rows " + n(d.slab_scc_rows) + "), GPU-side triggers " + n(d.hybrid_gpu_triggers);
   }
   std::printf("  optimised paths: %s\n", line.c_str());
   return {{"sweep_rows", d.sweep_rows},
           {"reach_pruned_rows", d.reach_rows},
+          {"slab_scc_rows", d.slab_scc_rows},
+          {"slab_scc_triggers_filtered", d.slab_scc_triggers_filtered},
+          {"slab_scc_bindings_filtered", d.slab_scc_bindings_filtered},
           {"fused_rows", d.fused_rows},
           {"packed_rows_by_width", {{"1", d.packed_rows[0]}, {"2", d.packed_rows[1]}, {"4", d.packed_rows[2]}}},
           {"light_kernel_triggers", d.light_triggers},
@@ -1735,12 +1741,13 @@ int index_contracts(const std::string& bound_opt, const std::string& report, con
   }
   std::printf("index-contracts, bound %s, self-loops kept and dropped, out- and in-lists: %llu graphs, %llu queries, "
               "%llu violations (%.1f s, %d threads)\n  queries: %s\n  search: ldJ reached %llu nodes besides the "
-              "target\n",
+              "target\n  slab_scc: %llu triggers filtered\n",
               blz::bound_name(gs.bound()).c_str(), (unsigned long long)r.graphs, (unsigned long long)checks,
               (unsigned long long)bad, seconds, omp_get_max_threads(), line.c_str(),
-              (unsigned long long)r.search_nodes);
+              (unsigned long long)r.search_nodes, (unsigned long long)r.slab_scc_filtered);
   nlohmann::json res = {{"bound", blz::bound_name(gs.bound())}, {"graphs", r.graphs}, {"queries", checks},
                         {"violations", bad}, {"by_contract", by}, {"search_nodes", r.search_nodes},
+                        {"slab_scc_filtered", r.slab_scc_filtered},
                         {"seconds", seconds}, {"threads", omp_get_max_threads()}, {"git", git_info()}};
   if (bad) {
     std::printf("  first violation: %s\n", r.first.c_str());
@@ -2055,6 +2062,11 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
         jb[r.name] = {{"seconds", bs},       {"mine_seconds", r.mine_seconds}, {"sink_seconds", r.sink_seconds},
                       {"output_fnv1a", r.out.fnv1a}, {"rows", r.out.rows}, {"chunks", r.out.chunks},
                       {"instances", r.out.instances}, {"saturated", r.out.saturated}, {"whole", r.whole}};
+        if (r.cpu.slab_built > 0 || r.cpu.slab_triggers_filtered > 0)
+          jb[r.name]["slab_scc"] = {{"slabs_built", r.cpu.slab_built},
+                                    {"build_seconds", r.cpu.slab_build_seconds},
+                                    {"triggers_filtered", r.cpu.slab_triggers_filtered},
+                                    {"bindings_filtered", r.cpu.slab_bindings_filtered}};
         if (r.fusion) jb[r.name]["fused"] = r.fusion->name;  // `mine_seconds` is the fusion's
         if (r.out.rows != sel.rows()) ++rep_errors;
         char buf[160];

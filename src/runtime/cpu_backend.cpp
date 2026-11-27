@@ -6,6 +6,7 @@
 #include <numeric>
 #include <stdexcept>
 
+#include "blz/slab_scc.hpp"
 #include "runtime/registration.hpp"
 
 namespace blz {
@@ -68,12 +69,15 @@ int compiled_k_max() {
 }
 
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                        Visibility vis, const TriggerSel& sel, Schedule schedule, std::uint32_t* out) {
+                        Visibility vis, const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
+                        SlabSccCache* slab_cache) {
   if (pats.empty()) throw std::runtime_error("mine_cpu: no pattern to run");
   if (sel.first > sel.last || sel.last > g.m) throw std::invalid_argument("mine_cpu: bad trigger range");
   for (std::uint32_t e : sel.eids)
     if (e < sel.first || e >= sel.last) throw std::invalid_argument("mine_cpu: sample eid outside its range");
-  const Params params{p.window, vis == Visibility::timestamp, p.work_limit, p.reach_prune};
+  SlabSccStats slab_stats;
+  const Params params{p.window, vis == Visibility::timestamp, p.work_limit, p.reach_prune, p.slab_scc, slab_cache,
+                      &slab_stats};
   BlockOut bo{out, sel.first, p.bins.data(), block_cols(p), p.bins.empty(), 0,
               sel.sampled ? sel.eids.data() : nullptr, sel.sampled ? sel.eids.size() : 0, sel.last};
   CpuBlockTiming timing;
@@ -114,6 +118,10 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
     if (pat->cpu_sweep) timing.sweep_seconds += since(t1);
   }
   timing.saturated = bo.saturated;
+  timing.slab_triggers_filtered = slab_stats.triggers_filtered;
+  timing.slab_bindings_filtered = slab_stats.bindings_filtered;
+  timing.slab_built = slab_stats.slabs_built;
+  timing.slab_build_seconds = slab_stats.build_seconds;
   return timing;
 }
 

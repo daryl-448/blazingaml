@@ -164,6 +164,7 @@ void reference_rows(const ProfileOracle* oracle, const GraphIndex& index, const 
   all.last = m;
   BlockParams q = p;
   q.reach_prune = false;
+  q.slab_scc = false;
   mine_cpu(index.view(), pb.patterns, q, prof.visibility, all, Schedule::dynamic, out);
 }
 
@@ -346,6 +347,9 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.vstats_sides += b.vstats_sides;
   a.sweep_rows += b.sweep_rows;
   a.reach_rows += b.reach_rows;
+  a.slab_scc_rows += b.slab_scc_rows;
+  a.slab_scc_triggers_filtered += b.slab_scc_triggers_filtered;
+  a.slab_scc_bindings_filtered += b.slab_scc_bindings_filtered;
   a.fused_rows += b.fused_rows;
   for (std::size_t i = 0; i < a.packed_rows.size(); ++i) a.packed_rows[i] += b.packed_rows[i];
   a.light_triggers += b.light_triggers;
@@ -465,21 +469,31 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
       std::vector<std::uint32_t> want(m * nb, 0);
       const std::uint64_t stop = stop_eid([&] { reference_rows(oracle ? &*oracle : nullptr, index, pb, p, prof, m, want.data()); });
       r.reference(b, stop, want, nb);
-      // A block with a pattern planned for reachability pruning (SPEC v2 §8 S6) runs both ways.
-      const bool reach = has(pb, &PatternInfo::cpu_reach), sweep = has(pb, &PatternInfo::cpu_sweep);
-      for (int k = 0; k < (reach ? 4 : 2); ++k) {
+      // A block with a pattern planned for reachability pruning (SPEC v2 §8 S6) or slab SCC
+      // filtering (SPEC v3 §5.3 H1) runs both ways (plain and filtered) on both schedules.
+      const bool reach = has(pb, &PatternInfo::cpu_reach), slab = has(pb, &PatternInfo::cpu_slab_scc),
+                 sweep = has(pb, &PatternInfo::cpu_sweep);
+      for (int k = 0; k < (reach || slab ? 4 : 2); ++k) {
         if (k == 0 && run.ref == Reference::cpu) continue;  // the reference itself
         const Schedule s = k % 2 == 0 ? Schedule::dynamic : Schedule::sorted;
         BlockParams q = p;
-        q.reach_prune = k >= 2;
-        const std::string path = std::string("cpu ") + schedule_name(s) + (q.reach_prune ? " reach" : "");
+        q.reach_prune = reach && k >= 2;
+        q.slab_scc = slab && k >= 2;
+        const std::string path = std::string("cpu ") + schedule_name(s) + (q.reach_prune ? " reach" : "") +
+                                 (q.slab_scc ? " slab_scc" : "");
         std::vector<std::uint32_t> got(m * nb, 0);
+        CpuBlockTiming tm;
         const std::uint64_t got_stop =
-            stop_eid([&] { mine_cpu(index.view(), pb.patterns, q, prof.visibility, all, s, got.data()); });
+            stop_eid([&] { tm = mine_cpu(index.view(), pb.patterns, q, prof.visibility, all, s, got.data()); });
         if (r.stops(b, path, w, got_stop, stop)) continue;
         r.rows(b, path, w, got, want, nb);
         if (sweep) r.d.sweep_rows += m;
         if (q.reach_prune) r.d.reach_rows += m;
+        if (q.slab_scc) {
+          r.d.slab_scc_rows += m;
+          r.d.slab_scc_triggers_filtered += tm.slab_triggers_filtered;
+          r.d.slab_scc_bindings_filtered += tm.slab_bindings_filtered;
+        }
       }
       if (const PatternInfo* g = sg_gather_of(pb); g && oracle) {
         std::vector<std::uint32_t> want_g(m * nb, 0), got_g(m * nb, 0);
@@ -621,6 +635,11 @@ FuzzDiff fuzz_diff_hybrid(const Profile& prof, const DiffSource& src, std::span<
               r.d.hybrid_gpu_triggers += ht.gpu_triggers;
               t = ht.gpu;
               if (has(pb, &PatternInfo::cpu_reach)) r.d.reach_rows += ht.cpu_triggers;
+              if (has(pb, &PatternInfo::cpu_slab_scc)) {
+                r.d.slab_scc_rows += ht.cpu_triggers;
+                r.d.slab_scc_triggers_filtered += ht.cpu.slab_triggers_filtered;
+                r.d.slab_scc_bindings_filtered += ht.cpu.slab_bindings_filtered;
+              }
             } else {
               packed(t);
             }
@@ -811,12 +830,22 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
       }
       if (d.options().pack) r.d.packed_rows[br.cuda.d2h_width == 1 ? 0 : br.cuda.d2h_width == 2 ? 1 : 2] += n;
     }
+    if (d.options().backend == Backend::cpu && has(pb, &PatternInfo::cpu_slab_scc) && br.params.slab_scc) {
+      r.d.slab_scc_rows += n;
+      r.d.slab_scc_triggers_filtered += br.cpu.slab_triggers_filtered;
+      r.d.slab_scc_bindings_filtered += br.cpu.slab_bindings_filtered;
+    }
     if (d.options().backend == Backend::hybrid) {
       r.d.hybrid_cpu_triggers += br.hybrid.cpu_triggers;
       r.d.hybrid_gpu_triggers += br.hybrid.gpu_triggers;
       r.d.light_triggers += br.hybrid.gpu.light;
       r.d.heavy_triggers += br.hybrid.gpu.heavy;
       if (has(pb, &PatternInfo::cpu_reach)) r.d.reach_rows += br.hybrid.cpu_triggers;
+      if (has(pb, &PatternInfo::cpu_slab_scc)) {
+        r.d.slab_scc_rows += br.hybrid.cpu_triggers;
+        r.d.slab_scc_triggers_filtered += br.hybrid.cpu.slab_triggers_filtered;
+        r.d.slab_scc_bindings_filtered += br.hybrid.cpu.slab_bindings_filtered;
+      }
     }
   }
   if (sel.sampled) ++r.d.sampled_runs;

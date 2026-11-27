@@ -36,6 +36,10 @@ struct CpuBlockTiming {
   double loop_seconds = 0;      // the drivers' trigger loops
   double sweep_seconds = 0;     // the part of loop_seconds spent in sweep drivers (SPEC v2 §7.1)
   std::uint64_t saturated = 0;
+  std::uint64_t slab_triggers_filtered = 0;  // SPEC v3 §5.3 H1 path-hit counters
+  std::uint64_t slab_bindings_filtered = 0;
+  std::uint64_t slab_built = 0;
+  double slab_build_seconds = 0;
 };
 
 // Mines one block with the patterns `pats` (a profile's list for the block, SPEC v2 §3.1; their
@@ -45,7 +49,8 @@ struct CpuBlockTiming {
 // thread count. Throws if `pats` is empty. A pattern planned as a sweep (SPEC v2 §7.1) ignores
 // `schedule`: it walks every list entry, so its cost does not shrink with a trigger sample.
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                        Visibility vis, const TriggerSel& sel, Schedule schedule, std::uint32_t* out);
+                        Visibility vis, const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
+                        SlabSccCache* slab_cache = nullptr);
 
 // The v1 form: block b with every registered pattern of the block, triggers [first, last),
 // stream visibility.

@@ -165,6 +165,7 @@ level 0 (root)
                     emit 10 (min 2)
                     // probe P-CSR C8.out for U: two binary searches; c10 = the earliest witness in range
                     // c10 in C8.out: ts >= max(t - delta_cyc + 1, h8.t), visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
-plan depth 8 work hop_1 split hop_1
+plan depth 8 work hop_1 split hop_1 slab_scc U
   // work estimate (sorted schedule, CUDA bucketing): the window size of hop_1.h1 (V.out), two binary searches
   // CUDA heavy kernel: root checks close_2 on lane 0; the lanes stride over the scan of hop_1 and each runs every stage nested in its own bindings; lane bin counts are summed across the warp
+  // slab SCC filter (SPEC v3 §5.3 H1), CPU only, when Params::slab_scc: every emit closes a cycle U -> V -> ... -> U in (t - delta, t], which lies inside slab graph G_k = [(k - 1) * delta, (k + 1) * delta); skip a trigger whose endpoints have different SCC labels and any binding whose node differs from U's label

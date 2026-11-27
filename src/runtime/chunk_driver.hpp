@@ -92,7 +92,8 @@ class ChunkDriver {
   std::vector<BlockRun> run_fused(const CudaUnit& unit, const TriggerSel& sel, BlockSink& sink);
   BlockRun run_vstats(const TriggerSel& sel, BlockSink& sink);
   // Block pb's rows of `part` into out (part.rows() rows); returns the lost emits.
-  std::uint64_t mine_part(const ProfileBlock& pb, BlockRun& r, const TriggerSel& part, std::uint32_t* out);
+  std::uint64_t mine_part(const ProfileBlock& pb, BlockRun& r, const TriggerSel& part, std::uint32_t* out,
+                          SlabSccCache* slab_cache = nullptr);
   // Row buffer `slot`, at least `cells` cells: pinned for cuda and hybrid, zeroed host memory otherwise
   // (the cpu backend and the oracle add into their rows). Kept for later chunks and runs.
   std::uint32_t* rows_buffer(std::size_t slot, std::uint64_t cells);

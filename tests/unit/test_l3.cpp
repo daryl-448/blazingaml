@@ -32,6 +32,7 @@
 #include <string>
 #include <vector>
 
+#include "blz/slab_scc.hpp"
 #include "graph/index.hpp"
 #include "oracle/profile_oracle.hpp"
 #include "runtime/cpu_backend.hpp"
@@ -361,6 +362,7 @@ const std::vector<Profile>& profiles() {
 // generators' tags.
 struct Hits {
   std::uint64_t row_checks = 0, limited = 0, reach = 0, sweep = 0, fused = 0, light = 0, heavy = 0;
+  std::uint64_t slab_scc = 0, slab_trig_filt = 0, slab_bind_filt = 0;
   std::uint64_t hybrid_cpu = 0, hybrid_gpu = 0, vstats_sides = 0;
   std::array<std::uint64_t, 3> packed{};
   std::array<std::uint64_t, kAllBlocks.size()> nonzero{};
@@ -369,6 +371,8 @@ struct Hits {
   void add(const FuzzDiff& d) {
     row_checks += d.row_checks;
     reach += d.reach_rows, sweep += d.sweep_rows, fused += d.fused_rows;
+    slab_scc += d.slab_scc_rows, slab_trig_filt += d.slab_scc_triggers_filtered,
+        slab_bind_filt += d.slab_scc_bindings_filtered;
     light += d.light_triggers, heavy += d.heavy_triggers;
     hybrid_cpu += d.hybrid_cpu_triggers, hybrid_gpu += d.hybrid_gpu_triggers;
     vstats_sides += d.vstats_sides;
@@ -384,9 +388,11 @@ struct Hits {
   }
   void print() const {
     std::printf(
-        "  hits: %llu rows, %llu limited, reach %llu, sweep %llu, fused %llu, packed %llu/%llu/%llu, "
+        "  hits: %llu rows, %llu limited, reach %llu, slab_scc %llu (filtered %llu triggers, %llu bindings), "
+        "sweep %llu, fused %llu, packed %llu/%llu/%llu, "
         "light %llu, heavy %llu, hybrid cpu %llu gpu %llu, vstats sides %llu\n",
         (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)reach,
+        (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
         (unsigned long long)sweep, (unsigned long long)fused, (unsigned long long)packed[0],
         (unsigned long long)packed[1], (unsigned long long)packed[2], (unsigned long long)light,
         (unsigned long long)heavy, (unsigned long long)hybrid_cpu, (unsigned long long)hybrid_gpu,
@@ -945,11 +951,35 @@ TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk si
 
 TEST_CASE("L3 arithmetic: timestamps at the int32 limits and windows from 1 to INT32_MAX", "[l3]") {
   Hits hits;
-  check(60, [&] { diff_property(*cases(extremes), hits); });
+  check(60, [&] {
+    const Case c = *cases(extremes);
+    // Check slab floor-division and interval containment at extreme and negative int32 timestamps.
+    const GraphIndex idx(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
+    const GraphView& gv = idx.view();
+    for (const std::int32_t w : c.windows) {
+      const std::vector<SlabRun> runs = build_slab_runs(gv, w);
+      for (std::size_t r = 0; r < runs.size(); ++r) {
+        const std::int64_t k = runs[r].id;
+        for (std::uint32_t e = runs[r].begin; e < runs[r].end; ++e) {
+          const std::int64_t t = std::int64_t(gv.ts[e]);
+          RC_ASSERT(k * std::int64_t(w) <= t);
+          RC_ASSERT(t < (k + 1) * std::int64_t(w));
+        }
+        const auto [e_lo, e_hi] = slab_edge_range(runs, r);
+        const std::int64_t lo_ts = (k - 1) * std::int64_t(w), hi_ts = (k + 1) * std::int64_t(w);
+        for (std::uint32_t e = 0; e < gv.m; ++e) {
+          const std::int64_t t = std::int64_t(gv.ts[e]);
+          RC_ASSERT((e >= e_lo && e < e_hi) == (t >= lo_ts && t < hi_ts));
+        }
+      }
+    }
+    diff_property(c, hits);
+  });
   hits.print();
   for (const char* t : {"ts at INT32_MAX", "ts at INT32_MIN", "ts at both limits", "window 1", "window INT32_MAX",
                         "window span or 1 off it"})
     CHECK(hits.at(t) > 0);
+  CHECK(hits.slab_scc > 0);
 }
 
 TEST_CASE("L3 position: a graph alone with its largest rows at the arrays' ends", "[l3]") {
@@ -965,6 +995,9 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   hits.print();
   CHECK(hits.every_block());
   CHECK(hits.reach > 0);
+  CHECK(hits.slab_scc > 0);
+  CHECK(hits.slab_trig_filt > 0);
+  CHECK(hits.slab_bind_filt > 0);
   CHECK(hits.sweep > 0);
   CHECK(hits.vstats_sides > 0);
 #if defined(BLZ_WITH_CUDA)
