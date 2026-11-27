@@ -325,7 +325,7 @@
    "before": "35.023 / 124.759",
    "after": "18.299 / 74.845",
    "delta": "-47.8 % / -40.0 %",
-   "verification": "V-proof 39/39 + 55/55; V-cert unit + mutant; V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + l3_random + ctest rel-cuda 246/246; V-diff 10k dense (clean_default) + 10k sparse (clean_all) + 4200 metamorphic; V-mut 5/5",
+   "verification": "V-proof 39/39 + 55/55; V-cert unit test (planted split component); stale-clear mutant caught by T4 (V-mut); V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + l3_random + ctest rel-cuda 246/246; V-diff 10k dense (clean_default) + 10k sparse (clean_all) + 4200 metamorphic; V-mut 5/5",
    "verdict": "kept",
    "note": "KEEP; primary -47.8% (1.91x) and -40.0% (1.67x); zero guard regressions; all 9 row hashes match baseline"
   }

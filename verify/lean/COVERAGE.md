@@ -247,7 +247,7 @@ hop binding `c` when `comp[c] ≠ comp[U]`.
   `[(k - 1) * δ, (k + 1) * δ)` (checked by `blz index-contracts` contract `slab_scc` and `L3 arithmetic`),
   and `hfirst` as in `EarliestWitness.lean`.
 - Out of the model: Tarjan's SCC producer (covered by per-run V-cert `verify_slab_scc_cert` and T4
-  `slab_scc`), the rolling-batch slab cache and OpenMP grouping (`SlabSccCache`, `for_each_slab_group`;
+  `slab_scc`), the rolling-batch slab cache and OpenMP grouping (`SlabSccCache`, `for_each_slab_batch`;
   covered by L2 `cpu` and `cpu-chunks` and L3).
 
 ## Contracts and their executable checks
