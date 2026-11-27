@@ -27,8 +27,8 @@ CBMC's m = 5 domain about 60× faster, on the code as it ships (SPEC_V3 §4.2).
 
 Sync commit: `3a02e81`. At it, the whole suite in section 2 passed and every mutant of
 `verify/mutants.py` was caught where recorded. The chunk driver and its sinks (P15, from b8bfa99)
-joined the record at 6edf4ab. There the chunked checks of verify/codegen.sh, ctest and L3 passed,
-and the driver's mutants were caught where recorded (SPEC_V3 D-83, D-87). The full suite has not
+joined the record at 6edf4ab (SPEC_V3 D-83, D-87). H1's CPU slab SCC filter for clean `tcyc` (P16)
+joined at `7413686`: `verify/codegen.sh rel dev rel-noopt` (26/26), `verify/codegen.sh --only='rel-cuda/hybrid*/clean_all/*' rel-cuda` (3/3), `ctest --preset rel-cuda` (246/246), `l3_random`, and all 5 H1 code mutants (`verify/mutants.py --escape`) passed there (SPEC_V3 D-96). The full CUDA suite has not
 run since 3a02e81, so the sync commit stays there. Run:
 
 ```
@@ -53,6 +53,7 @@ the record:
 | include/blz/primitives.hpp: `TCsrView::range`, `head_range`, `distinct_first`, `distinct_first_ts`, `first_ts_at_least`; `PCsrView::pair_exists`, `pair_latest`; `count_distinct` | T4 (`blz index-contracts`: `range`, `head_range`, `distinct_first`, `distinct_first_ts`, `pair_exists`, `pair_latest`), and T1 end to end |
 | src/graph/index.cpp: `GraphIndex`, `build_tcsr`, `build_pcsr`, `SelfLoops::drop` | T4 contracts `list` and `prev_same`, both self-loop modes |
 | include/blz/reach.hpp: `ReachScratch::search`, `keep`; `tcyc_trigger_reach` | T4 contract `search`; L2 cpu on the legacy profiles (`reach-pruned rows`); L3 k_max |
+| include/blz/slab_scc.hpp: `slab_floor_div`, `build_slab_runs`, `slab_edge_range`, `SlabSccScratch`, `SlabSccCache`, `verify_slab_scc_cert`, `for_each_slab_batch`; `clean_tcyc_trigger_slab` | T4 contract `slab_scc`; L2 cpu, cpu-alone, cpu-chunks, and hybrid on `clean_all` (`slab-scc rows`, filtered triggers and bindings); L3 random and L3 arithmetic (negative/INT32-extreme timestamps); unit tests in `tests/unit/test_slab_scc.cpp` (including planted V-cert failure); 5 code mutants (`slab_range_no_prev`, `slab_cache_stale_clear`, `slab_root_inverted`, `slab_binding_inverted`, `slab_floor_div_trunc`); Lean model `verify/lean/Blz/SlabScc.lean` |
 | include/blz/sweep.hpp `sweep_count`, the generated `*_cpu` sweep drivers | L2 cpu (`sweep rows`) |
 | include/blz/registry.hpp: `RowSink::emit`, `RowSink::over`, `BlockOut` | L2 rows and the limit-1 stop eids; L3's R10 properties (saturation at UINT32_MAX) |
 | src/runtime/cpu_backend.cpp, triggers.cpp, registration.cpp, profile.cpp | L2 cpu, both schedules (`cpu dynamic`, `cpu sorted`) |

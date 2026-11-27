@@ -1,0 +1,333 @@
+{
+ "incumbent": {
+  "id": "h1b",
+  "commit": "74136867aa35ba50a7cd380f50ed6f4b0fae01c8",
+  "since": "2026-11-27T23:18:18+0800"
+ },
+ "workloads": {
+  "hi_medium/clean_default/cpu": {
+   "baseline": {
+    "median": 35.022866875,
+    "min": 34.250659105,
+    "max": 35.2397906,
+    "all": [
+     35.188517979,
+     34.250659105,
+     35.2397906,
+     35.022866875,
+     34.891308518
+    ],
+    "spread_pct": 2.8
+   },
+   "incumbent": {
+    "median": 18.299072537,
+    "min": 18.194365541,
+    "max": 18.342438816,
+    "all": [
+     18.205195064,
+     18.302673224,
+     18.299072537,
+     18.342438816,
+     18.194365541
+    ],
+    "spread_pct": 0.8
+   },
+   "x_baseline": 1.91,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "hi_medium/clean_wc_hi_medium/cpu": {
+   "baseline": {
+    "median": 124.758628898,
+    "min": 123.782808353,
+    "max": 124.880930761,
+    "all": [
+     123.782808353,
+     124.758628898,
+     124.545093844,
+     124.880930761,
+     124.835986837
+    ],
+    "spread_pct": 0.9
+   },
+   "incumbent": {
+    "median": 74.844849504,
+    "min": 73.945380351,
+    "max": 74.998489944,
+    "all": [
+     73.945380351,
+     74.686008628,
+     74.873941467,
+     74.998489944,
+     74.844849504
+    ],
+    "spread_pct": 1.4
+   },
+   "x_baseline": 1.67,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "hi_small/clean_default/cpu": {
+   "baseline": {
+    "median": 1.49827168,
+    "min": 1.484049862,
+    "max": 1.562698477,
+    "all": [
+     1.49523485,
+     1.560584726,
+     1.484049862,
+     1.562698477,
+     1.49827168
+    ],
+    "spread_pct": 5.2
+   },
+   "incumbent": {
+    "median": 1.255989793,
+    "min": 1.22471392,
+    "max": 1.280014102,
+    "all": [
+     1.280014102,
+     1.264775878,
+     1.22471392,
+     1.252896922,
+     1.255989793
+    ],
+    "spread_pct": 4.4
+   },
+   "x_baseline": 1.19,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "hi_small/clean_wc_hi_small/cpu": {
+   "baseline": {
+    "median": 3.709067606,
+    "min": 3.663980145,
+    "max": 3.754656009,
+    "all": [
+     3.709067606,
+     3.721174415,
+     3.663980145,
+     3.708180167,
+     3.754656009
+    ],
+    "spread_pct": 2.4
+   },
+   "incumbent": {
+    "median": 2.977288053,
+    "min": 2.961763974,
+    "max": 3.015925158,
+    "all": [
+     2.964710552,
+     2.977288053,
+     2.961763974,
+     3.015925158,
+     2.997625638
+    ],
+    "spread_pct": 1.8
+   },
+   "x_baseline": 1.25,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "transxion/clean_default/cpu": {
+   "baseline": {
+    "median": 0.449714521,
+    "min": 0.4453895,
+    "max": 0.468618954,
+    "all": [
+     0.468618954,
+     0.461573637,
+     0.4453895,
+     0.449714521,
+     0.449538347
+    ],
+    "spread_pct": 5.2
+   },
+   "incumbent": {
+    "median": 0.472062632,
+    "min": 0.446783964,
+    "max": 0.501172517,
+    "all": [
+     0.5002423,
+     0.501172517,
+     0.453556306,
+     0.472062632,
+     0.446783964
+    ],
+    "spread_pct": 11.5
+   },
+   "x_baseline": 0.95,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "hi_small/clean_default/cuda": {
+   "baseline": {
+    "median": 1.13578097,
+    "min": 1.130076611,
+    "max": 1.199993749,
+    "all": [
+     1.199993749,
+     1.130076611,
+     1.13578097,
+     1.134645874,
+     1.144848315
+    ],
+    "spread_pct": 6.2
+   },
+   "incumbent": {
+    "median": 1.151675464,
+    "min": 1.138054562,
+    "max": 1.159989387,
+    "all": [
+     1.151675464,
+     1.154417329,
+     1.138054562,
+     1.159989387,
+     1.147804141
+    ],
+    "spread_pct": 1.9
+   },
+   "x_baseline": 0.99,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "hi_small/clean_wc_hi_small/cuda": {
+   "baseline": {
+    "median": 2.087428601,
+    "min": 2.073490393,
+    "max": 2.093029999,
+    "all": [
+     2.093029999,
+     2.087428601,
+     2.091796042,
+     2.073490393,
+     2.083380749
+    ],
+    "spread_pct": 0.9
+   },
+   "incumbent": {
+    "median": 2.113649036,
+    "min": 2.105866558,
+    "max": 2.131880581,
+    "all": [
+     2.131880581,
+     2.105866558,
+     2.115456773,
+     2.106279578,
+     2.113649036
+    ],
+    "spread_pct": 1.2
+   },
+   "x_baseline": 0.99,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "hi_medium/clean_default/cuda": {
+   "baseline": {
+    "median": 14.338106977,
+    "min": 14.236646029,
+    "max": 14.61023742,
+    "all": [
+     14.61023742,
+     14.428834396,
+     14.269773481,
+     14.236646029,
+     14.338106977
+    ],
+    "spread_pct": 2.6
+   },
+   "incumbent": {
+    "median": 14.128917181,
+    "min": 14.067055805,
+    "max": 14.323076122,
+    "all": [
+     14.323076122,
+     14.128917181,
+     14.141419958,
+     14.105578335,
+     14.067055805
+    ],
+    "spread_pct": 1.8
+   },
+   "x_baseline": 1.01,
+   "regressed": false,
+   "from": "h1b"
+  },
+  "hi_medium/clean_wc_hi_medium/cuda": {
+   "baseline": {
+    "median": 48.973254214,
+    "min": 48.896989847,
+    "max": 49.133666456,
+    "all": [
+     49.001829025,
+     48.971675262,
+     48.973254214,
+     48.896989847,
+     49.133666456
+    ],
+    "spread_pct": 0.5
+   },
+   "incumbent": {
+    "median": 50.396063773,
+    "min": 50.205405335,
+    "max": 50.55813322,
+    "all": [
+     50.55813322,
+     50.205405335,
+     50.438317985,
+     50.378415548,
+     50.396063773
+    ],
+    "spread_pct": 0.7
+   },
+   "x_baseline": 0.97,
+   "regressed": false,
+   "from": "h1b"
+  }
+ },
+ "seeded_attempts": {
+  "H1": [
+   "h1a",
+   "h1b"
+  ],
+  "H2": [],
+  "H3": [],
+  "H4": []
+ },
+ "attempts": 2,
+ "kept": 1,
+ "predicate": {
+  "4x_on_both_primary": false,
+  "H1_H4_attempted_or_ruled_out": false,
+  "no_guard_regressed": true,
+  "every_kept_change_verified": "check by hand: the verification column of each kept row"
+ },
+ "experiment": "E19",
+ "spec": "SPEC v3 \u00a75, \u00a78",
+ "machine": "local",
+ "baseline": "results/p15_baseline_local.json",
+ "decision_log": [
+  {
+   "id": "h1a",
+   "hypothesis": "H1: slab SCC filter (W=delta) for clean tcyc on CPU, per-slab OpenMP dispatch",
+   "change": "include/blz/slab_scc.hpp, src/ir/plan.cpp, src/codegen/cpu_emitter.cpp, src/runtime/chunk_driver.cpp",
+   "before": "35.023 / 124.759",
+   "after": "23.983 / 89.911",
+   "delta": "-31.5 % / -27.9 %",
+   "verification": "V-proof 39/39 + 55/55 mutants; codegen --smoke rel; ctest rel 215/215",
+   "verdict": "reverted",
+   "note": "SCREEN-FASTER; primary faster (-31.5% / -27.9%), superseded by h1b: per-slab OpenMP dispatch across 365 slabs slowed transxion +8.4% (0.488s vs 0.450s) and per-batch scratch realloc inflated build time"
+  },
+  {
+   "id": "h1b",
+   "hypothesis": "H1: slab SCC filter (W=delta) for clean tcyc on CPU, batch-level OpenMP dispatch and reused scratch",
+   "change": "7413686: include/blz/slab_scc.hpp, src/ir/plan.cpp, src/codegen/cpu_emitter.cpp, src/runtime/chunk_driver.cpp",
+   "before": "35.023 / 124.759",
+   "after": "18.299 / 74.845",
+   "delta": "-47.8 % / -40.0 %",
+   "verification": "V-proof 39/39 + 55/55; V-cert unit + mutant; V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + l3_random + ctest rel-cuda 246/246; V-diff 10k dense (clean_default) + 10k sparse (clean_all) + 4200 metamorphic; V-mut 5/5",
+   "verdict": "kept",
+   "note": "KEEP; primary -47.8% (1.91x) and -40.0% (1.67x); zero guard regressions; all 9 row hashes match baseline"
+  }
+ ]
+}
