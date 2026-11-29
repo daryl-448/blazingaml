@@ -1,8 +1,8 @@
 {
  "incumbent": {
-  "id": "h2a",
-  "commit": "655a96eed67ea98e7e3f4d0801fc903909adafa8",
-  "since": "2026-11-29T17:16:25+0800"
+  "id": "h3c",
+  "commit": "67d980c0a7c2d6dc76be4b41cea34f736c12bc6f",
+  "since": "2026-11-29T19:35:46+0800"
  },
  "workloads": {
   "hi_medium/clean_default/cpu": {
@@ -20,21 +20,21 @@
     "spread_pct": 2.8
    },
    "incumbent": {
-    "median": 8.726656515,
-    "min": 8.694901023,
-    "max": 9.128477344,
+    "median": 7.857750211,
+    "min": 7.821088072,
+    "max": 7.88769384,
     "all": [
-     9.128477344,
-     8.714690232,
-     8.694901023,
-     8.726656515,
-     8.743309692
+     7.857750211,
+     7.821088072,
+     7.88769384,
+     7.885264375,
+     7.836474494
     ],
-    "spread_pct": 5.0
+    "spread_pct": 0.8
    },
-   "x_baseline": 4.01,
+   "x_baseline": 4.46,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "hi_medium/clean_wc_hi_medium/cpu": {
    "baseline": {
@@ -51,21 +51,21 @@
     "spread_pct": 0.9
    },
    "incumbent": {
-    "median": 18.391270346,
-    "min": 18.286695883,
-    "max": 18.627576292,
+    "median": 17.749400092,
+    "min": 17.60948716,
+    "max": 17.870252031,
     "all": [
-     18.391270346,
-     18.627576292,
-     18.286695883,
-     18.333216308,
-     18.524161156
+     17.749400092,
+     17.807608673,
+     17.870252031,
+     17.60948716,
+     17.623224653
     ],
-    "spread_pct": 1.9
+    "spread_pct": 1.5
    },
-   "x_baseline": 6.78,
+   "x_baseline": 7.03,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "hi_small/clean_default/cpu": {
    "baseline": {
@@ -82,21 +82,21 @@
     "spread_pct": 5.2
    },
    "incumbent": {
-    "median": 0.944915437,
-    "min": 0.937379715,
-    "max": 0.96191958,
+    "median": 0.783780571,
+    "min": 0.770876197,
+    "max": 0.800748467,
     "all": [
-     0.957592059,
-     0.96191958,
-     0.944915437,
-     0.937379715,
-     0.941161447
+     0.800748467,
+     0.783780571,
+     0.796135151,
+     0.770876197,
+     0.783680511
     ],
-    "spread_pct": 2.6
+    "spread_pct": 3.8
    },
-   "x_baseline": 1.59,
+   "x_baseline": 1.91,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "hi_small/clean_wc_hi_small/cpu": {
    "baseline": {
@@ -113,21 +113,21 @@
     "spread_pct": 2.4
    },
    "incumbent": {
-    "median": 1.629807412,
-    "min": 1.624931314,
-    "max": 1.646085239,
+    "median": 1.495851382,
+    "min": 1.490167844,
+    "max": 1.546571504,
     "all": [
-     1.631575141,
-     1.646085239,
-     1.629807412,
-     1.624931314,
-     1.626188131
+     1.517650799,
+     1.490167844,
+     1.546571504,
+     1.495851382,
+     1.495787662
     ],
-    "spread_pct": 1.3
+    "spread_pct": 3.8
    },
-   "x_baseline": 2.28,
+   "x_baseline": 2.48,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "transxion/clean_default/cpu": {
    "baseline": {
@@ -144,21 +144,21 @@
     "spread_pct": 5.2
    },
    "incumbent": {
-    "median": 0.436770089,
-    "min": 0.423326611,
-    "max": 0.463353559,
+    "median": 0.346890552,
+    "min": 0.34151556,
+    "max": 0.361799972,
     "all": [
-     0.445705271,
-     0.463353559,
-     0.423326611,
-     0.436770089,
-     0.429794425
+     0.361692028,
+     0.361799972,
+     0.34151556,
+     0.344375909,
+     0.346890552
     ],
-    "spread_pct": 9.2
+    "spread_pct": 5.8
    },
-   "x_baseline": 1.03,
+   "x_baseline": 1.3,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "hi_small/clean_default/cuda": {
    "baseline": {
@@ -175,21 +175,21 @@
     "spread_pct": 6.2
    },
    "incumbent": {
-    "median": 1.141207599,
-    "min": 1.139378878,
-    "max": 1.142841373,
+    "median": 1.155000247,
+    "min": 1.145866831,
+    "max": 1.166139169,
     "all": [
-     1.141207599,
-     1.140812296,
-     1.139378878,
-     1.142841373,
-     1.141779511
+     1.166139169,
+     1.145866831,
+     1.149391901,
+     1.155000247,
+     1.160163377
     ],
-    "spread_pct": 0.3
+    "spread_pct": 1.8
    },
-   "x_baseline": 1.0,
+   "x_baseline": 0.98,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "hi_small/clean_wc_hi_small/cuda": {
    "baseline": {
@@ -206,21 +206,21 @@
     "spread_pct": 0.9
    },
    "incumbent": {
-    "median": 2.085915941,
-    "min": 2.071009963,
-    "max": 2.094697236,
+    "median": 2.11287327,
+    "min": 2.105291751,
+    "max": 2.11465225,
     "all": [
-     2.094697236,
-     2.071009963,
-     2.072224958,
-     2.085915941,
-     2.089704881
+     2.11287327,
+     2.113927822,
+     2.105291751,
+     2.107573673,
+     2.11465225
     ],
-    "spread_pct": 1.1
+    "spread_pct": 0.4
    },
-   "x_baseline": 1.0,
+   "x_baseline": 0.99,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "hi_medium/clean_default/cuda": {
    "baseline": {
@@ -237,21 +237,21 @@
     "spread_pct": 2.6
    },
    "incumbent": {
-    "median": 13.914756201,
-    "min": 13.867914895,
-    "max": 14.003079277,
+    "median": 14.048068564,
+    "min": 14.030171208,
+    "max": 14.099917104,
     "all": [
-     13.946063543,
-     13.908824137,
-     14.003079277,
-     13.867914895,
-     13.914756201
+     14.048068564,
+     14.099917104,
+     14.043983931,
+     14.063095249,
+     14.030171208
     ],
-    "spread_pct": 1.0
+    "spread_pct": 0.5
    },
-   "x_baseline": 1.03,
+   "x_baseline": 1.02,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   },
   "hi_medium/clean_wc_hi_medium/cuda": {
    "baseline": {
@@ -268,21 +268,21 @@
     "spread_pct": 0.5
    },
    "incumbent": {
-    "median": 49.543184012,
-    "min": 49.473656454,
-    "max": 49.572417311,
+    "median": 50.152381264,
+    "min": 50.093410606,
+    "max": 50.227984256,
     "all": [
-     49.572417311,
-     49.570309681,
-     49.543184012,
-     49.473656454,
-     49.486867656
+     50.152381264,
+     50.093410606,
+     50.165304713,
+     50.140797528,
+     50.227984256
     ],
-    "spread_pct": 0.2
+    "spread_pct": 0.3
    },
-   "x_baseline": 0.99,
+   "x_baseline": 0.98,
    "regressed": false,
-   "from": "h2a"
+   "from": "h3c"
   }
  },
  "seeded_attempts": {
@@ -293,11 +293,15 @@
   "H2": [
    "h2a"
   ],
-  "H3": [],
+  "H3": [
+   "h3a",
+   "h3b",
+   "h3c"
+  ],
   "H4": []
  },
- "attempts": 3,
- "kept": 2,
+ "attempts": 6,
+ "kept": 3,
  "predicate": {
   "4x_on_both_primary": true,
   "H1_H4_attempted_or_ruled_out": false,
@@ -340,7 +344,40 @@
    "delta": "-52.3 % / -75.4 %",
    "verification": "V-proof 46/46 + 61/61 mutants (SgFilter.lean); V-cert local verified primitives (T4 sg_deg2); V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + l3_random + ctest rel-cuda 246/246; V-diff 10k dense (clean_default, per proposed D-97) + 10k sparse (clean_all) + 4200 metamorphic + HI-Small/TransXion exact hashes; V-mut 5/5",
    "verdict": "kept",
-   "note": "KEEP; KEEP; primary -52.3% (4.01x baseline) and -75.4% (6.78x baseline); zero guard regressions (TransXion -7.5%); zero extra RSS; all 9 row hashes match baseline; h2b skipped per Amdahl budget"
+   "note": "KEEP; primary -52.3% (4.01x baseline) and -75.4% (6.78x baseline); zero guard regressions (TransXion -7.5%); zero extra RSS; all 9 row hashes match baseline; h2b skipped per Amdahl budget"
+  },
+  {
+   "id": "h3a",
+   "hypothesis": "H3: CPU sweep direct count writes, sequential endpoints, tie-skip, range-rank and dead triggers skip",
+   "change": "include/blz/{primitives,registry,sweep}.hpp, src/codegen/cpu_emitter.cpp, src/runtime/{cpu_backend,chunk_driver}.*",
+   "before": "8.727 / 18.391",
+   "after": "8.543 / 19.147",
+   "delta": "-2.1 % / +4.1 %",
+   "verification": "ctest rel -L fast 216/216; dev 3/3 faster (-16.6%, -8.2%, -20.0%); all row hashes match",
+   "verdict": "reverted",
+   "note": "SCREEN-FASTER; superseded by h3b: count blocks dropped 1.850s->0.767s (-58.5%), but primary run overlapped post-build thermal/THP drift (index 3.663s vs 3.082s); h3b hoists whole-range check and per-node counter updates"
+  },
+  {
+   "id": "h3b",
+   "hypothesis": "H3: CPU sweep fast paths with whole-range hoist",
+   "change": "include/blz/sweep.hpp (same code as h3c)",
+   "before": "8.727 / 18.391",
+   "after": "9.021 / 21.135",
+   "delta": "+3.4 % / +14.9 %",
+   "verification": "26/26 verify/codegen.sh rel dev rel-noopt; V-proof 48/48 + 64/64 mutants",
+   "verdict": "reverted",
+   "note": "SCREEN-NOISE; superseded by h3c: primary run collided with vivaldi-bin foreign load (93% and 96%, max 192%, load avg 8.4)"
+  },
+  {
+   "id": "h3c",
+   "hypothesis": "H3: CPU count-block sweep fast paths (sequential endpoints, zeroed direct store, tie-skip, range-rank, heavy-first schedule, skip dead triggers alloc)",
+   "change": "67d980c: include/blz/{primitives,registry,sweep}.hpp, src/codegen/cpu_emitter.cpp, src/runtime/{cpu_backend,chunk_driver}.*",
+   "before": "8.727 / 18.391",
+   "after": "7.858 / 17.749",
+   "delta": "-10.0 % / -3.5 %",
+   "verification": "V-proof 48/48 + 64/64 mutants (Sweep.lean range_rank_count + tie_group_same_count); V-cert local verified T-CSR (T4 list); V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + ctest rel-cuda 247/247 + l3_random (BLZ_L3_SCALE=10); V-diff 10k dense clean_counts (direct + chunks) + 10k sparse clean_all + 4200 metamorphic clean_default + HI-Small/TransXion/HI-Medium exact hashes; V-mut 5/5",
+   "verdict": "kept",
+   "note": "KEEP; primary -10.0% (4.46x baseline) and -3.5% (7.03x baseline); all 5 CPU workloads faster (HI-Small -17.1%/-8.2%, TransXion -20.6%); 4 count blocks 1.850s->0.767s (-58.5%); zero guard regressions; all 9 row hashes match baseline"
   }
  ]
 }

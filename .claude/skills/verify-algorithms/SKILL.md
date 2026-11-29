@@ -19,20 +19,20 @@ coverage record below is how a proof stays tied to the code.
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `655a96e`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
-generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (46 main
-theorems, 61 mutants); `blz index-contracts` checked every contract the proofs assume (including
+Sync commit: `67d980c`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
+generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (48 main
+theorems, 64 mutants); `blz index-contracts` checked every contract the proofs assume (including
 `slab_scc` and `sg_deg2`); and L2's chunked runs (`fuzz-diff --chunk-rows`) checked Chunks.lean's
 `Local`. Run:
 
 ```
-git diff --stat 655a96e -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
+git diff --stat 67d980c -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
   include/blz/sweep.hpp include/blz/reach.hpp include/blz/slab_scc.hpp src/runtime/chunk_driver.cpp \
   src/runtime/block_sink.cpp src/runtime/triggers.cpp tests/snapshots verify/lean SPEC_V3.md patterns
 ```
 
 This compares the sync commit with the working tree, so uncommitted edits are listed too. Don't
-write `655a96e..HEAD`, which compares commits only and misses a change before it is committed.
+write `67d980c..HEAD`, which compares commits only and misses a change before it is committed.
 If it lists nothing, the proofs still describe the code. If it lists files, read the matching rows
 of `verify/lean/COVERAGE.md`. The record, in short:
 
@@ -43,7 +43,7 @@ of `verify/lean/COVERAGE.md`. The record, in short:
 | `clean_sg_ord_order_test`, `legacy_sg_ord_order_test` (on `order_test`) | OrderTest.lean | `clean_sg_ord_trigger`, `sg_ordered_trigger`: clean_sg_ord.hpp, sg_ordered.hpp | `CpuEmitter::intersection_loop` |
 | `countDistinct_eq`, `scanBinding_isEarliest`, `tchain_hop_isLatest`, `scanBinding_eq_earliestIn`, `tchainAnswer_eq_latestIn` | Scan.lean | every distinct scan; `count_distinct` | include/blz/primitives.hpp; `CpuEmitter::check` |
 | `gsRow_eq`, `clean_gs_row`, `legacy_gs_row` | Gs.lean | `clean_gs_trigger`, `gs_trigger`: clean_gs.hpp, gs.hpp | count stages |
-| `Sweep.sweep_correct`, `Sweep.clear_zero` | Sweep.lean | the `*_cpu` drivers in {clean_,}{fan,deg}_{in,out}_cpu.cpp | `sweep_count` (include/blz/sweep.hpp), `CpuEmitter::sweep_driver` |
+| `Sweep.sweep_correct`, `Sweep.clear_zero`, `Sweep.range_rank_count`, `Sweep.tie_group_same_count` | Sweep.lean | the `*_cpu` drivers in {clean_,}{fan,deg}_{in,out}_cpu.cpp | `sweep_count` (include/blz/sweep.hpp), `CpuEmitter::sweep_driver` |
 | `root_kept`, `bindings_kept`, `greedy_bindings_kept`, `ldJ_search`, `one_round_cuts` | Prune.lean (legacy strict order only) | `tcyc_trigger_reach`: tcyc_cpu.cpp | `ReachScratch::search`, `keep` (include/blz/reach.hpp) |
 | `Chunks.chunks_cover`, `mem_chunks`, `length_chunks`, `slice_eids`, `runChunked_flatten`, `runBlock_flatten`, `stream_hash`, `runBlock_hash` | Chunks.lean | none: hand-written C++ | `ChunkDriver::run_block`, `run_fused`, `run_vstats` (src/runtime/chunk_driver.cpp); `slice` (triggers.cpp); `BlockStream::put` (block_sink.cpp), the hash `blz mine` writes and `blz measure` prints |
 | `SlabScc.cppFloorDiv_bounds`, `slab_contains_window`, `slab_contains_trigger`, `closed_walk_same_label`, `slab_scc_keeps_cycle`, `slab_scc_greedy_keeps_cycle`, `filter_rows_unchanged` | SlabScc.lean (clean R4 `≤` cycles) | `clean_tcyc_trigger_slab`: tests/snapshots/clean_tcyc_cpu.cpp | `slab_scc_cycle` (plan.cpp), `CpuEmitter` slab driver, `slab_floor_div` / `SlabSccCache` / `verify_slab_scc_cert` (include/blz/slab_scc.hpp) |
@@ -89,10 +89,9 @@ verify/algorithms.sh --mutants
 ```
 
 It builds a fresh copy of verify/lean in a temporary directory from an empty `.lake`. It fails on
-any build error, on `declaration uses sorry`, and on any main theorem whose axioms go beyond
-`propext`, `Classical.choice` and `Quot.sound` (Axioms.lean lists the 46 main theorems). With
-`--mutants` it then runs the 61 proof mutants of verify/lean/mutants.py. Each must fail to build at
-the declarations recorded for it. ctest runs the full form as `verify_algorithms` (label verify)
+any build error, on `declaration uses sorry`, and on any main theorem whose axioms go beyond `propext`, `Classical.choice` and `Quot.sound` (Axioms.lean
+lists the 48 main theorems). With `--mutants` it then runs the 64 proof mutants of
+verify/lean/mutants.py. Each must fail to build at the declarations recorded for it. ctest runs the full form as `verify_algorithms` (label verify)
 when lake is found at configure time.
 
 The toolchain lives in `~/.cache/blz-fv/lean/elan`. When it is missing, the script prints the two
