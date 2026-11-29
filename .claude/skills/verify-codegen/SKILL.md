@@ -24,18 +24,15 @@ CBMC's m = 5 domain about 60× faster, on the code as it ships (SPEC_V3 §4.2).
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `3a02e81`. At it, the whole suite in section 2 passed and every mutant of
-`verify/mutants.py` was caught where recorded. The chunk driver and its sinks (P15, from b8bfa99)
-joined the record at 6edf4ab (SPEC_V3 D-83, D-87). H1's CPU slab SCC filter for clean `tcyc` (P16)
-joined at `7413686`: `verify/codegen.sh rel dev rel-noopt` (26/26), `verify/codegen.sh --only='rel-cuda/hybrid*/clean_all/*' rel-cuda` (3/3), `ctest --preset rel-cuda` (246/246), `l3_random`, and all 5 H1 code mutants (`verify/mutants.py --escape`) passed there (SPEC_V3 D-96). H2's CPU fallback degree-2 filter for clean `sg` and `sg_ord` (P16) joined at `655a96e`: `verify/codegen.sh rel dev rel-noopt` (26/26), `verify/codegen.sh --only='rel-cuda/hybrid*/clean_all/*' rel-cuda` (3/3), `ctest --preset rel-cuda -L fast` (246/246), `l3_random`, and all 5 H2 code mutants (`verify/mutants.py --escape`) passed there (SPEC_V3 D-99). H3's CPU count-block sweep fast paths (P16)
-joined at `67d980c`: `verify/codegen.sh rel dev rel-noopt` (26/26), `verify/codegen.sh --only='rel-cuda/hybrid*/clean_all/*' rel-cuda` (3/3), `ctest --preset rel-cuda -L fast` (247/247), `l3_random`, and all 5 sweep code mutants (`sweep_range_rank_off1`, `sweep_tie_skip_overstep`, `sweep_direct_wrong_val`, `sweep_direct_offset`, `sweep_evict_le`) passed there (SPEC_V3 D-101). H8's byte-identical parallel bucketed `GraphIndex` builder (P16) joined at `2aab445` (tests finalized at `991d1c3`): T4 `Contract::parallel_build` (6,211,004 bound-A checks on `rel`, 58,238 ASan+UBSan checks on `dev`), `L3 H8` (600 multi-threaded builds / 146 radix hubs at `BLZ_L3_SCALE=10`), `ctest --preset rel -L fast` (218/218), dataset array FNV-1a hashes on HI-Small/TransXion/HI-Medium (6/6 MATCH), and 3/3 H8 code mutants (`h8_parallel_dedup_dropped`, `h8_parallel_prev_same_off1`, `h8_radix_skip_byte0` with `--escape` on `t4-a`) passed there (SPEC_V3 D-102, proposed D-103). The full CUDA suite has not
-run since 3a02e81, so the sync commit stays there. P17's prep (2cd575e, e6f9a25, 48b7e0e; SPEC_V3
-D-105, D-106, D-108) deleted the legacy specs and profiles, the legacy oracle, reachability
-pruning (`include/blz/reach.hpp`, T4 `search`) and the hybrid; the record above names checks of
-the hybrid that no longer exist. Run:
+Sync commit: `de899c3`. At it, after P17's prep deleted the legacy semantics, reachability
+pruning and the hybrid (SPEC_V3 D-105, D-106, D-108), the whole suite in section 2 passed: 17 of 17
+L2 checks on rel, rel-cuda, dev and rel-noopt, `l3_random` on rel-cuda, and 34 of 34 mutants of
+`verify/mutants.py` caught where recorded (SPEC_V3 D-109, logs in build/p17_verify/). Every path in
+the table below ran in that pass: the chunk driver and its sinks (P15), and P16's H1 slab SCC
+filter, H2 sg filter, H3 sweep fast paths and H8 parallel index builder. Run:
 
 ```
-git diff --stat 3a02e81 -- patterns include/blz src/dsl src/ir src/codegen \
+git diff --stat de899c3 -- patterns include/blz src/dsl src/ir src/codegen \
   src/graph/index.cpp src/graph/index.hpp src/graph/exhaustive.cpp src/graph/index_contracts.cpp \
   src/runtime/{cpu_backend,cuda_backend,fusion,widen,triggers,profile,fuzz_diff}.* \
   src/runtime/{chunk_driver,block_sink}.* \
@@ -44,7 +41,7 @@ git diff --stat 3a02e81 -- patterns include/blz src/dsl src/ir src/codegen \
 ```
 
 This compares the sync commit with the working tree, so it lists uncommitted edits too. Don't
-write `3a02e81..HEAD`: that compares commits only and misses a change that isn't committed yet.
+write `de899c3..HEAD`: that compares commits only and misses a change that isn't committed yet.
 If it lists nothing, the verification still describes the code. If it lists files, find them in
 the record:
 
@@ -97,19 +94,20 @@ the snapshot tests.
 Run the quick check first on every change, an edit to an existing algorithm's code included. If it
 fails, the change is wrong, and the full run can't reverse that verdict. To confirm that a failure
 comes from your change and was not there before: at the sync commit the whole suite passed
-(results/e20_verification.md). If `git diff --stat 3a02e81 HEAD` lists no covered code, your edit
+(SPEC_V3 D-109). If `git diff --stat de899c3 HEAD` lists no covered code, your edit
 is the only code that changed since.
 
 **Full, before you commit a new algorithm, lowering, optimised path or check, and at phase exits**
-(about 108 min at 3a02e81, E20):
+(about 108 min at 3a02e81 in E20; 81 min at de899c3, after D-108):
 
 ```
 verify/codegen.sh && ctest --test-dir build/rel-cuda -L verify -R l3_random && verify/mutants.py --escape
 ```
 
-It stops at the first part that fails. The parts are L2 on every build present (51 min), L3 at
-fresh seeds with ten times the cases (26 s on rel, 90 s on rel-cuda), and V-mut, where every code mutant must be
-caught (53 min with --escape). `bench/e20.py run` runs the same parts with L1, the fixed seeds on each build
+It stops at the first part that fails. The parts are L2 on every build present (51 min at
+3a02e81, 31 min at de899c3), L3 at fresh seeds with ten times the cases (26 s on rel, 90 s on
+rel-cuda at 3a02e81; 80 s on rel-cuda at de899c3), and V-mut, where every code mutant must be
+caught (53 min with --escape at 3a02e81, 47 min at de899c3). `bench/e20.py run` runs the same parts with L1, the fixed seeds on each build
 and a load sampler, and `bench/e20.py report` writes results/e20_verification.{json,md}.
 
 - `verify/codegen.sh [--smoke] [rel] [rel-cuda] [dev] [rel-noopt]` runs the checks of each build
