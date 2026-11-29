@@ -58,9 +58,9 @@ the record:
 | include/blz/slab_scc.hpp: `slab_floor_div`, `build_slab_runs`, `slab_edge_range`, `SlabSccScratch`, `SlabSccCache`, `verify_slab_scc_cert`, `for_each_slab_batch`; `clean_tcyc_trigger_slab` | T4 contract `slab_scc`; L2 cpu, cpu-alone and cpu-chunks on `clean_all` (`slab-scc rows`, filtered triggers and bindings); L3 random and L3 arithmetic (negative/INT32-extreme timestamps); unit tests in `tests/unit/test_slab_scc.cpp` (including planted V-cert failure); 5 code mutants (`slab_range_no_prev`, `slab_cache_stale_clear`, `slab_root_inverted`, `slab_binding_inverted`, `slab_floor_div_trunc`); Lean model `verify/lean/Blz/SlabScc.lean` |
 | include/blz/sweep.hpp `sweep_count`, the generated `*_cpu` sweep drivers (and H3 fast paths: sequential endpoints, zeroed direct store, tie-skip, range-rank, heavy-first schedule) | L2 cpu, cpu-alone and cpu-chunks (`sweep rows`, `sweep_direct_writes`, `sweep_tie_skipped`, `sweep_range_rank_rows`); L3 chunks and random; `tests/unit/test_sweep.cpp` (heavy nodes `>= kHeavySweepLen` and direct zeroed writes); 5 code mutants (`sweep_evict_le`, `sweep_range_rank_off1`, `sweep_tie_skip_overstep`, `sweep_direct_wrong_val`, `sweep_direct_offset`); Lean model `verify/lean/Blz/Sweep.lean` |
 | include/blz/registry.hpp: `RowSink::emit`, `RowSink::over`, `BlockOut` | L2 rows and the limit-1 stop eids; L3's R10 properties (saturation at UINT32_MAX) |
-| src/runtime/cpu_backend.cpp, triggers.cpp, registration.cpp, profile.cpp | L2 cpu, both schedules (`cpu dynamic`, `cpu sorted`) |
+| src/runtime/cpu_backend.cpp, triggers.cpp, profile.cpp | L2 cpu, both schedules (`cpu dynamic`, `cpu sorted`) |
 | src/runtime/cuda_backend.cu (light and heavy kernels, `pack_kernel`, staging), include/blz/cuda_kernels.cuh, fusion.cpp, widen.cpp, generated `*_cuda.cu` and `fused_*_cuda.cu` | L2 on rel-cuda: cuda at H = 0, 4, all; `--fuse --pack`; limit 1. L3's packing properties (2 and 4 bytes, the tail cells) |
-| src/runtime/vstats.cpp, clean_vstats.cpp, clean_vstats_cuda.cu | L2 clean_all, bit for bit |
+| src/runtime/clean_vstats.cpp, clean_vstats_cuda.cu | L2 clean_all, bit for bit |
 | `BLZ_DISABLE_OPTS=find_start,distinct_first,degree_order,count_only,sweep` (build/rel-noopt) | L2 rel-noopt: the unoptimised generated code against the oracle |
 | Memory and overflow | L2 dev (ASan + UBSan): cpu with each graph alone, and T4 |
 | src/runtime/chunk_driver.cpp: `ChunkDriver::run`, `run_block` (the chunked path and D-79's sweep path), `run_fused`, `run_vstats`, `rows_buffer`; triggers.cpp `slice`; block_sink.cpp: `BlockStream::put`, `finish`, `fnv1a_cells`, `MemorySink`, `HashSink` (`blz measure`'s hash path: the same streams, writing nothing) | L2 through the chunk driver (`blz fuzz-diff --chunk-rows`): `cpu-chunks`, `cuda-chunks`, `cuda-fuse-pack-chunks` in verify/codegen.sh and ctest `l2_smoke_chunks_*`, each stream's rows, vstats and tally (rows, puts, FNV-1a, instances) against the oracle's at every selection; L3 chunks; the unit tests in test_chunk_driver.cpp and test_block_sink.cpp; the model in verify/lean/Blz/Chunks.lean (`/verify-algorithms`) |
@@ -133,12 +133,14 @@ and a load sampler, and `bench/e20.py report` writes results/e20_verification.{j
   build/mutants/report.json. `verify/mutants.py NAME` runs one mutant, and `--list` prints them all.
   `--escape` also confirms that each L3-only mutant passes the full-bound L2 checks that run its
   path. `--keep` keeps the scratch builds for a faster rerun. The chunk driver's 8 mutants are
-  caught by `l2-smoke-cpu-chunks` and `l2-chunks-cuda-fuse-pack`, rungs that come after the direct
-  smoke rungs. Those 8, the 5 mutants then caught by `l3` and the baseline took 952 s with builds at
-  b5b70af.
+  caught by `l2-smoke-cpu-chunks`, `l2-smoke-q8-chunks` (`whole_offset_rows`: clean_e16_q8's
+  histogram sweep blocks are the only sweep rows of more than one cell) and
+  `l2-chunks-cuda-fuse-pack`, rungs that come after the direct smoke rungs. Those 8, the 5 mutants
+  then caught by `l3` and the baseline took 952 s with builds at b5b70af.
 - One check by hand: `build/rel/blz fuzz-diff --bound m=5,n=5,t=4 --profile <profile>
-  [--backend cuda] [--fuse --pack] [--batch-edges 1 --work-limit 1] [--chunk-rows 1,2,3]`,
-  or `build/rel/blz index-contracts --bound m=5,n=5,t=4`. Exit 2 means a mismatch or a violation.
+  [--batch-edges 1 --work-limit 1] [--chunk-rows 1,2,3]` (CUDA: `build/rel-cuda/blz fuzz-diff ...
+  --backend cuda [--fuse --pack]`), or `build/rel/blz index-contracts --bound m=5,n=5,t=4`. Exit 2
+  means a mismatch or a violation.
 - One L3 property: `build/rel/tests/blz_unit_tests "L3 k_max: cycles and chains of K_MAX - 1 to
   K_MAX + 1 edges on every profile and path"`. `blz_unit_tests "[l3]" --list-tests` lists them.
 

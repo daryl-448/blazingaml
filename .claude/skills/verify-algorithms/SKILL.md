@@ -19,20 +19,21 @@ coverage record below is how a proof stays tied to the code.
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `48b7e0e`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
+Sync commit: `6559104`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
 generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (39 main
-theorems, 55 mutants; D-108 deleted the legacy forms and Prune.lean with the code they modelled);
+theorems, 54 mutants; D-108 deleted the legacy forms, Prune.lean and the sweep's stream visibility
+with the code they modelled);
 `blz index-contracts` checked every contract the proofs assume (including `slab_scc` and
 `sg_deg2`); and L2's chunked runs (`fuzz-diff --chunk-rows`) checked Chunks.lean's `Local`. Run:
 
 ```
-git diff --stat 48b7e0e -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
+git diff --stat 6559104 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
   include/blz/sweep.hpp include/blz/slab_scc.hpp src/runtime/chunk_driver.cpp \
   src/runtime/block_sink.cpp src/runtime/triggers.cpp tests/snapshots verify/lean SPEC_V3.md patterns
 ```
 
 This compares the sync commit with the working tree, so uncommitted edits are listed too. Don't
-write `48b7e0e..HEAD`, which compares commits only and misses a change before it is committed.
+write `6559104..HEAD`, which compares commits only and misses a change before it is committed.
 If it lists nothing, the proofs still describe the code. If it lists files, read the matching rows
 of `verify/lean/COVERAGE.md`. The record, in short:
 
@@ -89,7 +90,7 @@ verify/algorithms.sh --mutants
 
 It builds a fresh copy of verify/lean in a temporary directory from an empty `.lake`. It fails on
 any build error, on `declaration uses sorry`, and on any main theorem whose axioms go beyond `propext`, `Classical.choice` and `Quot.sound` (Axioms.lean
-lists the 39 main theorems). With `--mutants` it then runs the 55 proof mutants of
+lists the 39 main theorems). With `--mutants` it then runs the 54 proof mutants of
 verify/lean/mutants.py. Each must fail to build at the declarations recorded for it. ctest runs the full form as `verify_algorithms` (label verify)
 when lake is found at configure time.
 
