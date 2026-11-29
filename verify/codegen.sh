@@ -159,7 +159,7 @@ def at(path):
 BLOCKS = {"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc", "lcyc", "tchain", "gs", "fan_oneway_out",
           "fan_total"}
 CONTRACTS = {"list", "prev_same", "range", "head_range", "distinct_first", "distinct_first_ts", "pair_exists",
-             "pair_latest", "search", "slab_scc", "sg_deg2"}
+             "pair_latest", "search", "slab_scc", "sg_deg2", "parallel_build"}
 def missing(name, build, r):
     """What a passing check's report does not show ran (SPEC v3 §4.4 item 6), or None."""
     if not r:

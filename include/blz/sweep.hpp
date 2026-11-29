@@ -32,21 +32,6 @@ namespace blz {
 inline constexpr std::uint32_t kHeavySweepLen = 4096;
 inline constexpr int kLightSweepChunk = 64;
 
-// The nodes with a non-empty list in l, longest first, ties in node order (a stable counting
-// sort on the length). Kept for tests and callers that need a full length order.
-inline std::vector<std::uint32_t> sweep_order(const TCsrView& l, std::uint32_t n) {
-  std::uint32_t longest = 0;
-  for (std::uint32_t x = 0; x < n; ++x) longest = std::max(longest, l.off[x + 1] - l.off[x]);
-  std::vector<std::uint32_t> start(std::size_t(longest) + 1, 0);  // bucket longest - len
-  for (std::uint32_t x = 0; x < n; ++x)
-    if (const std::uint32_t len = l.off[x + 1] - l.off[x]) ++start[longest - len + 1];
-  for (std::size_t i = 1; i < start.size(); ++i) start[i] += start[i - 1];
-  std::vector<std::uint32_t> order(start.back());
-  for (std::uint32_t x = 0; x < n; ++x)
-    if (const std::uint32_t len = l.off[x + 1] - l.off[x]) order[start[longest - len]++] = x;
-  return order;
-}
-
 // The sweep over list direction l of g, under stream or timestamp visibility. lower(t) is the
 // window's inclusive lower bound for a trigger at time t, keep(x, y) whether entry y of x's list
 // enters the count (the element filters), and emit(x, nbr, t, count, sink) runs trigger e's

@@ -181,14 +181,6 @@ TEST_CASE("sweep: sweep_count equals the primitives with a closed bound and a ne
   omp_set_num_threads(threads);
 }
 
-TEST_CASE("sweep: sweep_order lists the non-empty lists, longest first, ties by node id") {
-  const std::vector<std::uint32_t> src = {3, 1, 3, 0, 1, 3}, dst = {0, 0, 1, 2, 2, 2};
-  const std::vector<std::int32_t> ts = {0, 1, 2, 3, 4, 5};
-  const GraphIndex index(src, dst, ts, 5);
-  CHECK(sweep_order(index.view().out, 5) == std::vector<std::uint32_t>{3, 1, 0});
-  CHECK(sweep_order(index.view().in, 5) == std::vector<std::uint32_t>{2, 0, 1});
-}
-
 TEST_CASE("sweep: heavy nodes (>= kHeavySweepLen) and direct zeroed writes equal per-trigger (H3)") {
   const std::uint32_t n = 128;
   const std::uint32_t hub = 100;
