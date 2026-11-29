@@ -1,7 +1,9 @@
 #include "graph/index.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <numeric>
 #include <omp.h>
@@ -223,32 +225,50 @@ void GraphIndex::build_dir_parallel(TCsr& t, PCsr& p, std::span<const std::uint3
   std::unique_ptr<RawEdge[]> buf;
   std::uint64_t len = 0;
 
+  // An exception inside the region (an allocation, say) must reach the caller, not
+  // std::terminate: each guarded step catches it, the later steps are skipped while every thread
+  // still meets each barrier, and the first exception is rethrown once the team has joined.
+  std::atomic<bool> failed{false};
+  std::exception_ptr failure;
+  const auto guarded = [&](auto&& step) {
+    if (failed.load(std::memory_order_relaxed)) return;
+    try {
+      step();
+    } catch (...) {
+#pragma omp critical(blz_index_build_failure)
+      if (!failure) failure = std::current_exception();
+      failed.store(true, std::memory_order_relaxed);
+    }
+  };
+
 #pragma omp parallel
   {
     const int tid = omp_get_thread_num();
     const int nt = omp_get_num_threads();
 #pragma omp single
-    {
+    guarded([&] {
       actual_nt = nt;
       bcnt.assign(std::size_t(nt) * B, 0);
       boff.assign(B + 1, 0);
       toff.assign(std::size_t(nt) * B, 0);
-    }
+    });
 
     // Pass 1: count non-loop edges per (thread, node bucket) in contiguous eid slices.
-    std::uint32_t* const my_cnt = bcnt.data() + std::size_t(tid) * B;
     const std::uint64_t e0 = (m * std::uint64_t(tid)) / std::uint64_t(actual_nt);
     const std::uint64_t e1 = (m * std::uint64_t(tid + 1)) / std::uint64_t(actual_nt);
-    if (drop) {
-      for (std::uint64_t e = e0; e < e1; ++e)
-        if (key[e] != nbr[e]) ++my_cnt[key[e] >> shift];
-    } else {
-      for (std::uint64_t e = e0; e < e1; ++e) ++my_cnt[key[e] >> shift];
-    }
+    guarded([&] {
+      std::uint32_t* const my_cnt = bcnt.data() + std::size_t(tid) * B;
+      if (drop) {
+        for (std::uint64_t e = e0; e < e1; ++e)
+          if (key[e] != nbr[e]) ++my_cnt[key[e] >> shift];
+      } else {
+        for (std::uint64_t e = e0; e < e1; ++e) ++my_cnt[key[e] >> shift];
+      }
+    });
 #pragma omp barrier
 
 #pragma omp single
-    {
+    guarded([&] {
       std::uint32_t running = 0;
       for (std::uint32_t b = 0; b < B; ++b) {
         boff[b] = running;
@@ -262,26 +282,28 @@ void GraphIndex::build_dir_parallel(TCsr& t, PCsr& p, std::span<const std::uint3
       t.len = len;
       p.len = len;
       buf = std::make_unique_for_overwrite<RawEdge[]>(std::max<std::uint64_t>(len, 1));
-    }
+    });
 
     // Pass 2: scatter edges into bucketed AoS buffer; thread-major offsets preserve exact eid order.
-    std::vector<std::uint32_t> cur(B);
-    for (std::uint32_t b = 0; b < B; ++b) cur[b] = toff[std::size_t(tid) * B + b];
-    if (drop) {
-      for (std::uint64_t e = e0; e < e1; ++e) {
-        const std::uint32_t k = key[e], y = nbr[e];
-        if (k != y) buf[cur[k >> shift]++] = {k, y, std::uint32_t(e), ts[e]};
+    guarded([&] {
+      std::vector<std::uint32_t> cur(B);
+      for (std::uint32_t b = 0; b < B; ++b) cur[b] = toff[std::size_t(tid) * B + b];
+      if (drop) {
+        for (std::uint64_t e = e0; e < e1; ++e) {
+          const std::uint32_t k = key[e], y = nbr[e];
+          if (k != y) buf[cur[k >> shift]++] = {k, y, std::uint32_t(e), ts[e]};
+        }
+      } else {
+        for (std::uint64_t e = e0; e < e1; ++e) {
+          const std::uint32_t k = key[e];
+          buf[cur[k >> shift]++] = {k, nbr[e], std::uint32_t(e), ts[e]};
+        }
       }
-    } else {
-      for (std::uint64_t e = e0; e < e1; ++e) {
-        const std::uint32_t k = key[e];
-        buf[cur[k >> shift]++] = {k, nbr[e], std::uint32_t(e), ts[e]};
-      }
-    }
+    });
 #pragma omp barrier
 
 #pragma omp single
-    {
+    guarded([&] {
       t.off = std::make_unique_for_overwrite<std::uint32_t[]>(n + 1);
       t.nbr = std::make_unique_for_overwrite<std::uint32_t[]>(std::max<std::uint64_t>(len, 1));
       t.eid = std::make_unique_for_overwrite<std::uint32_t[]>(std::max<std::uint64_t>(len, 1));
@@ -299,13 +321,13 @@ void GraphIndex::build_dir_parallel(TCsr& t, PCsr& p, std::span<const std::uint3
         return (boff[a + 1] - boff[a]) > (boff[b + 1] - boff[b]);
       });
       b_pair_cnt.assign(B, 0);
-    }
+    });
 
     // Pass 3: per bucket (heaviest first), L2-hot counting sort into T-CSR + fused prev_same & P-CSR.
     std::vector<std::uint32_t> cnt, bcur;
     std::vector<std::uint64_t> keys, tmp;
 #pragma omp for schedule(dynamic, 1)
-    for (std::int64_t bi = 0; bi < std::int64_t(B); ++bi) {
+    for (std::int64_t bi = 0; bi < std::int64_t(B); ++bi) guarded([&] {
       const std::uint32_t b = bucket_order[std::size_t(bi)];
       const std::uint64_t x_lo64 = std::uint64_t(b) << shift;
       const std::uint64_t x_hi64 = std::min<std::uint64_t>(n, x_lo64 + W);
@@ -366,10 +388,10 @@ void GraphIndex::build_dir_parallel(TCsr& t, PCsr& p, std::span<const std::uint3
         }
       }
       b_pair_cnt[b] = std::uint32_t(bp.size());
-    }
+    });
 
 #pragma omp single
-    {
+    guarded([&] {
       buf.reset();  // free temporary edge buffer before allocating P-CSR pair arrays
       b_poff.assign(B + 1, 0);
       for (std::uint32_t b = 0; b < B; ++b) b_poff[b + 1] = b_poff[b] + b_pair_cnt[b];
@@ -379,11 +401,11 @@ void GraphIndex::build_dir_parallel(TCsr& t, PCsr& p, std::span<const std::uint3
       p.run = std::make_unique_for_overwrite<std::uint32_t[]>(std::uint64_t(pairs) + 1);
       p.off[n] = pairs;
       p.run[pairs] = std::uint32_t(len);
-    }
+    });
 
     // Pass 4: finalize global p.off and copy each bucket's distinct pairs into p.nbr / p.run.
 #pragma omp for schedule(dynamic, 1)
-    for (std::int64_t bi = 0; bi < std::int64_t(B); ++bi) {
+    for (std::int64_t bi = 0; bi < std::int64_t(B); ++bi) guarded([&] {
       const std::uint32_t b = std::uint32_t(bi);
       const std::uint32_t base = b_poff[b];
       const std::uint64_t x_lo64 = std::uint64_t(b) << shift;
@@ -394,8 +416,9 @@ void GraphIndex::build_dir_parallel(TCsr& t, PCsr& p, std::span<const std::uint3
         p.nbr[base + i] = bp[i].nbr;
         p.run[base + i] = bp[i].run;
       }
-    }
+    });
   }
+  if (failure) std::rethrow_exception(failure);
 }
 
 bool GraphIndex::arrays_equal(const GraphIndex& o) const {

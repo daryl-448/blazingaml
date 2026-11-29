@@ -31,16 +31,8 @@ struct RowSink {
 
   BLZ_HD void emit(std::int64_t size, std::int64_t min_size) {
     if (count) {
-      if (zeroed) {
-        if (size > UINT32_MAX) {
-          row[0] = UINT32_MAX;
-          ++saturated;
-        } else {
-          row[0] = std::uint32_t(size);
-        }
-        return;
-      }
-      const std::uint64_t sum = std::uint64_t(row[0]) + std::uint64_t(size);
+      // zeroed: the row is known to be 0, so the store skips its load and adds as below
+      const std::uint64_t sum = (zeroed ? 0 : std::uint64_t(row[0])) + std::uint64_t(size);
       if (sum > UINT32_MAX) {
         row[0] = UINT32_MAX;
         ++saturated;

@@ -181,6 +181,19 @@ TEST_CASE("sweep: sweep_count equals the primitives with a closed bound and a ne
   omp_set_num_threads(threads);
 }
 
+TEST_CASE("sweep: a direct store into a zeroed count row equals adding into it for negative sizes too (H3)") {
+  for (const std::int64_t size : {std::int64_t(-3), std::int64_t(-1), std::int64_t(0), std::int64_t(1), std::int64_t(5),
+                                  std::int64_t(UINT32_MAX), std::int64_t(UINT32_MAX) + 1}) {
+    std::uint32_t added = 0, stored = 0;
+    RowSink add{&added, nullptr, 1, true};
+    RowSink store{&stored, nullptr, 1, true, 0, 0, false, true};
+    add.emit(size, 0);
+    store.emit(size, 0);
+    CHECK(stored == added);
+    CHECK(store.saturated == add.saturated);
+  }
+}
+
 TEST_CASE("sweep: heavy nodes (>= kHeavySweepLen) and direct zeroed writes equal per-trigger (H3)") {
   const std::uint32_t n = 128;
   const std::uint32_t hub = 100;
