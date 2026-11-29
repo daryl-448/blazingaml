@@ -1,8 +1,8 @@
 {
  "incumbent": {
-  "id": "h1b",
-  "commit": "74136867aa35ba50a7cd380f50ed6f4b0fae01c8",
-  "since": "2026-11-27T23:18:18+0800"
+  "id": "h2a",
+  "commit": "655a96eed67ea98e7e3f4d0801fc903909adafa8",
+  "since": "2026-11-29T17:16:25+0800"
  },
  "workloads": {
   "hi_medium/clean_default/cpu": {
@@ -20,21 +20,21 @@
     "spread_pct": 2.8
    },
    "incumbent": {
-    "median": 18.299072537,
-    "min": 18.194365541,
-    "max": 18.342438816,
+    "median": 8.726656515,
+    "min": 8.694901023,
+    "max": 9.128477344,
     "all": [
-     18.205195064,
-     18.302673224,
-     18.299072537,
-     18.342438816,
-     18.194365541
+     9.128477344,
+     8.714690232,
+     8.694901023,
+     8.726656515,
+     8.743309692
     ],
-    "spread_pct": 0.8
+    "spread_pct": 5.0
    },
-   "x_baseline": 1.91,
+   "x_baseline": 4.01,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "hi_medium/clean_wc_hi_medium/cpu": {
    "baseline": {
@@ -51,21 +51,21 @@
     "spread_pct": 0.9
    },
    "incumbent": {
-    "median": 74.844849504,
-    "min": 73.945380351,
-    "max": 74.998489944,
+    "median": 18.391270346,
+    "min": 18.286695883,
+    "max": 18.627576292,
     "all": [
-     73.945380351,
-     74.686008628,
-     74.873941467,
-     74.998489944,
-     74.844849504
+     18.391270346,
+     18.627576292,
+     18.286695883,
+     18.333216308,
+     18.524161156
     ],
-    "spread_pct": 1.4
+    "spread_pct": 1.9
    },
-   "x_baseline": 1.67,
+   "x_baseline": 6.78,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "hi_small/clean_default/cpu": {
    "baseline": {
@@ -82,21 +82,21 @@
     "spread_pct": 5.2
    },
    "incumbent": {
-    "median": 1.255989793,
-    "min": 1.22471392,
-    "max": 1.280014102,
+    "median": 0.944915437,
+    "min": 0.937379715,
+    "max": 0.96191958,
     "all": [
-     1.280014102,
-     1.264775878,
-     1.22471392,
-     1.252896922,
-     1.255989793
+     0.957592059,
+     0.96191958,
+     0.944915437,
+     0.937379715,
+     0.941161447
     ],
-    "spread_pct": 4.4
+    "spread_pct": 2.6
    },
-   "x_baseline": 1.19,
+   "x_baseline": 1.59,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "hi_small/clean_wc_hi_small/cpu": {
    "baseline": {
@@ -113,21 +113,21 @@
     "spread_pct": 2.4
    },
    "incumbent": {
-    "median": 2.977288053,
-    "min": 2.961763974,
-    "max": 3.015925158,
+    "median": 1.629807412,
+    "min": 1.624931314,
+    "max": 1.646085239,
     "all": [
-     2.964710552,
-     2.977288053,
-     2.961763974,
-     3.015925158,
-     2.997625638
+     1.631575141,
+     1.646085239,
+     1.629807412,
+     1.624931314,
+     1.626188131
     ],
-    "spread_pct": 1.8
+    "spread_pct": 1.3
    },
-   "x_baseline": 1.25,
+   "x_baseline": 2.28,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "transxion/clean_default/cpu": {
    "baseline": {
@@ -144,21 +144,21 @@
     "spread_pct": 5.2
    },
    "incumbent": {
-    "median": 0.472062632,
-    "min": 0.446783964,
-    "max": 0.501172517,
+    "median": 0.436770089,
+    "min": 0.423326611,
+    "max": 0.463353559,
     "all": [
-     0.5002423,
-     0.501172517,
-     0.453556306,
-     0.472062632,
-     0.446783964
+     0.445705271,
+     0.463353559,
+     0.423326611,
+     0.436770089,
+     0.429794425
     ],
-    "spread_pct": 11.5
+    "spread_pct": 9.2
    },
-   "x_baseline": 0.95,
+   "x_baseline": 1.03,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "hi_small/clean_default/cuda": {
    "baseline": {
@@ -175,21 +175,21 @@
     "spread_pct": 6.2
    },
    "incumbent": {
-    "median": 1.151675464,
-    "min": 1.138054562,
-    "max": 1.159989387,
+    "median": 1.141207599,
+    "min": 1.139378878,
+    "max": 1.142841373,
     "all": [
-     1.151675464,
-     1.154417329,
-     1.138054562,
-     1.159989387,
-     1.147804141
+     1.141207599,
+     1.140812296,
+     1.139378878,
+     1.142841373,
+     1.141779511
     ],
-    "spread_pct": 1.9
+    "spread_pct": 0.3
    },
-   "x_baseline": 0.99,
+   "x_baseline": 1.0,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "hi_small/clean_wc_hi_small/cuda": {
    "baseline": {
@@ -206,21 +206,21 @@
     "spread_pct": 0.9
    },
    "incumbent": {
-    "median": 2.113649036,
-    "min": 2.105866558,
-    "max": 2.131880581,
+    "median": 2.085915941,
+    "min": 2.071009963,
+    "max": 2.094697236,
     "all": [
-     2.131880581,
-     2.105866558,
-     2.115456773,
-     2.106279578,
-     2.113649036
+     2.094697236,
+     2.071009963,
+     2.072224958,
+     2.085915941,
+     2.089704881
     ],
-    "spread_pct": 1.2
+    "spread_pct": 1.1
    },
-   "x_baseline": 0.99,
+   "x_baseline": 1.0,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "hi_medium/clean_default/cuda": {
    "baseline": {
@@ -237,21 +237,21 @@
     "spread_pct": 2.6
    },
    "incumbent": {
-    "median": 14.128917181,
-    "min": 14.067055805,
-    "max": 14.323076122,
+    "median": 13.914756201,
+    "min": 13.867914895,
+    "max": 14.003079277,
     "all": [
-     14.323076122,
-     14.128917181,
-     14.141419958,
-     14.105578335,
-     14.067055805
+     13.946063543,
+     13.908824137,
+     14.003079277,
+     13.867914895,
+     13.914756201
     ],
-    "spread_pct": 1.8
+    "spread_pct": 1.0
    },
-   "x_baseline": 1.01,
+   "x_baseline": 1.03,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   },
   "hi_medium/clean_wc_hi_medium/cuda": {
    "baseline": {
@@ -268,21 +268,21 @@
     "spread_pct": 0.5
    },
    "incumbent": {
-    "median": 50.396063773,
-    "min": 50.205405335,
-    "max": 50.55813322,
+    "median": 49.543184012,
+    "min": 49.473656454,
+    "max": 49.572417311,
     "all": [
-     50.55813322,
-     50.205405335,
-     50.438317985,
-     50.378415548,
-     50.396063773
+     49.572417311,
+     49.570309681,
+     49.543184012,
+     49.473656454,
+     49.486867656
     ],
-    "spread_pct": 0.7
+    "spread_pct": 0.2
    },
-   "x_baseline": 0.97,
+   "x_baseline": 0.99,
    "regressed": false,
-   "from": "h1b"
+   "from": "h2a"
   }
  },
  "seeded_attempts": {
@@ -290,14 +290,16 @@
    "h1a",
    "h1b"
   ],
-  "H2": [],
+  "H2": [
+   "h2a"
+  ],
   "H3": [],
   "H4": []
  },
- "attempts": 2,
- "kept": 1,
+ "attempts": 3,
+ "kept": 2,
  "predicate": {
-  "4x_on_both_primary": false,
+  "4x_on_both_primary": true,
   "H1_H4_attempted_or_ruled_out": false,
   "no_guard_regressed": true,
   "every_kept_change_verified": "check by hand: the verification column of each kept row"
@@ -328,6 +330,17 @@
    "verification": "V-proof 39/39 + 55/55; V-cert unit test (planted split component); stale-clear mutant caught by T4 (V-mut); V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + l3_random + ctest rel-cuda 246/246; V-diff 10k dense (clean_default) + 10k sparse (clean_all) + 4200 metamorphic; V-mut 5/5",
    "verdict": "kept",
    "note": "KEEP; primary -47.8% (1.91x) and -40.0% (1.67x); zero guard regressions; all 9 row hashes match baseline"
+  },
+  {
+   "id": "h2a",
+   "hypothesis": "H2: fallback degree-2 filter (PCsrView::degree + TCsrView::has_two_distinct + hoisted fixed range) for clean sg and sg_ord on CPU",
+   "change": "655a96e: include/blz/primitives.hpp, src/ir/plan.cpp, src/codegen/cpu_emitter.cpp",
+   "before": "18.299 / 74.845",
+   "after": "8.727 / 18.391",
+   "delta": "-52.3 % / -75.4 %",
+   "verification": "V-proof 46/46 + 61/61 mutants (SgFilter.lean); V-cert local verified primitives (T4 sg_deg2); V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + l3_random + ctest rel-cuda 246/246; V-diff 10k dense (clean_default, per proposed D-97) + 10k sparse (clean_all) + 4200 metamorphic + HI-Small/TransXion exact hashes; V-mut 5/5",
+   "verdict": "kept",
+   "note": "KEEP; KEEP; primary -52.3% (4.01x baseline) and -75.4% (6.78x baseline); zero guard regressions (TransXion -7.5%); zero extra RSS; all 9 row hashes match baseline; h2b skipped per Amdahl budget"
   }
  ]
 }

@@ -1,6 +1,6 @@
 ---
 name: verify-algorithms
-description: "L1 of SPEC_V3 §4.3 (target T3): the Lean 4 proofs in verify/lean that the generated loop nests' shortcuts (greedy earliest/latest witness, sg_ord's order test, distinct-first scans, gs's counts, the sweep lowering, legacy reachability pruning, clean tcyc slab SCC filtering) give the literal rule's answer for all sizes, and that range mining in chunks gives the whole selection's rows and row hash (H7). Use when a change touches blzc's planner or CPU emitter (src/ir/plan.cpp, src/codegen/cpu_emitter.cpp), the snapshots in tests/snapshots that COVERAGE.md names, include/blz/{primitives,sweep,reach,slab_scc}.hpp, the chunk driver and its sinks (src/runtime/chunk_driver.cpp, block_sink.cpp, triggers.cpp's slice), a rule of SPEC_V3 §3.2 (R2-R7) or legacy Q5, or verify/lean itself; at P14, P16 and P17 phase exits; and for any new algorithm a speed change brings (SPEC_V3 §4.4 V-proof)."
+description: "L1 of SPEC_V3 §4.3 (target T3): the Lean 4 proofs in verify/lean that the generated loop nests' shortcuts (greedy earliest/latest witness, sg_ord's order test, distinct-first scans, gs's counts, the sweep lowering, legacy reachability pruning, clean tcyc slab SCC filtering, clean sg and sg_ord fallback degree-2 filtering) give the literal rule's answer for all sizes, and that range mining in chunks gives the whole selection's rows and row hash (H7). Use when a change touches blzc's planner or CPU emitter (src/ir/plan.cpp, src/codegen/cpu_emitter.cpp), the snapshots in tests/snapshots that COVERAGE.md names, include/blz/{primitives,sweep,reach,slab_scc}.hpp, the chunk driver and its sinks (src/runtime/chunk_driver.cpp, block_sink.cpp, triggers.cpp's slice), a rule of SPEC_V3 §3.2 (R2-R7) or legacy Q5, or verify/lean itself; at P14, P16 and P17 phase exits; and for any new algorithm a speed change brings (SPEC_V3 §4.4 V-proof)."
 ---
 
 # verify-algorithms: the L1 proofs (T3)
@@ -19,19 +19,20 @@ coverage record below is how a proof stays tied to the code.
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `7413686`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
-generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (39 main
-theorems, 55 mutants); `blz index-contracts` checked every contract the proofs assume (including
-`slab_scc`); and L2's chunked runs (`fuzz-diff --chunk-rows`) checked Chunks.lean's `Local`. Run:
+Sync commit: `655a96e`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
+generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (46 main
+theorems, 61 mutants); `blz index-contracts` checked every contract the proofs assume (including
+`slab_scc` and `sg_deg2`); and L2's chunked runs (`fuzz-diff --chunk-rows`) checked Chunks.lean's
+`Local`. Run:
 
 ```
-git diff --stat 7413686 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
+git diff --stat 655a96e -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
   include/blz/sweep.hpp include/blz/reach.hpp include/blz/slab_scc.hpp src/runtime/chunk_driver.cpp \
   src/runtime/block_sink.cpp src/runtime/triggers.cpp tests/snapshots verify/lean SPEC_V3.md patterns
 ```
 
 This compares the sync commit with the working tree, so uncommitted edits are listed too. Don't
-write `7413686..HEAD`, which compares commits only and misses a change before it is committed.
+write `655a96e..HEAD`, which compares commits only and misses a change before it is committed.
 If it lists nothing, the proofs still describe the code. If it lists files, read the matching rows
 of `verify/lean/COVERAGE.md`. The record, in short:
 
@@ -46,6 +47,7 @@ of `verify/lean/COVERAGE.md`. The record, in short:
 | `root_kept`, `bindings_kept`, `greedy_bindings_kept`, `ldJ_search`, `one_round_cuts` | Prune.lean (legacy strict order only) | `tcyc_trigger_reach`: tcyc_cpu.cpp | `ReachScratch::search`, `keep` (include/blz/reach.hpp) |
 | `Chunks.chunks_cover`, `mem_chunks`, `length_chunks`, `slice_eids`, `runChunked_flatten`, `runBlock_flatten`, `stream_hash`, `runBlock_hash` | Chunks.lean | none: hand-written C++ | `ChunkDriver::run_block`, `run_fused`, `run_vstats` (src/runtime/chunk_driver.cpp); `slice` (triggers.cpp); `BlockStream::put` (block_sink.cpp), the hash `blz mine` writes and `blz measure` prints |
 | `SlabScc.cppFloorDiv_bounds`, `slab_contains_window`, `slab_contains_trigger`, `closed_walk_same_label`, `slab_scc_keeps_cycle`, `slab_scc_greedy_keeps_cycle`, `filter_rows_unchanged` | SlabScc.lean (clean R4 `≤` cycles) | `clean_tcyc_trigger_slab`: tests/snapshots/clean_tcyc_cpu.cpp | `slab_scc_cycle` (plan.cpp), `CpuEmitter` slab driver, `slab_floor_div` / `SlabSccCache` / `verify_slab_scc_cert` (include/blz/slab_scc.hpp) |
+| `SgFilter.hasTwoDistinct_iff`, `pcsrDegree_ge2_of_two`, `ordInter_subset_unord`, `sg_filter_keeps_unordered`, `sg_filter_keeps_ordered`, `sg_filter_emits_unchanged`, `sg_trigger_filter_unchanged` | SgFilter.lean (clean R6a/R6b SG) | `clean_sg_{gather,scatter,ord}_trigger_sg_filter`: tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp | `sg_deg2_plan` (plan.cpp), `CpuEmitter` SG filter driver, `PCsrView::degree` / `TCsrView::has_two_distinct` (include/blz/primitives.hpp) |
 
 Every theorem takes its contracts on the code as hypotheses (`hfirst`, `hlast`, `hpl`, `hs`,
 `hsorted`, `heid`, `hin`, `hout`, `hhi`, `hvis`, `hlower`, `Search`; Chunks.lean's `Local`, `hcols`,
@@ -88,8 +90,8 @@ verify/algorithms.sh --mutants
 
 It builds a fresh copy of verify/lean in a temporary directory from an empty `.lake`. It fails on
 any build error, on `declaration uses sorry`, and on any main theorem whose axioms go beyond
-`propext`, `Classical.choice` and `Quot.sound` (Axioms.lean lists the 39 main theorems). With
-`--mutants` it then runs the 55 proof mutants of verify/lean/mutants.py. Each must fail to build at
+`propext`, `Classical.choice` and `Quot.sound` (Axioms.lean lists the 46 main theorems). With
+`--mutants` it then runs the 61 proof mutants of verify/lean/mutants.py. Each must fail to build at
 the declarations recorded for it. ctest runs the full form as `verify_algorithms` (label verify)
 when lake is found at configure time.
 
