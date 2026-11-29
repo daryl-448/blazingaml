@@ -292,6 +292,22 @@ MUTANTS = [
            "RowSink sink{data + e, nullptr, 1, true, 0, 0, false, true};",
            "cpu", "l2-smoke-cpu-chunks", "H3 sub-range direct count write ignores out.first offset",
            "P16 H3"),
+    # Parallel bucketed GraphIndex builder (SPEC v3 §5.5 H8, producer-identity V-mut).
+    Mutant("h8_parallel_drop_selfloop_inv", "src/graph/index.cpp",
+           "if (k != y) buf[cur[k >> shift]++] = {k, y, std::uint32_t(e), ts[e]};",
+           "if (k == y) buf[cur[k >> shift]++] = {k, y, std::uint32_t(e), ts[e]};",
+           "cpu", "t4-smoke", "H8 parallel builder scatters self-loops instead of non-loops under SelfLoops::drop",
+           "P16 H8"),
+    Mutant("h8_parallel_prev_same_off1", "src/graph/index.cpp",
+           "t.prev_same[j] = std::int32_t(prev_j);",
+           "t.prev_same[j] = std::int32_t(prev_j + 1);",
+           "cpu", "t4-smoke", "H8 parallel builder shifts prev_same link by +1",
+           "P16 H8"),
+    Mutant("h8_radix_skip_byte0", "src/graph/index.cpp",
+           "for (int shift = 32; shift < 64; shift += 8) {",
+           "for (int shift = 40; shift < 64; shift += 8) {",
+           "cpu", "l3", "H8 LSD radix sort skips the low byte of nbr on hubs >= 2048 edges",
+           "P16 H8", ("t4-a",)),
 ]
 
 

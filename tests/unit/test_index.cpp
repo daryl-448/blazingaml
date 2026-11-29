@@ -184,8 +184,74 @@ TEST_CASE("primitives: range, distinct_first, pair_exists, pair_latest and the c
 TEST_CASE("index: rejects an unsorted stream and out-of-range node ids") {
   const std::vector<std::uint32_t> src = {0, 1}, dst = {1, 0};
   const std::vector<std::int32_t> ts = {5, 4};
-  CHECK_THROWS_AS(GraphIndex(src, dst, ts, 2), std::invalid_argument);
-  const std::vector<std::int32_t> ok = {4, 5};
-  CHECK_THROWS_AS(GraphIndex(src, dst, ok, 1), std::invalid_argument);
-  CHECK_NOTHROW(GraphIndex(src, dst, ok, 2));
+  for (IndexBuild m : {IndexBuild::serial, IndexBuild::parallel}) {
+    CHECK_THROWS_AS(GraphIndex(src, dst, ts, 2, SelfLoops::keep, m), std::invalid_argument);
+    const std::vector<std::int32_t> ok = {4, 5};
+    CHECK_THROWS_AS(GraphIndex(src, dst, ok, 1, SelfLoops::keep, m), std::invalid_argument);
+    CHECK_NOTHROW(GraphIndex(src, dst, ok, 2, SelfLoops::keep, m));
+  }
+}
+
+TEST_CASE("index: parallel builder is byte-identical to serial on fuzz graphs, sparse-time, hubs and edge cases (H8)") {
+  // Edge cases: empty graph (n=0, m=0), empty with nodes, and all-self-loops under drop.
+  {
+    const std::vector<std::uint32_t> empty_u;
+    const std::vector<std::int32_t> empty_t;
+    for (std::uint64_t n : {std::uint64_t(0), std::uint64_t(5)}) {
+      const GraphIndex s(empty_u, empty_u, empty_t, n, SelfLoops::drop, IndexBuild::serial);
+      const GraphIndex p(empty_u, empty_u, empty_t, n, SelfLoops::drop, IndexBuild::parallel);
+      REQUIRE(p.built_parallel());
+      REQUIRE(s.arrays_equal(p));
+      REQUIRE(s.arrays_fnv1a() == p.arrays_fnv1a());
+      REQUIRE(s.bytes() == p.bytes());
+    }
+    const std::vector<std::uint32_t> sl_u = {0, 2, 2, 1};
+    const std::vector<std::int32_t> sl_t = {0, 1, 1, 2};
+    for (SelfLoops sl : {SelfLoops::keep, SelfLoops::drop}) {
+      const GraphIndex s(sl_u, sl_u, sl_t, 4, sl, IndexBuild::serial);
+      const GraphIndex p(sl_u, sl_u, sl_t, 4, sl, IndexBuild::parallel);
+      REQUIRE(p.built_parallel());
+      REQUIRE(s.arrays_equal(p));
+      REQUIRE(s.arrays_fnv1a() == p.arrays_fnv1a());
+      REQUIRE(s.bytes() == p.bytes());
+    }
+  }
+  // Dense and sparse fuzz graphs, both self-loop modes.
+  for (std::uint64_t seed = 0; seed < 200; ++seed) {
+    for (FuzzSetting st : {FuzzSetting::dense, FuzzSetting::sparse}) {
+      const FuzzGraph fg = fuzz_graph(seed, st);
+      for (SelfLoops sl : {SelfLoops::keep, SelfLoops::drop}) {
+        const GraphIndex s(fg.src, fg.dst, fg.ts, fg.n, sl, IndexBuild::serial);
+        const GraphIndex p(fg.src, fg.dst, fg.ts, fg.n, sl, IndexBuild::parallel);
+        INFO("seed " << seed << " sparse " << (st == FuzzSetting::sparse) << " drop " << (sl == SelfLoops::drop));
+        REQUIRE(p.built_parallel());
+        REQUIRE(s.arrays_equal(p));
+        REQUIRE(s.arrays_fnv1a() == p.arrays_fnv1a());
+        REQUIRE(s.bytes() == p.bytes());
+      }
+    }
+  }
+  // Large hub (>= 2048 edges) with multi-byte node ids (n = 70,000) to exercise LSD radix sort and B > 1.
+  {
+    const std::uint32_t n = 70000;
+    const std::uint32_t hub = 65537;
+    std::vector<std::uint32_t> src, dst;
+    std::vector<std::int32_t> ts;
+    Lcg r{42};
+    for (std::uint32_t i = 0; i < 9000; ++i) {
+      const std::uint32_t u = (i % 3 == 0) ? hub : r.below(n);
+      const std::uint32_t v = (i % 5 == 0) ? hub : r.below(n);
+      src.push_back(u);
+      dst.push_back(v);
+      ts.push_back(std::int32_t(i / 4));
+    }
+    for (SelfLoops sl : {SelfLoops::keep, SelfLoops::drop}) {
+      const GraphIndex s(src, dst, ts, n, sl, IndexBuild::serial);
+      const GraphIndex p(src, dst, ts, n, sl, IndexBuild::parallel);
+      REQUIRE(p.built_parallel());
+      REQUIRE(s.arrays_equal(p));
+      REQUIRE(s.arrays_fnv1a() == p.arrays_fnv1a());
+      REQUIRE(s.bytes() == p.bytes());
+    }
+  }
 }

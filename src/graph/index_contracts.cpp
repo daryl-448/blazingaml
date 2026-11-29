@@ -23,6 +23,7 @@ const char* contract_name(Contract c) {
     case Contract::search: return "search";
     case Contract::slab_scc: return "slab_scc";
     case Contract::sg_deg2: return "sg_deg2";
+    case Contract::parallel_build: return "parallel_build";
   }
   return "?";
 }
@@ -379,9 +380,18 @@ std::string Direction::where() const {
 
 void check_index_contracts(const EdgeList& g, std::uint64_t id, SelfLoops mode, std::int32_t windows,
                            IndexContracts& res) {
-  const GraphIndex index(g.src, g.dst, g.ts, g.n, mode);
+  const GraphIndex index(g.src, g.dst, g.ts, g.n, mode, IndexBuild::serial);
+  const GraphIndex par(g.src, g.dst, g.ts, g.n, mode, IndexBuild::parallel);
   const GraphView& v = index.view();
   const bool had = !res.first.empty();
+  ++res.checks[std::size_t(Contract::parallel_build)];
+  if (!par.built_parallel() || !index.arrays_equal(par) || index.bytes() != par.bytes()) {
+    ++res.violations[std::size_t(Contract::parallel_build)];
+    if (res.first.empty())
+      res.first = "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " +
+                  edges_text(g) + "), " + (mode == SelfLoops::drop ? "self-loops dropped" : "self-loops kept") +
+                  ": parallel_build: arrays or bytes differ from serial builder";
+  }
   for (const bool out : {true, false}) {
     Direction d{g, out ? v.out : v.in, out ? v.pout : v.pin, out, std::vector<std::vector<std::uint32_t>>(g.n), res,
                 id, mode};

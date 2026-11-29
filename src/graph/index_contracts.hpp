@@ -44,8 +44,11 @@ enum class Contract {
   // PCsrView::degree and TCsrView::has_two_distinct against exact distinct neighbour counts on
   // every list subrange.
   sg_deg2,
+  // Parallel bucketed index builder (src/graph/index.cpp, SPEC v3 §5.5 H8): every T-CSR and P-CSR
+  // array and bytes() from IndexBuild::parallel is byte-identical to IndexBuild::serial.
+  parallel_build,
 };
-inline constexpr std::size_t kContracts = 11;
+inline constexpr std::size_t kContracts = 12;
 const char* contract_name(Contract c);
 
 struct IndexContracts {

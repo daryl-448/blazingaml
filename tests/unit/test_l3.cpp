@@ -1026,3 +1026,56 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   CHECK(hits.hybrid_gpu > 0);
 #endif
 }
+
+TEST_CASE("L3 H8: parallel GraphIndex is byte-identical to serial on dense, sparse and radix-hub graphs", "[l3]") {
+  const int saved_threads = omp_get_max_threads();
+  std::uint64_t parallel_builds = 0, radix_hub_builds = 0;
+  check(30, [&] {
+    const std::uint64_t seed = *rc::gen::arbitrary<std::uint64_t>();
+    const bool sparse = *rc::gen::arbitrary<bool>();
+    const bool make_hub = (seed % 5 == 0);
+    omp_set_num_threads(4);
+    if (make_hub) {
+      // Hub with >= 2048 edges and multi-byte node ids to exercise LSD radix sort and multi-thread bucketing.
+      Rng r{seed};
+      const std::uint32_t n = std::uint32_t(r.in(5000, 70000));
+      const std::uint32_t hub = std::uint32_t(r.below(n));
+      const std::uint32_t m = std::uint32_t(r.in(2600, 4200));
+      std::vector<std::uint32_t> src(m), dst(m);
+      std::vector<std::int32_t> ts(m);
+      std::int32_t t = 0;
+      for (std::uint32_t i = 0; i < m; ++i) {
+        t += std::int32_t(r.in(0, 2));
+        src[i] = (i % 5 != 0) ? hub : std::uint32_t(r.below(n));
+        dst[i] = (i % 7 == 0) ? hub : std::uint32_t(r.below(n));
+        ts[i] = t;
+      }
+      for (SelfLoops sl : {SelfLoops::keep, SelfLoops::drop}) {
+        const GraphIndex s(src, dst, ts, n, sl, IndexBuild::serial);
+        const GraphIndex p(src, dst, ts, n, sl, IndexBuild::parallel);
+        RC_ASSERT(p.built_parallel());
+        RC_ASSERT(s.bytes() == p.bytes());
+        RC_ASSERT(s.arrays_equal(p));
+        RC_ASSERT(s.arrays_fnv1a() == p.arrays_fnv1a());
+        ++parallel_builds;
+        ++radix_hub_builds;
+      }
+    } else {
+      const FuzzGraph fg = fuzz_graph(seed, sparse ? FuzzSetting::sparse : FuzzSetting::dense);
+      for (SelfLoops sl : {SelfLoops::keep, SelfLoops::drop}) {
+        const GraphIndex s(fg.src, fg.dst, fg.ts, fg.n, sl, IndexBuild::serial);
+        const GraphIndex p(fg.src, fg.dst, fg.ts, fg.n, sl, IndexBuild::parallel);
+        RC_ASSERT(p.built_parallel());
+        RC_ASSERT(s.bytes() == p.bytes());
+        RC_ASSERT(s.arrays_equal(p));
+        RC_ASSERT(s.arrays_fnv1a() == p.arrays_fnv1a());
+        ++parallel_builds;
+      }
+    }
+  });
+  omp_set_num_threads(saved_threads);
+  std::printf("  H8 index identity: %llu parallel builds, %llu radix-hub builds\n",
+              (unsigned long long)parallel_builds, (unsigned long long)radix_hub_builds);
+  CHECK(parallel_builds > 0);
+  CHECK(radix_hub_builds > 0);
+}
