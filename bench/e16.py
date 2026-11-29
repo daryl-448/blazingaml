@@ -25,14 +25,15 @@ and clean_e16_q8 with every quirk. `mine` skips a directory whose features.json 
   training noise. A fit is cached in features/e16/fits.json under the hashes of its inputs.
 - Validation ends at the first eid of the timestamp holding eid 4,062,676 when that eid does not
   start a timestamp (SPEC v3 §6.3); the rows in between are scored nowhere. Test rows are never read.
-Writes results/e16_clean.{json,md}.
+Writes results/e16_clean_rerun.{json,md}.
 
 The legacy parts of E16 were deleted at SPEC v3 D-108 with the legacy profiles, the legacy oracle
 and `blz vstats`: v1_e16's runs and fit, the v1 check (clean_e16_q8 under `--quirks all` against
 v1_e16, and sg_ord against V2's sg_ordered_v1w, SPEC v3 F6) and the DG-2 ledger reproduction
-(v1_default's features/p7_cpu_default). results/e16_clean*.{json,md} keep their recorded values.
+(v1_default's features/p7_cpu_default). A rerun writes results/e16_clean_rerun*.{json,md}, so
+results/e16_clean.{json,md} and results/e16_clean_transxion.{json,md} keep their recorded values.
 
-`--dataset transxion` (SPEC v3 §3.6, §7 P15): features/e16_transxion/, results/e16_clean_transxion.
+`--dataset transxion` (SPEC v3 §3.6, §7 P15): features/e16_transxion/, results/e16_clean_rerun_transxion.
 Every run mines only the fit and validation rows (`--triggers train`, [0, b_test)), and the splits
 are the .blzg's (`blz prepare`'s, §6.3).
 `--smoke` mines and fits the prefix [0, SMOKE_ROWS) instead (fit the first 3/4, validate the rest),
@@ -56,16 +57,16 @@ import ladder as Lad  # noqa: E402
 
 ROOT = Lad.ROOT
 FEAT = ROOT / "features/e16"
-OUT = ROOT / "results/e16_clean.json"
+OUT = ROOT / "results/e16_clean_rerun.json"
 FIT = (0, 3_047_216)  # SPEC v2 §3.3
 VAL_END_LEGACY = 4_062_676
 VSTATS_WINDOW = 86_400  # V2 F1 (SPEC v2 §4.4 R7): one window, time_window = vertex_stats_tw = 86,400
 # The dataset (set by configure()): HI-Small mines every row; TransXion only its fit and validation rows.
 DATASETS = {
     "hi_small": {"name": "HI-Small", "graph": Lad.GRAPH, "blz": Lad.BLZ, "feat": "features/e16",
-                 "out": "results/e16_clean.json", "triggers": None},
+                 "out": "results/e16_clean_rerun.json", "triggers": None},
     "transxion": {"name": "TransXion", "graph": "data/transxion.blzg", "blz": "build/rel-cuda/blz",
-                  "feat": "features/e16_transxion", "out": "results/e16_clean_transxion.json", "triggers": "train"},
+                  "feat": "features/e16_transxion", "out": "results/e16_clean_rerun_transxion.json", "triggers": "train"},
 }
 DS = DATASETS["hi_small"]
 GRAPH, BLZ = DS["graph"], DS["blz"]
@@ -362,8 +363,8 @@ def fit_weights(r):
 
 
 def xgb_fit(data, cols, weight=None):
-    """Lad.fit's training and scoring (QuantileDMatrix in batches, the validation matrix on the fit
-    matrix's cuts), returning the booster and the validation scores as well."""
+    """Training on the fit rows and scoring the validation rows (QuantileDMatrix in batches, the
+    validation matrix on the fit matrix's cuts), returning the booster and the validation scores."""
     params, rounds, threshold, batch_rows = Lad.xgb_setup(recipe())
     (fa, fb), (va, vb) = data.splits["fit"], data.splits["val"]
     yf, yv = data.labels("fit"), data.labels("val")

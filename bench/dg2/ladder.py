@@ -17,7 +17,6 @@ import os
 import platform
 import subprocess
 import sys
-import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -32,12 +31,6 @@ ROOT = Path(__file__).resolve().parents[2]
 GRAPH = "data/hi_small.blzg"
 BLZ = "build/rel/blz"
 XGB_CONFIG = "configs/xgb_default.yaml"
-# R0's features: v1_default on the CPU backend, all rows (P7, AC-V2-0).
-V1_FEATURES = "features/p7_cpu_default"
-V1_PROFILE = "configs/profiles/v1_default.yaml"
-V1_PROFILE_ID = "b21580d6e129821a"
-V1_FNV1A = {"fan_in": 10768036772042710147, "fan_out": 904878896487262018, "deg_in": 3321375241280117763,
-            "deg_out": 3341707662053112211, "sg": 18124683238158106329, "tcyc": 7737672036140136160}
 BLOCK_ORDER = ["fan_in", "fan_out", "deg_in", "deg_out", "tcyc", "sg"]  # SPEC §10.1: the Table 2 order
 MGNN_TS_OFFSET = 10  # F9: seconds since the first row's midnight (2022/09/01) minus 10 s
 SMOKE_SPLITS = {"fit": (0, 1_000_000), "val": (2_000_000, 3_000_000)}
@@ -148,22 +141,16 @@ class Data:
 
 
 class Features:
-    """A feature directory written by `blz mine` (manifest_version 2) or tools/gfp/dg2_features.py."""
+    """A feature directory written by `blz mine` (manifest_version 2)."""
 
     def __init__(self, data, d):
         self.dir = ROOT / d
         self.meta = json.loads((self.dir / "features.json").read_text())
         m = self.meta
-        if m.get("producer") == "tools/gfp/dg2_features.py":
-            self.source, self.first, self.last = "gfp", m["rows"]["first"], m["rows"]["last"]
-            self.gfp_recipe = m["gfp_recipe"]["id"]
-            self.profile_id = None
-        else:
-            t, edges = m["triggers"], m.get("edges", data.g.m)  # edges < m: blz mine --edges (R5)
-            if t.get("sampled") or t["first"] != 0 or t["last"] != edges:
-                raise SystemExit(f"{d}: not a mining of every row of its graph ({t}, edges {edges})")
-            self.source, self.first, self.last = "profile", 0, edges
-            self.profile_id, self.gfp_recipe = m["profile"]["id"], None
+        t, edges = m["triggers"], m.get("edges", data.g.m)  # edges < m: blz mine --edges
+        if t.get("sampled") or t["first"] != 0 or t["last"] != edges:
+            raise SystemExit(f"{d}: not a mining of every row of its graph ({t}, edges {edges})")
+        self.first, self.last, self.profile_id = 0, edges, m["profile"]["id"]
         if m.get("smoke_stand_in") is None and csv_sha256_of(m) != data.csv_sha256:
             raise SystemExit(f"{d}: mined from another CSV")
         self.blocks, self._cache = {}, {}
@@ -307,45 +294,7 @@ def resolved_base_score(config_json):
     return float(v.strip("[]").split(",")[0]) if isinstance(v, str) else float(v)
 
 
-def fit(data, recipe, set_name, cols=None):
-    """Trains on data.splits["fit"] and scores data.splits["val"]. cols: the (name, getter)
-    columns, for sets other than xgb_only and all (E8, bench/dg2/e8.py at 3f7b780); default recipe_columns()."""
-    cols = recipe_columns(data, recipe, set_name) if cols is None else cols
-    params, rounds, threshold, batch_rows = xgb_setup(recipe)
-    (fa, fb), (va, vb) = data.splits["fit"], data.splits["val"]
-    dirs = ([recipe["features"]["dir"]] if set_name != "xgb_only" else []) + \
-        ([recipe["family"]["dir"]] if recipe.get("family") else [])
-    for d in dirs:
-        f = Features(data, d)
-        if not (f.covers(fa, fb) and f.covers(va, vb)):
-            raise SystemExit(f"{d} does not cover the fit and validation rows")
-    yf, yv = data.labels("fit"), data.labels("val")
-    t0 = time.time()
-    dfit = xgb.QuantileDMatrix(Batches(cols, fa, fb, yf, batch_rows), max_bin=params["max_bin"],
-                               nthread=params["nthread"])
-    dval = xgb.QuantileDMatrix(Batches(cols, va, vb, yv, batch_rows), ref=dfit, nthread=params["nthread"])
-    t_mat = time.time() - t0
-    bst = xgb.train(params, dfit, num_boost_round=rounds)
-    t_train = time.time() - t0 - t_mat
-    score = bst.predict(dval)
-    met = metrics(score, yv, threshold)
-    cfg_json = bst.save_config()
-    gain = bst.get_score(importance_type="gain")
-    names = [c for c, _ in cols]
-    top = sorted(((v, names[int(k[1:])]) for k, v in gain.items()), reverse=True)[:10]
-    total_gain = {names[int(k[1:])]: v for k, v in bst.get_score(importance_type="total_gain").items()}
-    return {"columns": {"names": names, "count": len(names)}, "validation": met,
-            "rows": {"fit": [fa, fb], "val": [va, vb], "fit_positives": int(yf.sum()), "val_positives": int(yv.sum())},
-            "xgb": {"version": xgb.__version__, "params": params, "num_boost_round": rounds, "threshold": threshold,
-                    "batch_rows": batch_rows, "base_score_resolved": resolved_base_score(cfg_json),
-                    "config": cfg_json},
-            "top_gain": [[n, round(v, 3)] for v, n in top], "total_gain": total_gain,
-            **({"raw_amounts_changed_by_%f": data.mgnn()["amounts_changed_by_%f"]} if recipe["raw"] else {}),
-            "seconds": {"matrices": round(t_mat, 2), "train": round(t_train, 2)}}
-
-
 def r0_recipe():
     return {"ids": "v1", "base_score": None, "raw": None,
-            "features": {"dir": V1_FEATURES, "source": "profile", "profile": V1_PROFILE,
-                         "profile_id": V1_PROFILE_ID},
+            "features": None,
             "family": None, "xgb": {"scale_pos_weight": 1, "max_depth": 6, "num_boost_round": 100}}
