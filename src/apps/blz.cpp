@@ -1848,6 +1848,14 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
                   std::string(blz::block_name(pb.block)).c_str(), (unsigned long long)(r.graphs - l),
                   (unsigned long long)l, (unsigned long long)work_limit);
   res["path_hits"] = path_hits(r.hits, r.nonzero_rows, prof, r.vstats_nonzero_rows, r.vstats_sides);
+  if (be == blz::Backend::cpu) {
+    const auto& f = r.filtered;
+    std::printf("  filtered: slab-scc %llu triggers, %llu bindings; sg-filter %llu triggers, %llu bindings\n",
+                (unsigned long long)f.slab_triggers, (unsigned long long)f.slab_bindings,
+                (unsigned long long)f.sg_triggers, (unsigned long long)f.sg_bindings);
+    res["path_hits"]["slab_scc"] = {{"triggers_filtered", f.slab_triggers}, {"bindings_filtered", f.slab_bindings}};
+    res["path_hits"]["sg_filter"] = {{"triggers_filtered", f.sg_triggers}, {"bindings_filtered", f.sg_bindings}};
+  }
   if (bad) std::printf("%s\n", res.dump(1).c_str());
   merge_report(report, name, res);
   return bad == 0 ? 0 : 2;

@@ -56,6 +56,7 @@ struct Mined {
   std::array<bool, kAllBlocks.size()> limited{};
   std::vector<double> vs;  // the profile's vstats, once: they have no threshold
   std::uint64_t vs_sides = 0;
+  CpuBlockTiming cpu;  // the cpu backend's filter counters, summed over the blocks
 };
 
 Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t window, const BlockBins& bins,
@@ -95,9 +96,14 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
             if (pb.block == Block::sg && pb.patterns.size() == 1) oracle->mine_sg_gather(p, 0, m, r.data());
             else oracle->mine(pb.block, p, 0, m, r.data());
             break;
-          case Backend::cpu:
-            mine_cpu(index->view(), pb.patterns, p, prof.visibility, all, Schedule::dynamic, r.data());
+          case Backend::cpu: {
+            const CpuBlockTiming ti = mine_cpu(index->view(), pb.patterns, p, prof.visibility, all, Schedule::dynamic, r.data());
+            out.cpu.slab_triggers_filtered += ti.slab_triggers_filtered;
+            out.cpu.slab_bindings_filtered += ti.slab_bindings_filtered;
+            out.cpu.sg_triggers_filtered += ti.sg_triggers_filtered;
+            out.cpu.sg_bindings_filtered += ti.sg_bindings_filtered;
             break;
+          }
           case Backend::cuda: miner->mine(*dg, pb.patterns, p, prof.visibility, 0, m, runs[t].gpu, r.data()); break;
           case Backend::hybrid:
             p.reach_prune = true;  // as blz mine --backend hybrid runs it (SPEC v2 §8 S6)
@@ -349,6 +355,10 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
     out.edges += m;
     out.hits += fuzz_hits(fg);
     out.vstats_sides += want.vs_sides;
+    out.filtered.slab_triggers += want.cpu.slab_triggers_filtered;
+    out.filtered.slab_bindings += want.cpu.slab_bindings_filtered;
+    out.filtered.sg_triggers += want.cpu.sg_triggers_filtered;
+    out.filtered.sg_bindings += want.cpu.sg_bindings_filtered;
     for (std::uint64_t e = 0; e < want.vs.size() / kVstatsCols; ++e)
       out.vstats_nonzero_rows += std::any_of(want.vs.begin() + std::ptrdiff_t(e * kVstatsCols),
                                              want.vs.begin() + std::ptrdiff_t((e + 1) * kVstatsCols),
@@ -376,6 +386,10 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
         res.hits += local.hits;
         res.vstats_nonzero_rows += local.vstats_nonzero_rows;
         res.vstats_sides += local.vstats_sides;
+        res.filtered.slab_triggers += local.filtered.slab_triggers;
+        res.filtered.slab_bindings += local.filtered.slab_bindings;
+        res.filtered.sg_triggers += local.filtered.sg_triggers;
+        res.filtered.sg_bindings += local.filtered.sg_bindings;
         for (std::size_t b = 0; b < kAllBlocks.size(); ++b) {
           res.limited_graphs[b] += local.limited_graphs[b];
           res.nonzero_rows[b] += local.nonzero_rows[b];
