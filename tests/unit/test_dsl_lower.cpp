@@ -12,8 +12,8 @@ namespace {
 std::string src(const std::string& rel) { return std::string(BLZ_SOURCE_DIR) + "/" + rel; }
 
 const char* kHead =
-    "version: 1\npattern: p\nblock: fan_in\nwindow: {span: d, lower: open}\n"
-    "trigger: {edge: e0, src: U, dst: V}\n";
+    "version: 1\npattern: p\nblock: fan_in\nwindow: {span: d, lower: open}\nfamily: clean\n"
+    "visibility: timestamp\ntrigger: {edge: e0, src: U, dst: V}\n";
 
 ir::Pattern compile(const std::string& body, const ir::IntEnv& overrides = {}) {
   return ir::compile_text(std::string(kHead) + body, "x.yaml", overrides);
@@ -147,17 +147,16 @@ TEST_CASE("lower: witness: latest bounds later scans from above; min() of ints")
                      "    constraints: [{break_if: \"h2.t >= h1.t\"}]\n") == "ok");
 }
 
-TEST_CASE("lower: visibility timestamp and indexed vars are accepted") {
+TEST_CASE("lower: indexed vars are accepted") {
   const ir::Pattern p = ir::compile_text(
-      "version: 1\npattern: p\nblock: sg\nwindow: {span: d, lower: closed}\nvisibility: timestamp\n"
+      "version: 1\npattern: p\nblock: sg\nwindow: {span: d, lower: open}\nfamily: clean\nvisibility: timestamp\n"
       "trigger: {edge: e0, src: U, dst: V}\n"
       "stages:\n  - {id: h, op: for_all, src: V.out, edge: h1, dst_var: \"C[1]\"}\n"
       "  - {id: c, op: exists, src: \"C[1].out\", node: U, edge: c3, constraints: [{skip_if: \"C[1] == V\"}]}\n",
       "y.yaml");
-  CHECK(p.visibility == ir::Visibility::timestamp);
   CHECK(p.levels.at(1).binding->bind_var == "C[1]");
   CHECK(p.levels.at(1).checks.at(0).operands[0].node == "C[1]");
-  CHECK_FALSE(p.levels.at(1).binding->operands[0].lo[0].strict);  // closed window
+  CHECK(p.levels.at(1).binding->operands[0].lo[0].strict);  // the open window, t' > t - d (R2)
 }
 
 TEST_CASE("lower: the depth limit is 16 binding levels (E301)") {
@@ -372,15 +371,12 @@ TEST_CASE("plan: blzc --disable names (SPEC v2 §7.2)") {
   CHECK(sg.levels.at(1).checks.at(0).materialize);
 }
 
-TEST_CASE("lower: family clean and one_instance (SPEC v3 §3.2, R7)") {
-  const std::string head =
-      "version: 1\npattern: p\nblock: fan_in\nwindow: {span: d, lower: open}\nfamily: clean\n"
-      "visibility: timestamp\ntrigger: {edge: e0, src: U, dst: V}\n";
+TEST_CASE("lower: one_instance (SPEC v3 R7)") {
+  const std::string head = kHead;
   const std::string count = "  - id: c\n    op: count\n    src: V.in\n    edge: e1\n    output: n\n    emit: {size: n}\n";
   const ir::Pattern fan = ir::compile_text(head + "stages:\n" + count, "x.yaml");
-  CHECK(fan.family == ir::Family::clean);
   CHECK(fan.one_instance);
-  CHECK(ir::dump(fan).find("pattern p block fan_in family clean one instance\n") == 0);
+  CHECK(ir::dump(fan).find("pattern p block fan_in one instance\n") == 0);
   // Two root emits are two instances per trigger.
   const std::string count2 = "  - id: d\n    op: count\n    src: U.out\n    edge: e2\n    output: m\n    emit: {size: m}\n";
   CHECK_FALSE(ir::compile_text(head + "stages:\n" + count + count2, "x.yaml").one_instance);
@@ -389,9 +385,20 @@ TEST_CASE("lower: family clean and one_instance (SPEC v3 §3.2, R7)") {
       "stages:\n  - id: b\n    op: for_all\n    src: V.in\n    edge: e1\n    dst_var: S\n"
       "  - id: c\n    op: count\n    src: S.in\n    edge: e2\n    output: n\n    emit: {size: n}\n";
   CHECK_FALSE(ir::compile_text(head + bound, "x.yaml").one_instance);
-  // A spec without the family key gets the flag too; its dump has no family.
-  const ir::Pattern legacy = compile("stages:\n" + count);
-  CHECK(legacy.family == ir::Family::legacy);
-  CHECK(legacy.one_instance);
-  CHECK(ir::dump(legacy).find("pattern p block fan_in\n") == 0);
+}
+
+TEST_CASE("parse: every spec is family: clean (SPEC v3 §3.2, D-108)") {
+  const std::string body = "trigger: {edge: e0, src: U, dst: V}\nstages:\n"
+                           "  - {id: c, op: count, src: V.in, edge: e1, output: n, emit: {size: n}}\n";
+  const std::string top = "version: 1\npattern: p\nblock: fan_in\nwindow: {span: d, lower: open}\n";
+  for (const char* fam : {"", "family: legacy\n"}) {
+    INFO(fam);
+    try {
+      ir::compile_text(top + fam + "visibility: timestamp\n" + body, "x.yaml");
+      FAIL_CHECK("accepted");
+    } catch (const CompileError& e) {
+      CHECK(e.code() == "E101");
+      CHECK(std::string(e.what()).find("family") != std::string::npos);
+    }
+  }
 }

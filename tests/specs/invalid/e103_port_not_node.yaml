@@ -18,3 +18,5 @@ stages:
     src: n.out
     edge: e2
     output: m
+family: clean
+visibility: timestamp

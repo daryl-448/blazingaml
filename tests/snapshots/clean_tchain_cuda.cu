@@ -13,13 +13,13 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
   const std::uint32_t v_V = g.dst[e];
   const std::int64_t t = g.ts[e];
   const std::int64_t p_delta_chain = p.span;
-  // visibility (SPEC v2 §6.1), once per trigger: stream sees eid <= e, timestamp sees ts <= t
-  const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   if (v_U == v_V) return;
   // stage hop_1 (for_all, distinct)
   // scan T-CSR U.in distinct-first: each C1 once, h1 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-  // h1 in U.in: ts >= t - delta_chain + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+  // h1 in U.in: ts >= t - delta_chain + 1, visible: ts <= t
   const Range r_h1 = g.in.range(v_U, t - p_delta_chain + 1, vis_t, vis_e);
   // heavy kernel: the lanes split this scan (stride 32); each lane owns its bindings
   for (std::uint32_t j_h1 = r_h1.lo + lane; j_h1 < r_h1.hi; j_h1 += cuda::kWarpSize) {
@@ -30,7 +30,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
     out.emit(2, 2);
     // stage hop_2 (for_all, distinct)
     // scan T-CSR C1.in distinct-first: each C2 once, h2 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-    // h2 in C1.in: ts >= t - delta_chain + 1, ts <= h1.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+    // h2 in C1.in: ts >= t - delta_chain + 1, ts <= h1.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
     const Range r_h2 = g.in.range(v_C1, t - p_delta_chain + 1, min_ts(ts_h1, vis_t), vis_e);
     for (std::uint32_t j_h2 = r_h2.lo; j_h2 < r_h2.hi; ++j_h2) {
       if (!g.in.distinct_first(j_h2, r_h2.lo)) continue;
@@ -40,7 +40,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
       out.emit(3, 2);
       // stage hop_3 (for_all, distinct)
       // scan T-CSR C2.in distinct-first: each C3 once, h3 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-      // h3 in C2.in: ts >= t - delta_chain + 1, ts <= h2.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+      // h3 in C2.in: ts >= t - delta_chain + 1, ts <= h2.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
       const Range r_h3 = g.in.range(v_C2, t - p_delta_chain + 1, min_ts(ts_h2, vis_t), vis_e);
       for (std::uint32_t j_h3 = r_h3.lo; j_h3 < r_h3.hi; ++j_h3) {
         if (!g.in.distinct_first(j_h3, r_h3.lo)) continue;
@@ -50,7 +50,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
         out.emit(4, 2);
         // stage hop_4 (for_all, distinct)
         // scan T-CSR C3.in distinct-first: each C4 once, h4 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-        // h4 in C3.in: ts >= t - delta_chain + 1, ts <= h3.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+        // h4 in C3.in: ts >= t - delta_chain + 1, ts <= h3.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
         const Range r_h4 = g.in.range(v_C3, t - p_delta_chain + 1, min_ts(ts_h3, vis_t), vis_e);
         for (std::uint32_t j_h4 = r_h4.lo; j_h4 < r_h4.hi; ++j_h4) {
           if (!g.in.distinct_first(j_h4, r_h4.lo)) continue;
@@ -60,7 +60,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
           out.emit(5, 2);
           // stage hop_5 (for_all, distinct)
           // scan T-CSR C4.in distinct-first: each C5 once, h5 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-          // h5 in C4.in: ts >= t - delta_chain + 1, ts <= h4.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+          // h5 in C4.in: ts >= t - delta_chain + 1, ts <= h4.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
           const Range r_h5 = g.in.range(v_C4, t - p_delta_chain + 1, min_ts(ts_h4, vis_t), vis_e);
           for (std::uint32_t j_h5 = r_h5.lo; j_h5 < r_h5.hi; ++j_h5) {
             if (!g.in.distinct_first(j_h5, r_h5.lo)) continue;
@@ -70,7 +70,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
             out.emit(6, 2);
             // stage hop_6 (for_all, distinct)
             // scan T-CSR C5.in distinct-first: each C6 once, h6 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-            // h6 in C5.in: ts >= t - delta_chain + 1, ts <= h5.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+            // h6 in C5.in: ts >= t - delta_chain + 1, ts <= h5.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
             const Range r_h6 = g.in.range(v_C5, t - p_delta_chain + 1, min_ts(ts_h5, vis_t), vis_e);
             for (std::uint32_t j_h6 = r_h6.lo; j_h6 < r_h6.hi; ++j_h6) {
               if (!g.in.distinct_first(j_h6, r_h6.lo)) continue;
@@ -80,7 +80,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
               out.emit(7, 2);
               // stage hop_7 (for_all, distinct)
               // scan T-CSR C6.in distinct-first: each C7 once, h7 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-              // h7 in C6.in: ts >= t - delta_chain + 1, ts <= h6.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+              // h7 in C6.in: ts >= t - delta_chain + 1, ts <= h6.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
               const Range r_h7 = g.in.range(v_C6, t - p_delta_chain + 1, min_ts(ts_h6, vis_t), vis_e);
               for (std::uint32_t j_h7 = r_h7.lo; j_h7 < r_h7.hi; ++j_h7) {
                 if (!g.in.distinct_first(j_h7, r_h7.lo)) continue;
@@ -90,7 +90,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
                 out.emit(8, 2);
                 // stage hop_8 (for_all, distinct)
                 // scan T-CSR C7.in distinct-first: each C8 once, h8 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-                // h8 in C7.in: ts >= t - delta_chain + 1, ts <= h7.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+                // h8 in C7.in: ts >= t - delta_chain + 1, ts <= h7.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
                 const Range r_h8 = g.in.range(v_C7, t - p_delta_chain + 1, min_ts(ts_h7, vis_t), vis_e);
                 for (std::uint32_t j_h8 = r_h8.lo; j_h8 < r_h8.hi; ++j_h8) {
                   if (!g.in.distinct_first(j_h8, r_h8.lo)) continue;
@@ -100,7 +100,7 @@ __device__ inline void clean_tchain_trigger_warp(const GraphView& g, const Param
                   out.emit(9, 2);
                   // stage hop_9 (for_all, distinct)
                   // scan T-CSR C8.in distinct-first: each C9 once, h9 = its latest witness in range (witness: latest, SPEC v2 §8 S5): a P-CSR pair_latest probe per binding
-                  // h9 in C8.in: ts >= t - delta_chain + 1, ts <= h8.t, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger; the upper bounds fold into the range end (no per-element break)
+                  // h9 in C8.in: ts >= t - delta_chain + 1, ts <= h8.t, visible: ts <= t; the upper bounds fold into the range end (no per-element break)
                   const Range r_h9 = g.in.range(v_C8, t - p_delta_chain + 1, min_ts(ts_h8, vis_t), vis_e);
                   for (std::uint32_t j_h9 = r_h9.lo; j_h9 < r_h9.hi; ++j_h9) {
                     if (!g.in.distinct_first(j_h9, r_h9.lo)) continue;

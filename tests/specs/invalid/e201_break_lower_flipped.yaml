@@ -18,3 +18,5 @@ stages:
     dst_var: C2
     constraints:
       - skip_if: "h2.t <= h1.t"
+family: clean
+visibility: timestamp

@@ -25,7 +25,7 @@ code. `verify/algorithms.sh` builds this library from scratch and fails if any t
 - `Scan`: a distinct-first scan meets the hop contracts; count_distinct counts distinct
   neighbours.
 - `Gs`: gs's two counts, its gate and its folded order test give min(|A|, |B|) (R7).
-- `Sweep`: the sweep lowering emits the per-trigger count, edge and distinct, both visibilities.
+- `Sweep`: the sweep lowering emits the per-trigger count, edge and distinct, at timestamp visibility.
 - `Chunks`: the chunk driver's range mining (H7): a selection mined in chunks gives the whole
   selection's rows and hash.
 - `SlabScc`: slab SCC filter for clean tcyc (H1): floor-division slab containment (negative t

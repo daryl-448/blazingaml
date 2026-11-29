@@ -1,10 +1,10 @@
-# expect: E101 6:9 -- family is legacy or clean
+# expect: E101 6:9 -- family must be clean (SPEC v3 §3.2)
 version: 1
 pattern: p
 block: fan_in
 window: {span: d, lower: open}
 family: tidy
-visibility: stream
+visibility: timestamp
 trigger: {edge: e0, src: U, dst: V}
 constraints: [{skip_if: "U == V"}]
 stages:

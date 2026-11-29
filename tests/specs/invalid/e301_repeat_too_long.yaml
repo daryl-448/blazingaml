@@ -7,3 +7,5 @@ trigger: {edge: e0, src: U, dst: V}
 stages:
   - repeat: {var: k, from: 1, to: 100000}
     stages: []
+family: clean
+visibility: timestamp

@@ -4,3 +4,5 @@ pattern: p
 block: fan_in
 window: {span: d, lower: open}
 trigger: {edge: e0, src: U, dst: V}
+family: clean
+visibility: timestamp

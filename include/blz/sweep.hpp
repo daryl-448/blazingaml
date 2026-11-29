@@ -6,13 +6,12 @@
 // For node x, the entries of x's list in the count's direction are exactly the triggers whose
 // src (out-lists) or dst (in-lists) is x, and their windows are positions [lo_j, hi_j) of that
 // same list, with both ends non-decreasing in j:
-//   - hi_j = j + 1 under stream visibility (eid <= e: the list is in eid order), or the first
-//     position with ts > t_j under timestamp visibility;
+//   - hi_j = the first position with ts > t_j (timestamp visibility, SPEC v3 R3);
 //   - lo_j = the first position with ts >= lower(t_j), as range() finds it, capped at hi_j.
 // So one forward pass keeps the window's count as entries enter and leave: an edge count (or
 // hi - lo directly when TrivialKeep holds, H3 range-rank), or for a distinct count, per-neighbour
-// counts in a per-thread dense array plus a distinct counter. Under timestamp visibility, every
-// entry j' in [j, hi) has ts == t_j and shares the same window [lo, hi) and count (H3 tie-skip).
+// counts in a per-thread dense array plus a distinct counter. Every entry j' in [j, hi) has
+// ts == t_j and shares the same window [lo, hi) and count (H3 tie-skip).
 // Emit receives (x, l.nbr[j], t, count, sink) directly from the sequential list arrays without
 // random reads of g.src[e], g.dst[e] or g.ts[e]. When BlockOut::zeroed holds for a contiguous
 // single-column count block, RowSink writes row[0] directly without a read-modify-write. The dense
@@ -32,15 +31,15 @@ namespace blz {
 inline constexpr std::uint32_t kHeavySweepLen = 4096;
 inline constexpr int kLightSweepChunk = 64;
 
-// The sweep over list direction l of g, under stream or timestamp visibility. lower(t) is the
+// The sweep over list direction l of g, under timestamp visibility. lower(t) is the
 // window's inclusive lower bound for a trigger at time t, keep(x, y) whether entry y of x's list
 // enters the count (the element filters), and emit(x, nbr, t, count, sink) runs trigger e's
 // filters and emit. Distinct: count distinct neighbours, else entries. TrivialKeep: keep(x, y) is
 // identically true, so !Distinct uses the range-rank count hi - lo directly. Uses the current
 // OpenMP thread count; returns the emits lost to saturation.
 template <bool Distinct, bool TrivialKeep = false, class Lower, class Keep, class Emit>
-std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, bool ts_visibility, const BlockOut& out,
-                          Lower lower, Keep keep, Emit emit, SweepStats* stats = nullptr) {
+std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, const BlockOut& out, Lower lower, Keep keep,
+                          Emit emit, SweepStats* stats = nullptr) {
   std::vector<std::uint32_t> heavy;
   for (std::uint32_t x = 0; x < g.n; ++x)
     if (l.off[x + 1] - l.off[x] >= kHeavySweepLen) heavy.push_back(x);
@@ -71,7 +70,7 @@ std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, bool ts_visibil
         }
         for (std::uint32_t j = a; j < b;) {
           const std::int64_t t = l.ts[j];
-          for (; hi < b && (ts_visibility ? std::int64_t(l.ts[hi]) <= t : hi <= j); ++hi) {
+          for (; hi < b && std::int64_t(l.ts[hi]) <= t; ++hi) {
             if constexpr (Distinct || !TrivialKeep) {
               if (keep(x, l.nbr[hi])) {
                 if constexpr (Distinct) count += seen[l.nbr[hi]]++ == 0;
@@ -89,7 +88,7 @@ std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, bool ts_visibil
             }
           }
           if constexpr (!Distinct && TrivialKeep) count = std::int64_t(hi - lo);
-          const std::uint32_t j_end = ts_visibility ? hi : j + 1;
+          const std::uint32_t j_end = hi;
           tie_skipped += std::uint64_t(j_end - j - 1);
           if constexpr (kDirect) {
             if (all_selected) {

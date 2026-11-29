@@ -10,3 +10,5 @@ stages:
     src: V.in
     edge: e1
     output: min
+family: clean
+visibility: timestamp

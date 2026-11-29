@@ -10,13 +10,13 @@ inline void clean_sg_gather_trigger_sg_filter(const GraphView& g, const Params& 
   const std::uint32_t v_W = g.dst[e];
   const std::int64_t t = g.ts[e];
   const std::int64_t p_delta_sg = p.span;
-  // visibility (SPEC v2 §6.1), once per trigger: stream sees eid <= e, timestamp sees ts <= t
-  const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   if (v_X == v_W) return;
   // stage sources (for_all, distinct)
   // scan T-CSR X.in distinct-first: each S once, e1 = its earliest witness in range
-  // e1 in X.in: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+  // e1 in X.in: ts >= t - delta_sg + 1, visible: ts <= t
   // distinct_first disabled (SPEC v2 §7.2): distinct neighbours come from a per-thread hash set, cleared per scan
   const Range r_e1 = g.in.range(v_X, t - p_delta_sg + 1, vis_t, vis_e);
   if (r_e1.lo == r_e1.hi) return;
@@ -51,8 +51,8 @@ inline void clean_sg_gather_trigger_sg_filter(const GraphView& g, const Params& 
     // stage intermediates (intersection, check)
     // intersection S.out ∩ W.in over distinct nodes: per trigger, scan the side with the smaller window (T-CSR, distinct-first) and probe the other (P-CSR)
     // no materialization: I is used only through len(), so the common neighbours that pass the filters are counted
-    // e2 in S.out: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
-    // e3 in W.in: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+    // e2 in S.out: ts >= t - delta_sg + 1, visible: ts <= t
+    // e3 in W.in: ts >= t - delta_sg + 1, visible: ts <= t
     // distinct_first disabled (SPEC v2 §7.2): distinct neighbours come from a per-thread hash set, cleared per scan
     std::int64_t len_I = 0;
     const bool scan_intermediates = r_e2.size() <= r_e3.size();  // scan S.out, probe W.in; else the mirror

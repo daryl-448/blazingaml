@@ -53,10 +53,7 @@ Outcome outcome(F&& f) {
 
 TEST_CASE("registry: the clean library's thirteen patterns, one block each, sg from two") {
   std::set<std::string> names;
-  for (const PatternInfo& p : registered_patterns()) {
-    CHECK(is_clean(p));
-    names.insert(p.name);
-  }
+  for (const PatternInfo& p : registered_patterns()) names.insert(p.name);
   CHECK(names == std::set<std::string>{"clean_deg_in", "clean_deg_out", "clean_fan_in", "clean_fan_oneway_out",
                                        "clean_fan_out", "clean_fan_total", "clean_gs", "clean_lcyc",
                                        "clean_sg_gather", "clean_sg_ord", "clean_sg_scatter", "clean_tchain",

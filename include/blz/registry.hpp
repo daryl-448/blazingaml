@@ -138,7 +138,6 @@ struct PatternInfo {
   const char* block;
   const char* file;        // the spec it was generated from
   const char* spec_sha256; // hex SHA-256 of that spec's text; profile ids use it (SPEC v2 §3.1)
-  const char* visibility;  // "stream" or "timestamp" if the spec pins it (§6.1 of v2), else ""
   const char* span_param;  // the window span parameter; its value is the block's window
   std::span<const ConstInfo> consts;  // compile-time consts, after any --const override
   CpuFn cpu;
@@ -148,11 +147,8 @@ struct PatternInfo {
   bool cpu_sweep;            // the CPU driver is the sweep plan (SPEC v2 §7.1)
   bool cpu_slab_scc;         // the CPU driver filters by slab SCC when Params::slab_scc (SPEC v3 §5.3 H1)
   bool cpu_sg_filter;        // the CPU driver filters SG by degree-2 when Params::sg_filter (SPEC v3 §5.3 H2)
-  const char* family;        // "legacy" or "clean" (SPEC v3 §3.2); a profile mixes neither (E403)
   bool one_instance;         // at most one emit per trigger, at the root: may fill a count block (SPEC v3 R7)
 };
-
-inline bool is_clean(const PatternInfo& p) { return std::string_view(p.family) == "clean"; }
 
 // Every pattern blzc compiled into this build, in the order of its spec arguments.
 std::span<const PatternInfo> registered_patterns();

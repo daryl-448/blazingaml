@@ -13,3 +13,5 @@ stages:
     output: n
     constraints: [{skip_if: "X == Z"}]
     emit: {size: n}
+family: clean
+visibility: timestamp

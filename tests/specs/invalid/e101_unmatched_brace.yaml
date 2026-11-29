@@ -9,3 +9,5 @@ stages:
     stages:
       - id: "s{k"
         op: count
+family: clean
+visibility: timestamp

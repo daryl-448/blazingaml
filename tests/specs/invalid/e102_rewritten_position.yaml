@@ -8,3 +8,5 @@ stages:
   - repeat: {var: k, from: 1, to: 1}
     stages:
       - {id: "s{k}", op: count, src: V.in, edge: e1, output: n, constraints: [{skip_if: "U == Q{k}"}]}
+family: clean
+visibility: timestamp

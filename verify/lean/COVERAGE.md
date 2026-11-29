@@ -2,7 +2,7 @@
 
 L1 (SPEC v3 §4.3) proves T3 (§4.1) for all sizes: each algorithmic shortcut the generated code takes
 over the literal rule of §3.2 gives the rule's answer. `verify/algorithms.sh` builds this project
-from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 55 proof
+from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 54 proof
 mutants in `mutants.py` (ctest `verify_algorithms`, label `verify`). Toolchain: Lean 4.36.0, core
 only.
 
@@ -20,8 +20,8 @@ theorem, and the last section names the executable check that verifies it on the
 - One node sequence at a time. A hop is its timestamp list, the times of the visible edges between
   two consecutive nodes in list order. The DFS that enumerates simple node sequences (distinct
   nodes, U and V excluded) is T1's: L2 (`verify/codegen.sh`) and L3 cover it, L1 does not.
-- A primitive's answer is a function with its contract as a hypothesis (`IsEarliest`, `IsLatest`,
-  `Search`). It is not a model of the binary searches. `Scan.lean` derives the hop contracts from
+- A primitive's answer is a function with its contract as a hypothesis (`IsEarliest`, `IsLatest`).
+  It is not a model of the binary searches. `Scan.lean` derives the hop contracts from
   the T4 contracts of `range`, `distinct_first` and `list`. `IsEarliest.unique` and
   `IsLatest.unique` show that any answer meeting a contract equals the reference answer.
 - CUDA's heavy-kernel lane stride and the work estimate and schedule change only who runs a
@@ -44,7 +44,6 @@ theorem, and the last section names the executable check that verifies it on the
 | No `y ∉ {s, w}` filter on sg_ord's intermediates under R1 | clean_sg_ord | out of L1: R1 (no self-loops in the clean index) means y ≠ s, w on any kept path. Checked by L2 clean_all |
 | gs: `count_distinct` twice, the a = 0 and b = 0 gate, A's `ts <= t` folded into the range, no `!= x` filters under R1 | clean_gs | `gsRow_eq`, `clean_gs_row` |
 | One forward sweep per list instead of a count per trigger, with incremental `count` and `seen`, H3 range-rank `hi - lo` (`TrivialKeep`), and timestamp tie-group reuse | fan and degree drivers (`include/blz/sweep.hpp`, `CpuEmitter::sweep_driver`) | `Sweep.sweep_correct`, `Sweep.range_rank_count`, `Sweep.tie_group_same_count` |
-| Stream visibility as list position `<= j` instead of `eid <= e` | sweep under stream visibility | `Sweep.sweep_correct` (`heid`) |
 | Clearing `seen` over the last window only | `sweep_count`'s clearing loop | `Sweep.clear_zero` |
 | `range`'s binary searches, `pair_exists`'s first-entry visibility, `prev_same` | include/blz/primitives.hpp | T4, not L1: `blz index-contracts` |
 | Mining a selection in chunks of `chunk_rows` triggers, not in one call (H7) | `ChunkDriver::run_block`, `run_fused`, `run_vstats` (src/runtime/chunk_driver.cpp) | `Chunks.chunks_cover`, `Chunks.mem_chunks`, `Chunks.runChunked_flatten`, `Chunks.runBlock_flatten` |
@@ -131,21 +130,20 @@ both. The module has no main theorem. Its lemmas are about `Chain`.
 
 - **`Sweep.sweep_correct`**: for every trigger j of a node's list, the count `sweep_count` emits
   equals the per-trigger plan's count over `range(x, lower(t_j), vis_t, vis_e)`.
-  - Covers the edge count and the distinct count, under stream and timestamp visibility (the
-    clean drivers pass timestamp; `sweep_count` keeps both).
+  - Covers the edge count and the distinct count, at timestamp visibility (vis_t = t_j,
+    vis_e = kAnyEid, SPEC v3 R3).
   - Justifies `sweep_count<Distinct>` (include/blz/sweep.hpp) and `CpuEmitter::sweep_driver`.
   - Generated functions: the `*_cpu` drivers in tests/snapshots/clean_{fan,deg}_{in,out}_cpu.cpp.
-  - Contracts: `hsorted` (ts sorted along the list), `heid` (eid strictly increasing along the
-    list), and `hlower` (lower is monotone).
+  - Contracts: `hsorted` (ts sorted along the list) and `hlower` (lower is monotone).
 - **`Sweep.clear_zero`**: the clearing loop leaves `seen` all zero, so the next list starts from the
   empty state.
   - Contract: none beyond the invariant `sweep_correct` establishes.
 - **`Sweep.range_rank_count`** (H3): for a non-distinct sweep with `TrivialKeep` (`keep = true`:
   clean `deg_in`, `deg_out`), the window's count equals `hi - lo` directly.
-- **`Sweep.tie_group_same_count`** (H3): under timestamp visibility, every trigger `j'` in `[j, hi)`
+- **`Sweep.tie_group_same_count`** (H3): every trigger `j'` in `[j, hi)`
   has the same timestamp as `j`, hence the same window and count, and `j < hi` so skipping to `hi`
   strictly advances.
-  - Contracts: `hsorted`, `heid`, `hlower` (and `list` for passing `(x, l.nbr[j], l.ts[j])` in place
+  - Contracts: `hsorted`, `hlower` (and `list` for passing `(x, l.nbr[j], l.ts[j])` in place
     of `(g.src[e], g.dst[e], g.ts[e])`).
 
 ### Chunks.lean: range mining through the chunk driver (H7)
@@ -255,10 +253,9 @@ intersection. Because the filters consume only verified window primitives (`TCsr
 | `hfirst` for a scanned hop | derived in Scan.lean from `range`, `distinct_first` and `hs` | `blz index-contracts`, contracts `range`, `distinct_first` and `distinct_first_ts` (find_start disabled), with the checks above |
 | `hlast`, `hpl` | `pair_latest(x, y, lo, hi, e)` is the latest such ts, or kNoTs | `blz index-contracts`, contract `pair_latest` |
 | `hs`, `hsorted` | a node's list is sorted by ts | `blz index-contracts`, contract `list` (x's entries in eid order), together with GraphIndex rejecting an unsorted stream (src/graph/index.cpp:20; unit test "index: rejects an unsorted stream and out-of-range node ids") |
-| `heid` | a node's list is strictly increasing in eid | `blz index-contracts`, contract `list` |
 | `hin`, `hout` (R1) | the clean index has no self-loop entries; an eid fits in uint32 | `blz index-contracts`, contract `list` under SelfLoops::drop (it checks both modes); eid ≤ kAnyEid holds by the type `std::uint32_t` |
-| `hhi`, `hc`, `hcv` | vis_t is t (timestamp visibility) or kNoUpper (stream visibility) | the generated prologue `vis_t = p.ts_visibility ? t : kNoUpper` (`blzc_snapshots`); clean profiles pin timestamp visibility (E403, src/runtime/profile.cpp; unit test "profiles: a clean profile, its count blocks and E403 both ways (SPEC v3 §3.2, R7)") |
-| `hlower` | every driver's lower(t) is t − δ + 1 or t − δ | the generated `lower` lambdas (`blzc_snapshots`) |
+| `hhi`, `hc`, `hcv` | vis_t is t (timestamp visibility, SPEC v3 R3) | the generated prologue `vis_t = t` (`blzc_snapshots`); every profile pins visibility: timestamp (E403, src/runtime/profile.cpp; unit test "profiles: E403 at load, with the file, line and column (SPEC v3 §3.2, R3, R7)") |
+| `hlower` | every driver's lower(t) is t − δ + 1 (the open window, R2) | the generated `lower` lambdas (`blzc_snapshots`) |
 | `Local` (Chunks) | a backend's rows for a part are its triggers' rows, the same as for the whole selection: `mine_cpu`, `CudaMiner::mine` and `mine_fused`, and `CleanVstats::rows` for an eid range or a sample's eids | L2 through the chunk driver: `blz fuzz-diff --chunk-rows` runs each backend through `ChunkDriver` into a `MemorySink` over every selection kind it takes (all, a range, and on the CPU a sample) and compares every block's and vstats' rows with the oracle's at those triggers (ctest `l2_smoke_chunks_*`, label fast; the `*-chunks` checks of verify/codegen.sh); past L2's bound, the L3 property "L3 chunks: graphs past the bound through the chunk driver at chunk sizes 1 to m + 1" |
 | `hcols` (Chunks) | a block's row has `block_cols(params)` cells | the stream's own guard: `BlockStream::put` throws on a partial row, and fuzz-diff's chunked runs report a throw as a mismatch |
 | `hcells` (Chunks) | `fnv1a_cells` is byte-wise FNV-1a over the cells' bytes, from any value | the unit test "fnv1a_cells: equals FNV-1a over the bytes, from any start and with any split", and L2's chunked runs, which compare each stream's `fnv1a` with `fnv1a_bytes` over the oracle's rows |

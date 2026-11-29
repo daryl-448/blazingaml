@@ -13,13 +13,13 @@ __device__ inline void clean_gs_trigger_warp(const GraphView& g, const Params& p
   const std::uint32_t v_W = g.dst[e];
   const std::int64_t t = g.ts[e];
   const std::int64_t p_delta_gs = p.span;
-  // visibility (SPEC v2 §6.1), once per trigger: stream sees eid <= e, timestamp sees ts <= t
-  const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   if (v_X == v_W) return;
   // stage sources (count, distinct)
   // scan T-CSR X.in distinct-first; a = number of elements that pass the filters (count only)
-  // e1 in X.in: ts >= t - delta_gs + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+  // e1 in X.in: ts >= t - delta_gs + 1, visible: ts <= t
   // gate: later stages run only when this check passes
   const Range r_e1 = g.in.range(v_X, t - p_delta_gs + 1, vis_t, vis_e);
   // heavy kernel: the lanes split this scan; the warp sums their raw counts before any use
@@ -30,7 +30,7 @@ __device__ inline void clean_gs_trigger_warp(const GraphView& g, const Params& p
   if (lane == 0) {  // heavy kernel: nothing else reads this root check, so lane 0 runs it alone
     // stage sinks (count, distinct)
     // scan T-CSR X.out distinct-first; b = number of elements that pass the filters (count only)
-    // e2 in X.out: ts >= t - delta_gs + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+    // e2 in X.out: ts >= t - delta_gs + 1, visible: ts <= t
     const Range r_e2 = g.out.range(v_X, t - p_delta_gs + 1, vis_t, vis_e);
     const std::int64_t i_b = count_distinct(g.out, r_e2, [&](std::uint32_t) { return true; });
     const bool ok_sinks = i_b != 0;

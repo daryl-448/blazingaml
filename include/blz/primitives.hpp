@@ -41,9 +41,10 @@ struct TCsrView {
   const std::uint32_t* eid = nullptr;  // off[n]
   const std::int32_t* prev_same = nullptr;  // off[n]
 
-  // x's entries with lo_ts <= ts <= hi_ts and eid <= max_eid (stream visibility). The bounds are
-  // inclusive; strict bounds are normalized by the planner (SPEC §7.2). The lower end is the
-  // paper's find_start; hi_ts == kNoUpper skips the time search on the upper end.
+  // x's entries with lo_ts <= ts <= hi_ts and eid <= max_eid (the generated code passes kAnyEid,
+  // as SPEC v3 R3's visibility is ts <= t). The bounds are inclusive; strict bounds are normalized
+  // by the planner (SPEC §7.2). The lower end is the paper's find_start; hi_ts == kNoUpper skips
+  // the time search on the upper end.
   BLZ_HD Range range(std::uint32_t x, std::int64_t lo_ts, std::int64_t hi_ts, std::uint32_t max_eid) const {
     const std::uint32_t a = off[x];
     std::uint32_t b = first_eid_after(a, off[x + 1], max_eid);
@@ -209,12 +210,10 @@ struct SweepStats {
   std::uint64_t range_rank_rows = 0;    // triggers counted via hi - lo (trivial keep, non-distinct)
 };
 
-// A pattern's runtime parameters: its window span (seconds), taken from its block's config, and
-// the profile's visibility (SPEC v2 §6.1, D-22). Generated code turns the visibility into the
-// upper end of every range and probe once per trigger: eid <= e (stream) or ts <= t (timestamp).
+// A pattern's runtime parameters: its window span (seconds), taken from its block's config. The
+// visibility is timestamp's (SPEC v3 R3): generated code ends every range and probe at ts <= t.
 struct Params {
   std::int64_t span = 0;
-  bool ts_visibility = false;  // false: stream visibility (v1); true: timestamp visibility
   // Bindings one trigger may make in a pattern compiled with `work_limit: true` (SPEC v2 §8 S3).
   std::uint64_t work_limit = UINT64_MAX;
   // Slab SCC filter (SPEC v3 §5.3 H1): on by default for clean tcyc on CPU; CUDA ignores it.

@@ -14,9 +14,9 @@ namespace blz::gen {
 template <class Sink>
 __device__ inline void fused_clean_fan_out__clean_deg_out_trigger(const GraphView& g, const FusedParams& p, std::uint32_t e, std::uint32_t lane, std::uint32_t stride, Sink* sinks) {
   const std::int64_t t = g.ts[e];
-  // visibility (SPEC v2 §6.1): the profile's, so the same for every member
-  const std::uint32_t vis_e = p.member[0].ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.member[0].ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   // member 0: clean_fan_out, stage out_nbrs (count, distinct) over U.out
   [[maybe_unused]] const std::uint32_t m0_v_U = g.src[e];
   [[maybe_unused]] const std::uint32_t m0_v_V = g.dst[e];
@@ -61,9 +61,9 @@ __device__ inline void fused_clean_fan_out__clean_deg_out_trigger(const GraphVie
 // members' estimates).
 __device__ inline std::uint32_t fused_clean_fan_out__clean_deg_out_work(const GraphView& g, const FusedParams& p, std::uint32_t e) {
   const std::int64_t t = g.ts[e];
-  // visibility (SPEC v2 §6.1): the profile's, so the same for every member
-  const std::uint32_t vis_e = p.member[0].ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.member[0].ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   // member 0: clean_fan_out, stage out_nbrs (count, distinct) over U.out
   [[maybe_unused]] const std::uint32_t m0_v_U = g.src[e];
   [[maybe_unused]] const std::uint32_t m0_v_V = g.dst[e];

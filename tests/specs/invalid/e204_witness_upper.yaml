@@ -19,3 +19,5 @@ stages:
     constraints:
       - skip_if: "h2.t <= h1.t"
       - break_if: "h2.t > h1.t + 100"
+family: clean
+visibility: timestamp

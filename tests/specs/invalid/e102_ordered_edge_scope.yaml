@@ -24,3 +24,5 @@ stages:
     edge: e4
     constraints: [{skip_if: "e4.t <= e2.t"}]
     emit: {size: 2}
+family: clean
+visibility: timestamp

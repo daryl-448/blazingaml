@@ -69,29 +69,23 @@ class Lowerer {
   Pattern run() {
     // The clean rules a spec states itself (SPEC v3 §3.2): one half-open window (R2) and
     // timestamp visibility (R3).
-    if (s_.family == Family::clean) {
-      if (!s_.lower_open)
-        fail("E206", s_.lower_loc,
-             "a clean spec's window is (t - span, t] (SPEC v3 R2), so its lower bound is open; found closed");
-      if (s_.visibility_loc.line == 0)
-        fail("E207", s_.family_loc,
-             "a clean spec sees every edge with ts <= t (SPEC v3 R3): it must pin visibility: timestamp");
-      if (s_.visibility != Visibility::timestamp)
-        fail("E207", s_.visibility_loc,
-             "a clean spec sees every edge with ts <= t (SPEC v3 R3): its visibility is timestamp, not stream");
-    }
+    if (!s_.lower_open)
+      fail("E206", s_.lower_loc,
+           "a clean spec's window is (t - span, t] (SPEC v3 R2), so its lower bound is open; found closed");
+    if (s_.visibility_loc.line == 0)
+      fail("E207", s_.family_loc,
+           "a clean spec sees every edge with ts <= t (SPEC v3 R3): it must pin visibility: timestamp");
+    if (s_.visibility != dsl::Visibility::timestamp)
+      fail("E207", s_.visibility_loc,
+           "a clean spec sees every edge with ts <= t (SPEC v3 R3): its visibility is timestamp, not stream");
     collect_declarations();
 
     Pattern p;
     p.name = s_.pattern.s;
     p.block = s_.block.s;
     p.name_loc = s_.pattern.loc;
-    p.visibility_loc = s_.visibility_loc;
     p.file = s_.file;
     p.span_param = s_.span.s;
-    p.lower_open = s_.lower_open;
-    p.visibility = s_.visibility;
-    p.family = s_.family;
     p.work_limit = s_.work_limit;
     p.e0 = s_.trig_edge.s;
     p.src_var = s_.trig_src.s;
@@ -552,7 +546,7 @@ class Lowerer {
     }
     out.gate = st.gate.value_or(false);
 
-    // The window's lower bound on every scanned edge (§6.4): ts > t - span (open) or >= (closed).
+    // The window's lower bound on every scanned edge (§6.4): ts > t - span, the open bound (R2).
     for (Operand& o : out.operands) {
       Expr t;
       t.k = Expr::K::Name;
@@ -571,7 +565,7 @@ class Lowerer {
       lo.ty = Ty::time;
       lo.loc = st.loc;
       lo.kids = {std::move(t), std::move(span)};
-      o.lo.push_back({std::move(lo), p.lower_open, true, st.loc});
+      o.lo.push_back({std::move(lo), true, true, st.loc});  // open: t' > t - span (R2)
     }
 
     for (const dsl::Constraint& c : st.constraints) classify(c, local, out);

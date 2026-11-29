@@ -13,3 +13,5 @@ stages:
     output: n
     constraints: [{skip_if: "e1.t > t - 5 and X == V"}]
     emit: {size: n}
+family: clean
+visibility: timestamp

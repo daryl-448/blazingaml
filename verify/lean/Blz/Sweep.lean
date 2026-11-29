@@ -6,15 +6,15 @@ import Blz.Scan
 `sweep_count<Distinct>` (include/blz/sweep.hpp), which the generated fan and degree drivers call
 (tests/snapshots/{clean_,}{fan,deg}_{in,out}_cpu.cpp), walks one node's list once. The entries of
 the list are the triggers whose dst (in-lists) or src (out-lists) is that node. For trigger j it
-moves the window's upper end `hi` forward over the entries that j sees, and its lower end `lo`
-forward over the entries older than `lower(t_j)`, keeping the window's count as entries enter and
+moves the window's upper end `hi` forward over the entries that j sees (ts ≤ t_j, SPEC v3 R3), and
+its lower end `lo` forward over the entries older than `lower(t_j)`, keeping the window's count as entries enter and
 leave: an edge count, or a distinct count with per-neighbour counts `seen`. Then it emits `count`.
 
 The per-trigger plan (`clean_fan_in_trigger` and the others) counts instead, from scratch, the
-entries of `range(x, lower(t_j), vis_t, vis_e)` that pass keep: `count_edges`, or
-`count_distinct`, which is the number of distinct neighbours (`countDistinct_eq`). This module
-proves that the pass emits exactly that count for every trigger, under both visibilities, for both
-counts, and that the clearing loop leaves `seen` all zero for the next node.
+entries of `range(x, lower(t_j), vis_t, vis_e)` (vis_t = t_j, vis_e = kAnyEid) that pass keep:
+`count_edges`, or `count_distinct`, which is the number of distinct neighbours
+(`countDistinct_eq`). This module proves that the pass emits exactly that count for every trigger,
+for both counts, and that the clearing loop leaves `seen` all zero for the next node.
 
 The list is modelled by its arrays, positions 0 … b − 1 being off[x] … off[x + 1] − 1.
 -/
@@ -26,13 +26,10 @@ structure Cfg where
   b : Nat
   ts : Nat → Int
   nbr : Nat → Nat
-  eid : Nat → Nat
   /-- keep(x, ·): whether an entry's neighbour enters the count (the element filters). -/
   keep : Nat → Bool
   /-- lower(t): the window's inclusive lower bound for a trigger at t. -/
   lower : Int → Int
-  /-- ts_visibility. -/
-  tsVis : Bool
   /-- The template's `Distinct`. -/
   distinct : Bool
 
@@ -67,10 +64,9 @@ def leave (s : State) : State :=
       else s.count,
     seen := if c.keep y ∧ c.distinct then seen' else s.seen }
 
-/-- The upper loop's test for trigger j at position k: `hi < b && (ts_visibility ? l.ts[hi] <= t :
-hi <= j)`. -/
+/-- The upper loop's test for trigger j at position k: `hi < b && l.ts[hi] <= t`. -/
 def enters (j k : Nat) : Bool :=
-  decide (k < c.b) && (if c.tsVis then decide (c.ts k ≤ c.ts j) else decide (k ≤ j))
+  decide (k < c.b) && decide (c.ts k ≤ c.ts j)
 
 /-- `for (; hi < b && …; ++hi) …` -/
 def advHi (j : Nat) (s : State) : State :=
@@ -96,11 +92,9 @@ def after : Nat → State
   | j + 1 => step c j (after j)
 
 /-- Whether position k is in trigger j's window as the per-trigger plan reads it: the entries of
-`range(x, lower(t_j), vis_t, vis_e)`, that is lower(t_j) ≤ ts and, under stream visibility,
-eid ≤ eid_j, under timestamp visibility, ts ≤ t_j. -/
+`range(x, lower(t_j), t_j, kAnyEid)`, that is lower(t_j) ≤ ts ≤ t_j. -/
 def inWindow (j k : Nat) : Bool :=
-  decide (c.lower (c.ts j) ≤ c.ts k) &&
-    (if c.tsVis then decide (c.ts k ≤ c.ts j) else decide (c.eid k ≤ c.eid j))
+  decide (c.lower (c.ts j) ≤ c.ts k) && decide (c.ts k ≤ c.ts j)
 
 /-- The neighbours that trigger j's per-trigger plan counts, as `countDistinct_eq` states them. -/
 def windowNbrs (j : Nat) : List Nat :=
@@ -228,9 +222,8 @@ theorem CountInv.leave {s : State} (hs : CountInv c s) (hlt : s.lo < s.hi) :
 
 /-! ### The loops -/
 
-/-- Whether trigger j sees position k, in the loop's own terms: `k <= j` (stream) or
-`ts[k] <= t_j` (timestamp). -/
-def sees (j k : Nat) : Prop := if c.tsVis then c.ts k ≤ c.ts j else k ≤ j
+/-- Whether trigger j sees position k, in the loop's own terms: `ts[k] <= t_j`. -/
+def sees (j k : Nat) : Prop := c.ts k ≤ c.ts j
 
 section
 variable (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i ≤ c.ts k)
@@ -239,9 +232,7 @@ include hsorted
 /-- What trigger j sees is a prefix of the list. -/
 theorem sees_prefix {j k k' : Nat} (hk : k < c.b) (hkk : k' ≤ k) (h : sees c j k) : sees c j k' := by
   unfold sees at *
-  split at h
-  · rename_i hv; simp only [hv, ↓reduceIte]; exact Int.le_trans (hsorted k' k hkk hk) h
-  · rename_i hv; simp only [hv, Bool.false_eq_true, ↓reduceIte]; omega
+  exact Int.le_trans (hsorted k' k hkk hk) h
 
 theorem advHi_spec (j : Nat) : ∀ (s : State), CountInv c s → (∀ k < s.hi, sees c j k) →
     CountInv c (advHi c j s) ∧ (advHi c j s).lo = s.lo ∧
@@ -257,7 +248,7 @@ theorem advHi_spec (j : Nat) : ∀ (s : State), CountInv c s → (∀ k < s.hi, 
         simp only [enter] at hk
         rcases Nat.lt_succ_iff_lt_or_eq.1 hk with hk | rfl
         · exact hsee k hk
-        · unfold sees; split <;> simp_all
+        · exact h'.2
       have := advHi_spec j (enter c s) (hs.enter c h'.1) hsee'
       exact ⟨this.1, this.2.1.trans (by simp [enter]), this.2.2⟩
     · rename_i h
@@ -269,7 +260,7 @@ theorem advHi_spec (j : Nat) : ∀ (s : State), CountInv c s → (∀ k < s.hi, 
       have := sees_prefix c hsorted hk hle hkj
       apply h
       simp only [enters, Bool.and_eq_true, decide_eq_true_eq, hhi, true_and]
-      unfold sees at this; split at this <;> simp_all
+      exact this
 termination_by s => c.b - s.hi
 decreasing_by simp only [enter, enters, Bool.and_eq_true, decide_eq_true_eq] at *; omega
 
@@ -319,9 +310,7 @@ theorem after_inv (hlower : ∀ a a', a ≤ a' → c.lower a ≤ c.lower a') :
         refine ⟨hc, fun k hk => ?_, fun k hk => Int.lt_of_lt_of_le (hp.lo k hk) (hlower _ _ hti)⟩
         have := (hp.hi k (Nat.lt_of_lt_of_le hk hc.hi_le)).1 hk
         unfold sees at this ⊢
-        split at this
-        · rename_i hv; simp only [hv, ↓reduceIte]; exact Int.le_trans this hti
-        · rename_i hv; simp only [hv, Bool.false_eq_true, ↓reduceIte]; omega
+        exact Int.le_trans this hti
     obtain ⟨hc, hsee, hold⟩ := pre
     obtain ⟨hc1, hlo1, hhi1⟩ := advHi_spec c hsorted j (after c j) hc hsee
     obtain ⟨hc2, hhi2, hlo2, hmid2⟩ :=
@@ -353,11 +342,9 @@ theorem range_filter_eq {P : Nat → Bool} {lo hi b : Nat} (hlh : lo ≤ hi) (hh
 
 /-- **The sweep equals the per-trigger plan.** For every trigger j of the node's list, the count
 that `sweep_count` emits is the per-trigger count over trigger j's range: the edge count, or the
-distinct count, under stream or timestamp visibility. Contracts: the list is sorted by ts
-(`list` and src/graph/index.cpp:20) and strictly increasing in eid (`list`), and lower is
-monotone (it is t − δ + 1 or t − δ in every generated driver). -/
+distinct count. Contracts: the list is sorted by ts (`list` and src/graph/index.cpp:20), and
+lower is monotone (it is t − δ + 1 in every generated driver). -/
 theorem sweep_correct (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i ≤ c.ts k)
-    (heid : ∀ i k, i < k → k < c.b → c.eid i < c.eid k)
     (hlower : ∀ a a', a ≤ a' → c.lower a ≤ c.lower a') :
     ∀ j < c.b, (after c (j + 1)).count = spec c j := by
   intro j hj
@@ -371,24 +358,10 @@ theorem sweep_correct (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i ≤ c.t
     unfold sees at hhi
     constructor
     · rintro ⟨hlow, hvis⟩
-      refine ⟨Nat.le_of_not_lt fun hkl => ?_, ?_⟩
-      · have := hp.lo k hkl; omega
-      · rw [hhi]
-        split at hvis
-        · rename_i hv; simp only [hv, ↓reduceIte]; exact of_decide_eq_true hvis
-        · rename_i hv; simp only [hv]
-          have := of_decide_eq_true hvis
-          exact Nat.le_of_not_lt fun hjk => by have := heid j k hjk hk; omega
+      refine ⟨Nat.le_of_not_lt fun hkl => ?_, hhi.2 hvis⟩
+      have := hp.lo k hkl; omega
     · rintro ⟨hlk, hkh⟩
-      refine ⟨hp.mid k hlk hkh, ?_⟩
-      have := hhi.1 hkh
-      split
-      · rename_i hv; simp only [hv, ↓reduceIte] at this; exact decide_eq_true this
-      · rename_i hv; simp only [hv] at this
-        apply decide_eq_true
-        rcases Nat.lt_or_eq_of_le this with h | rfl
-        · exact Nat.le_of_lt (heid k j h hj)
-        · exact Nat.le_refl _
+      exact ⟨hp.mid k hlk hkh, hhi.1 hkh⟩
   rw [hc.count, spec, windowNbrs, hwin]
   rfl
 
@@ -436,13 +409,10 @@ theorem range_rank_count (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i ≤ 
   rw [List.filter_eq_self.2 (fun y _ => hkeep y), List.length_map, List.length_range']
   rfl
 
-/-- **Timestamp tie-group reuse (SPEC v3 §5.3 H3)**: under timestamp visibility, every trigger `j'`
-in `[j, hi)` after `step j` has the same timestamp as `j`, hence the same window and count, and
+/-- **Timestamp tie-group reuse (SPEC v3 §5.3 H3)**: every trigger `j'` in `[j, hi)` after `step j` has the same timestamp as `j`, hence the same window and count, and
 `j < hi` so advancing `j` to `hi` strictly progresses. -/
 theorem tie_group_same_count (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i ≤ c.ts k)
-    (heid : ∀ i k, i < k → k < c.b → c.eid i < c.eid k)
-    (hlower : ∀ a a', a ≤ a' → c.lower a ≤ c.lower a')
-    (hts : c.tsVis = true) :
+    (hlower : ∀ a a', a ≤ a' → c.lower a ≤ c.lower a') :
     ∀ j < c.b, j < (after c (j + 1)).hi ∧
       ∀ j', j ≤ j' → j' < (after c (j + 1)).hi →
         c.ts j' = c.ts j ∧ (after c (j' + 1)).count = (after c (j + 1)).count := by
@@ -450,19 +420,19 @@ theorem tie_group_same_count (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i 
   obtain ⟨hc, hp⟩ := after_inv c hsorted hlower j hj
   have hj_lt : j < (after c (j + 1)).hi := by
     rw [hp.hi j hj]
-    simp [sees, hts]
+    exact Int.le_refl _
   refine ⟨hj_lt, fun j' hjj' hj'hi => ?_⟩
   have hj'b : j' < c.b := Nat.lt_of_lt_of_le hj'hi hc.hi_le
   have hle1 : c.ts j ≤ c.ts j' := hsorted j j' hjj' hj'b
   have hle2 : c.ts j' ≤ c.ts j := by
     have h := (hp.hi j' hj'b).1 hj'hi
-    simpa [sees, hts] using h
+    exact h
   have hteq : c.ts j' = c.ts j := Int.le_antisymm hle2 hle1
   refine ⟨hteq, ?_⟩
-  rw [sweep_correct c hsorted heid hlower j' hj'b, sweep_correct c hsorted heid hlower j hj]
+  rw [sweep_correct c hsorted hlower j' hj'b, sweep_correct c hsorted hlower j hj]
   have hwin : inWindow c j' = inWindow c j := by
     funext k
-    simp [inWindow, hts, hteq]
+    simp [inWindow, hteq]
   simp [spec, windowNbrs, hwin]
 
 end Blz.Sweep

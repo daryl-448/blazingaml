@@ -18,3 +18,5 @@ stages:
         src: "C{k-1}.out"
         edge: "f{k}"
         dst_var: "C{k}"
+family: clean
+visibility: timestamp

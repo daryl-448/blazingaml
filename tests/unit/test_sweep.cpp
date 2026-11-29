@@ -119,7 +119,7 @@ TEST_CASE("sweep: the drivers equal the per-trigger plan, every window, ranges a
           for (const TriggerSel& sel : sels)
             for (int t : {1, 3}) {
               omp_set_num_threads(t);
-              const auto [sweep, each] = both(pat, loop_free.view(), Params{span, true}, sel);
+              const auto [sweep, each] = both(pat, loop_free.view(), Params{span}, sel);
               INFO(pat.name << " seed " << seed << (which ? " fuzz" : " dense") << " span " << span << " triggers "
                             << sel.spec << " threads " << t);
               REQUIRE(sweep == each);
@@ -140,30 +140,29 @@ TEST_CASE("sweep: sweep_count equals the primitives with a closed bound and a ne
     const GraphView& g = index.view();
     const std::uint64_t m = dg.src.size();
     const std::uint32_t nb = std::uint32_t(kBins.size());
-    for (bool tsvis : {false, true})
-      for (std::int64_t span : {0, 2, 7}) {
-        const auto lower = [&](std::int64_t t) { return t - span; };  // closed
-        const auto keep = [](std::uint32_t, std::uint32_t y) { return y % 3 != 1; };
-        for (bool distinct : {false, true}) {
-          std::vector<std::uint32_t> got(m * nb, 0), want(m * nb, 0);
-          BlockOut out{got.data(), 0, kBins.data(), nb, false, 0, nullptr, 0, m};
-          const auto emit = [](std::uint32_t, std::uint32_t, std::int64_t, std::int64_t c, RowSink& s) {
-            s.emit(c + 1, 2);
-          };  // a size other than the count
-          if (distinct) sweep_count<true>(g, g.in, tsvis, out, lower, keep, emit);
-          else sweep_count<false>(g, g.in, tsvis, out, lower, keep, emit);
-          for (std::uint32_t e = 0; e < m; ++e) {
-            const std::int64_t t = g.ts[e];
-            const Range r = g.in.range(g.dst[e], t - span, tsvis ? t : kNoUpper, tsvis ? kAnyEid : e);
-            const auto k = [](std::uint32_t y) { return y % 3 != 1; };
-            const std::int64_t c = distinct ? count_distinct(g.in, r, k) : count_edges(g.in, r, k);
-            RowSink s{want.data() + e * nb, kBins.data(), nb};
-            s.emit(c + 1, 2);
-          }
-          INFO("seed " << seed << " tsvis " << tsvis << " span " << span << " distinct " << distinct);
-          REQUIRE(got == want);
+    for (std::int64_t span : {0, 2, 7}) {
+      const auto lower = [&](std::int64_t t) { return t - span; };  // closed
+      const auto keep = [](std::uint32_t, std::uint32_t y) { return y % 3 != 1; };
+      for (bool distinct : {false, true}) {
+        std::vector<std::uint32_t> got(m * nb, 0), want(m * nb, 0);
+        BlockOut out{got.data(), 0, kBins.data(), nb, false, 0, nullptr, 0, m};
+        const auto emit = [](std::uint32_t, std::uint32_t, std::int64_t, std::int64_t c, RowSink& s) {
+          s.emit(c + 1, 2);
+        };  // a size other than the count
+        if (distinct) sweep_count<true>(g, g.in, out, lower, keep, emit);
+        else sweep_count<false>(g, g.in, out, lower, keep, emit);
+        for (std::uint32_t e = 0; e < m; ++e) {
+          const std::int64_t t = g.ts[e];
+          const Range r = g.in.range(g.dst[e], t - span, t, kAnyEid);
+          const auto k = [](std::uint32_t y) { return y % 3 != 1; };
+          const std::int64_t c = distinct ? count_distinct(g.in, r, k) : count_edges(g.in, r, k);
+          RowSink s{want.data() + e * nb, kBins.data(), nb};
+          s.emit(c + 1, 2);
         }
+        INFO("seed " << seed << " span " << span << " distinct " << distinct);
+        REQUIRE(got == want);
       }
+    }
   }
   omp_set_num_threads(threads);
 }
@@ -204,7 +203,7 @@ TEST_CASE("sweep: heavy nodes (>= kHeavySweepLen) and direct zeroed writes equal
   for (const Pattern& pat : kPatterns) {
     for (const TriggerSel& sel : {all, rng}) {
       SweepStats stats;
-      Params p{50, true};
+      Params p{50};
       p.sweep_stats = &stats;
       std::vector<std::uint32_t> got(sel.rows(), 0), want(sel.rows(), 0);
       BlockOut out{got.data(), sel.first, nullptr, 1, true, 0, nullptr, 0, sel.last};
@@ -212,7 +211,7 @@ TEST_CASE("sweep: heavy nodes (>= kHeavySweepLen) and direct zeroed writes equal
       pat.cpu(loop_free.view(), p, {}, out, 1);
       for (std::uint64_t r = 0; r < sel.rows(); ++r) {
         RowSink sink{want.data() + r, nullptr, 1, true};
-        pat.trigger(loop_free.view(), Params{50, true}, sel.eid(r), sink);
+        pat.trigger(loop_free.view(), Params{50}, sel.eid(r), sink);
       }
       INFO(pat.name << " " << sel.spec);
       REQUIRE(got == want);

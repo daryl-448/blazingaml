@@ -18,3 +18,5 @@ stages:
     output: I
     element: Y
     constraints: [{skip_if: "len(I) == 0"}]
+family: clean
+visibility: timestamp

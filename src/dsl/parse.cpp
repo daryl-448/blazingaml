@@ -259,12 +259,11 @@ Spec parse_spec(const YNode& root, const std::string& file) {
   if (const YNode* c = root.get("consts"); c && c->is_map())
     for (const auto& [k, v] : c->map) s.const_locs.push_back(k.loc);
 
-  if (const YNode* v = root.get("family")) {
-    scalar_of(*v, "'family'");
-    s.family_loc = v->loc;
-    if (v->scalar == "clean") s.family = Family::clean;
-    else if (v->scalar != "legacy") fail("E101", v->loc, "family must be legacy or clean, found '" + v->scalar + "'");
-  }
+  // Every spec follows the clean rules R1–R11 (SPEC v3 §3.2); the legacy family was retired (D-108).
+  const YNode& fam = *required(root, "family", "the spec");
+  scalar_of(fam, "'family'");
+  s.family_loc = fam.loc;
+  if (fam.scalar != "clean") fail("E101", fam.loc, "family must be clean (SPEC v3 §3.2), found '" + fam.scalar + "'");
 
   const YNode& w = *required(root, "window", "the spec");
   map_of(w, "'window'");

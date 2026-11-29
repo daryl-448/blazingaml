@@ -118,18 +118,10 @@ TEST_CASE("profiles: E403 at load, with the file, line and column (SPEC v3 §3.2
   CHECK(error_of(profile("  fan_in: {patterns: [clean_fan_out], window: 86400, bins: [2]}\n")) ==
         "p.yaml:8:23: error E403: pattern 'clean_fan_out' (patterns/clean/clean_fan_out.yaml) emits into block "
         "'fan_out', not 'fan_in'");
-  // A profile has timestamp visibility (R3), as every clean pattern pins it (E207).
-  for (const PatternInfo& pi : registered_patterns()) CHECK(std::string(pi.visibility) == "timestamp");
+  // A profile has timestamp visibility (R3), as every spec pins it (E207).
   CHECK(error_of(profile("  fan_in: {patterns: [clean_fan_in], window: 86400}\n",
                          "family: clean\nvisibility: stream\ncredit: trigger\nk_max: 10\n")) ==
         "p.yaml:4:13: error E403: a clean profile has visibility: timestamp (SPEC v3 R3), found 'stream'");
-  // Only clean patterns: a registry entry of another family is refused.
-  std::vector<PatternInfo> reg(registered_patterns().begin(), registered_patterns().end());
-  for (PatternInfo& pi : reg)
-    if (std::string(pi.name) == "clean_fan_in") pi.family = "legacy";
-  CHECK(error_of(profile("  fan_in: {patterns: [clean_fan_in], window: 86400}\n"), reg) ==
-        "p.yaml:8:23: error E403: pattern 'clean_fan_in' (patterns/clean/clean_fan_in.yaml) is not a clean pattern "
-        "(SPEC v3 §3.2)");
   // A count block holds one_instance patterns only.
   CHECK(error_of(profile("  sg: {patterns: [clean_sg_gather], window: 21600}\n")) ==
         "p.yaml:8:19: error E403: pattern 'clean_sg_gather' (patterns/clean/clean_sg_gather.yaml) can emit more than one "
@@ -218,8 +210,6 @@ TEST_CASE("profiles: clean_registry_profile is every registered block with the c
   CHECK(c.find(Block::sg)->patterns.size() == 2);
   CHECK(std::string(c.find(Block::sg_ord)->patterns.at(0)->name) == "clean_sg_ord");
   CHECK(c.find(Block::fan_in)->params.bins.empty());
-  for (const ProfileBlock& pb : c.blocks)
-    for (const PatternInfo* pi : pb.patterns) CHECK(is_clean(*pi));
   CHECK(c.vstats);
   CHECK(backend_error(c, Backend::cpu) == "ok");
 }

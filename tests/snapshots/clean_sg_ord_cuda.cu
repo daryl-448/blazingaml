@@ -13,13 +13,13 @@ __device__ inline void clean_sg_ord_trigger_warp(const GraphView& g, const Param
   const std::uint32_t v_W = g.dst[e];
   const std::int64_t t = g.ts[e];
   const std::int64_t p_delta_sg = p.span;
-  // visibility (SPEC v2 §6.1), once per trigger: stream sees eid <= e, timestamp sees ts <= t
-  const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   if (v_X == v_W) return;
   // stage sources (for_all, distinct)
   // scan T-CSR X.in distinct-first: each S once, e1 = its earliest witness in range
-  // e1 in X.in: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+  // e1 in X.in: ts >= t - delta_sg + 1, visible: ts <= t
   const Range r_e1 = g.in.range(v_X, t - p_delta_sg + 1, vis_t, vis_e);
   // heavy kernel: the lanes split this scan (stride 32); each lane owns its bindings
   for (std::uint32_t j_e1 = r_e1.lo + lane; j_e1 < r_e1.hi; j_e1 += cuda::kWarpSize) {
@@ -31,8 +31,8 @@ __device__ inline void clean_sg_ord_trigger_warp(const GraphView& g, const Param
     // order constraint: skip_if e2.t > e3.t (existential over witness pairs), so an element is kept when min(e2) <= max(e3)
     // order witnesses: scanning S.out, min(e2) = the scanned entry (distinct-first) and max(e3) = P-CSR pair_latest (the probe); scanning W.in, max(e3) = P-CSR pair_latest on the scanned side and min(e2) = the probe (pair_exists)
     // no materialization: I is used only through len(), so the common neighbours that pass the filters are counted
-    // e2 in S.out: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
-    // e3 in W.in: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+    // e2 in S.out: ts >= t - delta_sg + 1, visible: ts <= t
+    // e3 in W.in: ts >= t - delta_sg + 1, visible: ts <= t
     std::int64_t len_I = 0;
     const std::int64_t lo_e2 = t - p_delta_sg + 1, hi_e2 = vis_t;
     const std::int64_t lo_e3 = t - p_delta_sg + 1, hi_e3 = vis_t;

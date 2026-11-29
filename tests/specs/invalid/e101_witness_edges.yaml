@@ -2,7 +2,7 @@
 version: 1
 pattern: p
 block: fan_in
-window: {span: d, lower: closed}
+window: {span: d, lower: open}
 trigger: {edge: e0, src: U, dst: V}
 stages:
   - id: hop_1
@@ -12,3 +12,5 @@ stages:
     dst_var: C1
     multiplicity: edges
     witness: latest
+family: clean
+visibility: timestamp

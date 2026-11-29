@@ -16,7 +16,7 @@ namespace {
 
 
 constexpr PatternInfo kPatterns[] = {
-  {"clean_sg_gather", "sg", "patterns/clean/clean_sg_gather.yaml", "7cbc661ba4d1b2777d1d3d5cf21735dc7041b01c690d6820bebb01447c5f3731", "timestamp", "delta_sg", {}, &gen::clean_sg_gather_cpu, &gen::clean_sg_gather_work, BLZ_CUDA_FN(gen::clean_sg_gather_cuda_bucket), BLZ_CUDA_FN(gen::clean_sg_gather_cuda), false, false, true, "clean", false},
+  {"clean_sg_gather", "sg", "patterns/clean/clean_sg_gather.yaml", "7cbc661ba4d1b2777d1d3d5cf21735dc7041b01c690d6820bebb01447c5f3731", "delta_sg", {}, &gen::clean_sg_gather_cpu, &gen::clean_sg_gather_work, BLZ_CUDA_FN(gen::clean_sg_gather_cuda_bucket), BLZ_CUDA_FN(gen::clean_sg_gather_cuda), false, false, true, false},
 };
 
 constexpr const char* kDisabled[] = {"degree_order"};

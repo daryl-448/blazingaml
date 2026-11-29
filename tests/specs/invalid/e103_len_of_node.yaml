@@ -13,3 +13,5 @@ stages:
     output: n
     constraints: [{skip_if: "X == V"}]
     emit: {size: "len(V)"}
+family: clean
+visibility: timestamp

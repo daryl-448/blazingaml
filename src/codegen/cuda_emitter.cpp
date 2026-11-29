@@ -92,7 +92,6 @@ std::vector<Fusion> plan_fusions(const std::vector<ir::Pattern>& patterns,
       fail("a fusion has 2 to " + std::to_string(kMaxFusedMembers) + " patterns");
     Fusion f;
     std::vector<std::string> blocks;  // slot s writes blocks[s]
-    const ir::Pattern* pinned = nullptr;
     for (const std::string& n : names) {
       const auto it = index.find(n);
       if (it == index.end()) fail("no pattern named '" + n + "' among the specs");
@@ -100,11 +99,6 @@ std::vector<Fusion> plan_fusions(const std::vector<ir::Pattern>& patterns,
       const ir::Pattern& p = patterns[it->second];
       // The fused kernels do not count bindings (SPEC v2 §8 S3's work limit stays per pattern).
       if (p.work_limit) fail("pattern '" + n + "' has work_limit: true, which the fused kernels do not count");
-      if (p.visibility_loc.line > 0) {
-        if (pinned && pinned->visibility != p.visibility)
-          fail("'" + pinned->name + "' and '" + n + "' pin different visibilities, so no profile can list both");
-        pinned = &p;
-      }
       std::size_t slot = 0;
       while (slot < blocks.size() && blocks[slot] != p.block) ++slot;
       if (slot == blocks.size()) blocks.push_back(p.block);

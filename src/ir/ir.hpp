@@ -13,12 +13,10 @@ namespace blz::ir {
 
 using dsl::Dir;
 using dsl::Expr;
-using dsl::Family;
 using dsl::IntEnv;
 using dsl::Loc;
 using dsl::Mult;
 using dsl::Op;
-using dsl::Visibility;
 
 inline constexpr int kMaxDepth = 16;  // binding levels after expansion (E301)
 
@@ -48,8 +46,7 @@ struct Operand {
   std::vector<TimeBound> lo, hi;  // as written plus the window bound
   // Planner: the same bounds normalized to inclusive form (strict lower x -> x + 1, strict upper
   // x -> x - 1, timestamps being integers) and deduplicated. The scan range is
-  // ts >= max(lo_incl), ts <= min(hi_incl), plus the visibility bound (a runtime parameter,
-  // SPEC v2 §6.1: eid <= e or ts <= t).
+  // ts >= max(lo_incl), ts <= min(hi_incl), plus the visibility bound ts <= t (SPEC v3 R3).
   std::vector<Expr> lo_incl, hi_incl;
   Access access = Access::scan_distinct;
 };
@@ -145,11 +142,10 @@ struct Plan {
 struct Pattern {
   std::string name, block, file;
   std::string spec_sha256;     // hex SHA-256 of the spec file's text (registry, SPEC v2 §3.1)
-  Loc name_loc, visibility_loc;  // visibility_loc.line == 0: the spec has no `visibility:`
-  std::string span_param;      // runtime int parameter: the window span (the block's window)
-  bool lower_open = false;
-  Visibility visibility = Visibility::stream;  // the pin, when visibility_loc.line > 0 (SPEC v2 §6.1)
-  Family family = Family::legacy;  // SPEC v3 §3.2; a clean spec has an open lower bound and pins timestamp
+  Loc name_loc;
+  // Runtime int parameter: the window span (the block's window). Every spec is clean (SPEC v3
+  // §3.2): its window is (t - span, t] (R2) and it sees the edges with ts <= t (R3).
+  std::string span_param;
   // At most one instance per trigger: the pattern has at most one emit, and it is a root check's
   // (no emit sits under a binding stage). Only such patterns may fill a count block (SPEC v3 R7).
   bool one_instance = false;
@@ -165,9 +161,9 @@ struct Pattern {
   const Stage* find_stage(std::string_view id) const;
 };
 
-// Resolve, type-check and classify (§7.1 steps 3–5, 7): E102, E103, E201–E205, E301; and, for a
-// `family: clean` spec (SPEC v3 §3.2), E206 when its window's lower bound is not open (R2) and
-// E207 when it does not pin visibility: timestamp (R3).
+// Resolve, type-check and classify (§7.1 steps 3–5, 7): E102, E103, E201–E205, E301; E206 when the
+// window's lower bound is not open (SPEC v3 R2) and E207 when the spec does not pin visibility:
+// timestamp (R3).
 Pattern lower(const dsl::Spec& spec);
 
 // Planner (§7.3): access paths, effective bounds, work estimate, warp split, the CPU sweep plan

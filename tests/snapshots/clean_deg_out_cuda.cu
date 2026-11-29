@@ -13,13 +13,13 @@ __device__ inline void clean_deg_out_trigger_warp(const GraphView& g, const Para
   const std::uint32_t v_V = g.dst[e];
   const std::int64_t t = g.ts[e];
   const std::int64_t p_delta_deg = p.span;
-  // visibility (SPEC v2 §6.1), once per trigger: stream sees eid <= e, timestamp sees ts <= t
-  const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   if (v_U == v_V) return;
   // stage out_edges (count, edges)
   // scan T-CSR U.out, every edge; n = number of elements that pass the filters (count only)
-  // e1 in U.out: ts >= t - delta_deg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+  // e1 in U.out: ts >= t - delta_deg + 1, visible: ts <= t
   const Range r_e1 = g.out.range(v_U, t - p_delta_deg + 1, vis_t, vis_e);
   // heavy kernel: the lanes split this scan; the warp sums their raw counts before any use
   std::int64_t i_n = count_edges(g.out, r_e1, [&](std::uint32_t) { return true; }, lane, cuda::kWarpSize);

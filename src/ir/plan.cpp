@@ -60,18 +60,18 @@ std::string list_of(const std::vector<Expr>& xs) {
   return s;
 }
 
-// Visibility is a runtime parameter (SPEC v2 §6.1, D-22): the range end is chosen once per trigger.
-std::string range_note(const Operand& o, const std::string& e0) {
+// Every range ends at the visibility bound ts <= t (SPEC v3 R3).
+std::string range_note(const Operand& o) {
   std::string s = o.edge + " in " + o.node + "." + dir_name(o.dir) + ": ts >= ";
   s += o.lo_incl.size() == 1 ? to_string(o.lo_incl[0]) : "max(" + list_of(o.lo_incl) + ")";
   if (!o.hi_incl.empty())
     s += ", ts <= " + (o.hi_incl.size() == 1 ? to_string(o.hi_incl[0]) : "min(" + list_of(o.hi_incl) + ")");
-  s += ", visible: eid <= eid(" + e0 + ") (stream) or ts <= t (timestamp), set once per trigger";
+  s += ", visible: ts <= t";
   if (!o.hi_incl.empty()) s += "; the upper bounds fold into the range end (no per-element break)";
   return s;
 }
 
-void plan_stage(Stage& st, const Pattern& p, const Opts& opts) {
+void plan_stage(Stage& st, const Opts& opts) {
   for (Operand& o : st.operands) {
     o.lo_incl = inclusive(o.lo, true);
     o.hi_incl = inclusive(o.hi, false);
@@ -174,7 +174,7 @@ void plan_stage(Stage& st, const Pattern& p, const Opts& opts) {
       break;
     }
   }
-  for (const Operand& o : st.operands) st.notes.push_back(range_note(o, p.e0));
+  for (const Operand& o : st.operands) st.notes.push_back(range_note(o));
   const bool scans = st.op != Op::exists;
   if (scans && !opts.find_start)
     st.notes.push_back("find_start disabled (SPEC v2 §7.2): each scan starts at the list head; the window's "
@@ -243,7 +243,7 @@ std::optional<Expr> window_lo(const Operand& o) {
 }
 
 // Whether p is a clean cycle pattern eligible for the slab SCC filter (SPEC v3 §5.3 H1):
-// clean family (open window (t - delta, t], timestamp visibility, loop-free index), no work_limit
+// open window (t - delta, t], timestamp visibility and a loop-free index (SPEC v3 §3.2), no work_limit
 // (lcyc is excluded), every root check (if any) is an exists probe along start.out -> target in
 // the window, every level >= 1 binds via for_all out from the previous node (start at level 1) in
 // the window with no binding emit, and every check below root probes bind_var.out -> target in the
@@ -253,7 +253,7 @@ struct CycleEndpoints {
   std::string start, target;
 };
 std::optional<CycleEndpoints> slab_scc_cycle(const Pattern& p) {
-  if (p.family != dsl::Family::clean || p.work_limit || p.levels.size() < 2) return std::nullopt;
+  if (p.work_limit || p.levels.size() < 2) return std::nullopt;
   const Stage& first_bind = *p.levels[1].binding;
   if (first_bind.op != Op::for_all) return std::nullopt;
   const std::string& start = first_bind.operands[0].node;
@@ -299,7 +299,7 @@ bool operand_trigger_static(const Operand& o, const std::string& e0) {
 }
 
 // Whether p is a clean SG pattern eligible for the fallback degree-2 filter (SPEC v3 §5.3 H2):
-// clean family (loop-free index, open window, timestamp visibility), no work_limit, not a count
+// loop-free index, open window and timestamp visibility (SPEC v3 §3.2), no work_limit, not a count
 // block, two levels (root empty, level 1 binds distinct neighbours of one trigger node and runs
 // a single intersection check emitting len(I) with min_size >= 2 between the other trigger node
 // and the bound node, both with trigger-static bounds). An order constraint (clean_sg_ord) only
@@ -310,7 +310,7 @@ struct SgDeg2 {
   Dir fixed_dir = Dir::in, var_dir = Dir::out;
 };
 std::optional<SgDeg2> sg_deg2_plan(const Pattern& p) {
-  if (p.family != dsl::Family::clean || p.work_limit || p.one_instance || p.levels.size() != 2) return std::nullopt;
+  if (p.work_limit || p.one_instance || p.levels.size() != 2) return std::nullopt;
   if (!p.levels[0].checks.empty() || !p.levels[1].binding || p.levels[1].checks.size() != 1) return std::nullopt;
   const Stage& bind = *p.levels[1].binding;
   if (bind.op != Op::for_all || bind.multiplicity != Mult::distinct || bind.latest_witness || bind.emit)
@@ -369,7 +369,7 @@ std::vector<std::string> disabled_names(const Opts& o) {
 }
 
 void plan(Pattern& p, const Opts& opts) {
-  for_each_stage(p, [&](Stage& s) { plan_stage(s, p, opts); });
+  for_each_stage(p, [&](Stage& s) { plan_stage(s, opts); });
 
   Plan& pl = p.plan;
   pl = {};

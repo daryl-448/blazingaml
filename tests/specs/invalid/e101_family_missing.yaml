@@ -1,0 +1,17 @@
+# expect: E101 2:1 -- every spec says family: clean (SPEC v3 §3.2, D-108)
+version: 1
+pattern: p
+block: fan_in
+window: {span: d, lower: open}
+visibility: timestamp
+trigger: {edge: e0, src: U, dst: V}
+constraints: [{skip_if: "U == V"}]
+stages:
+  - id: in_nbrs
+    op: count
+    src: V.in
+    edge: e1
+    element: X
+    multiplicity: distinct
+    output: n
+    emit: {size: n}

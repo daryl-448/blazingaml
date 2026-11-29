@@ -20,3 +20,5 @@ stages:
     constraints:
       - skip_if: "Y == V"
       - skip_if: "e1.t <= h1.t"
+family: clean
+visibility: timestamp

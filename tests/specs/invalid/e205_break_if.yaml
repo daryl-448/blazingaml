@@ -18,3 +18,5 @@ stages:
     output: I
     element: Y
     constraints: [{break_if: "e2.t >= e3.t"}]
+family: clean
+visibility: timestamp

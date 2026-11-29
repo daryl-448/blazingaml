@@ -17,3 +17,5 @@ stages:
     edges: [e2]
     output: I
     element: Y
+family: clean
+visibility: timestamp

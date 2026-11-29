@@ -11,3 +11,5 @@ stages:
     edge: e1
     output: n
     emit: {size: "min(n)"}
+family: clean
+visibility: timestamp

@@ -70,15 +70,13 @@ GeneratedFile emit_registry(const std::vector<ir::Pattern>& patterns, const std:
   w.open("constexpr PatternInfo kPatterns[] = {");
   for (const ir::Pattern& p : patterns) {
     const std::string consts = p.consts.empty() ? "{}" : "kConsts_" + p.name;
-    const bool pinned = p.visibility_loc.line > 0;
-    const std::string vis = !pinned ? "" : p.visibility == dsl::Visibility::stream ? "stream" : "timestamp";
     w.line("{" + quoted(p.name) + ", " + quoted(p.block) + ", " + quoted(p.file) + ", " + quoted(p.spec_sha256) +
-           ", " + quoted(vis) + ", " + quoted(p.span_param) + ", " + consts +
+           ", " + quoted(p.span_param) + ", " + consts +
            ", &gen::" + p.name + "_cpu, &gen::" +
            p.name + "_work, BLZ_CUDA_FN(gen::" + p.name + "_cuda_bucket), BLZ_CUDA_FN(gen::" + p.name + "_cuda), " +
            (p.plan.sweep ? "true" : "false") + ", " +
            (p.plan.slab_scc ? "true" : "false") + ", " + (p.plan.sg_deg2 ? "true" : "false") + ", " +
-           quoted(p.family == dsl::Family::clean ? "clean" : "legacy") + ", " + (p.one_instance ? "true" : "false") + "},");
+           (p.one_instance ? "true" : "false") + "},");
   }
   w.close("};");
   // blzc --disable applies to the whole library (SPEC v2 §7.2).

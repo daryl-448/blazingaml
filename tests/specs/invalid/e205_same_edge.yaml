@@ -18,3 +18,5 @@ stages:
     output: I
     element: Y
     constraints: [{skip_if: "e2.t > e2.t"}]
+family: clean
+visibility: timestamp

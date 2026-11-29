@@ -369,7 +369,7 @@ CudaBlockTiming CudaMiner::mine(const DeviceGraph& g, std::span<const PatternInf
   const std::size_t temp_bytes = s.partition_temp(count);
 
   const cudaStream_t st = s.stream;
-  const Params params{p.window, true, p.work_limit};
+  const Params params{p.window, p.work_limit};
   if (!p.bins.empty())
     BLZ_CUDA(cudaMemcpyAsync(s.bins.ptr, p.bins.data(), nbins * sizeof(std::uint32_t), cudaMemcpyHostToDevice, st));
   BLZ_CUDA(cudaEventRecord(s.ev[Impl::kStart], st));
@@ -485,7 +485,7 @@ CudaMiner::FusedTiming CudaMiner::mine_fused(const DeviceGraph& g, const FusionI
   FusedParams fp;
   for (std::size_t k = 0; k < f.members.size(); ++k) {
     const BlockParams& bp = *params[f.slots[k]];
-    fp.member[k] = Params{bp.window, true, bp.work_limit};
+    fp.member[k] = Params{bp.window, bp.work_limit};
   }
   if (!all_bins.empty())
     BLZ_CUDA(cudaMemcpyAsync(s.bins.ptr, all_bins.data(), all_bins.size() * sizeof(std::uint32_t), cudaMemcpyHostToDevice,

@@ -13,3 +13,5 @@ stages:
     output: n
     constraints: [{break_if: "X == V"}]
     emit: {size: n}
+family: clean
+visibility: timestamp

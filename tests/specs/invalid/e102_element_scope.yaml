@@ -18,3 +18,5 @@ stages:
     src: X.out
     node: U
     edge: e2
+family: clean
+visibility: timestamp

@@ -285,8 +285,7 @@ nlohmann::json patterns_json(const blz::Profile& prof) {
   nlohmann::json j = nlohmann::json::object();
   for (const blz::ProfileBlock& pb : prof.blocks)
     for (const blz::PatternInfo* pi : pb.patterns)
-      j[pi->name] = {{"block", pi->block}, {"spec", pi->file}, {"spec_sha256", pi->spec_sha256},
-                     {"visibility_pin", *pi->visibility ? nlohmann::json(pi->visibility) : nlohmann::json(nullptr)}};
+      j[pi->name] = {{"block", pi->block}, {"spec", pi->file}, {"spec_sha256", pi->spec_sha256}};
   return j;
 }
 

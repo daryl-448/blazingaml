@@ -16,3 +16,5 @@ stages:
     edge: h1
     dst_var: C1
     constraints: [{skip_if: "h1.t <= c2.t"}]
+family: clean
+visibility: timestamp

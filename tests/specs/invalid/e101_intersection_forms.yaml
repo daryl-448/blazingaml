@@ -18,3 +18,5 @@ stages:
     output: I
     dst_var: Z
     element: Y
+family: clean
+visibility: timestamp

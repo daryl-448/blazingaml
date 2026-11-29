@@ -14,3 +14,5 @@ stages:
     multiplicity: all
     constraints: [{skip_if: "X == V"}]
     emit: {size: n}
+family: clean
+visibility: timestamp

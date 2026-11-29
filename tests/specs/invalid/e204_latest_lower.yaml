@@ -2,7 +2,7 @@
 version: 1
 pattern: p
 block: fan_in
-window: {span: d, lower: closed}
+window: {span: d, lower: open}
 trigger: {edge: e0, src: U, dst: V}
 stages:
   - id: hop_1
@@ -20,3 +20,5 @@ stages:
     constraints:
       - break_if: "h2.t >= h1.t"
       - skip_if: "h2.t <= h1.t - 100"
+family: clean
+visibility: timestamp

@@ -13,16 +13,16 @@ __device__ inline void clean_fan_total_trigger_warp(const GraphView& g, const Pa
   const std::uint32_t v_V = g.dst[e];
   const std::int64_t t = g.ts[e];
   const std::int64_t p_delta_fan = p.span;
-  // visibility (SPEC v2 §6.1), once per trigger: stream sees eid <= e, timestamp sees ts <= t
-  const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;
-  const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;
+  // visibility (SPEC v3 R3): every edge with ts <= t, whatever its eid
+  const std::uint32_t vis_e = kAnyEid;
+  const std::int64_t vis_t = t;
   if (v_U == v_V) return;
   if (lane == 0) {  // heavy kernel: nothing else reads this root check, so lane 0 runs it alone
     // stage counterparties (union, check)
     // union V.in ∪ V.out over distinct nodes, as |V.in| + |V.out \ V.in|: count V.in (T-CSR, distinct-first), then scan V.out (T-CSR, distinct-first) and keep the elements whose probe of V.in (P-CSR) finds no edge
     // no materialization: C is used only through len(), so the elements that pass the filters are counted
-    // e1 in V.in: ts >= t - delta_fan + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
-    // e2 in V.out: ts >= t - delta_fan + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+    // e1 in V.in: ts >= t - delta_fan + 1, visible: ts <= t
+    // e2 in V.out: ts >= t - delta_fan + 1, visible: ts <= t
     std::int64_t len_C = 0;
     const std::int64_t lo_e1 = t - p_delta_fan + 1, hi_e1 = vis_t;
     const std::int64_t lo_e2 = t - p_delta_fan + 1, hi_e2 = vis_t;

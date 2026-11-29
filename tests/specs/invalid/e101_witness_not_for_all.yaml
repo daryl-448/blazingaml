@@ -12,3 +12,5 @@ stages:
     output: n
     witness: latest
     emit: {size: n}
+family: clean
+visibility: timestamp

@@ -52,7 +52,7 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   SlabSccStats slab_stats;
   SgFilterStats sg_stats;
   SweepStats sweep_stats;
-  const Params params{p.window, true, p.work_limit, p.slab_scc, slab_cache, &slab_stats,
+  const Params params{p.window, p.work_limit, p.slab_scc, slab_cache, &slab_stats,
                       p.sg_filter, &sg_stats, &sweep_stats};
   BlockOut bo{out, sel.first, p.bins.data(), block_cols(p), p.bins.empty(), 0,
               sel.sampled ? sel.eids.data() : nullptr, sel.sampled ? sel.eids.size() : 0, sel.last};

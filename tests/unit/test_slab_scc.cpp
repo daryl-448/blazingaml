@@ -121,11 +121,6 @@ TEST_CASE("slab_scc: planner enables it on clean_tcyc only") {
     INFO(other);
     CHECK_FALSE(ir::compile_file(src_path(std::string("patterns/clean/") + other + ".yaml")).plan.slab_scc);
   }
-  // The filter needs the clean rules (the loop-free index, R1-R3): the same spec without
-  // `family: clean` is not planned for it.
-  std::string legacy = ir::read_text_file(src_path("patterns/clean/clean_tcyc.yaml"));
-  legacy.erase(legacy.find("family: clean\n"), std::string("family: clean\n").size());
-  CHECK_FALSE(ir::compile_text(legacy, "tcyc_no_family.yaml").plan.slab_scc);
 }
 
 TEST_CASE("slab_scc: hand-checked clean tcyc rows match oracle with negative timestamps and dead-end branches") {

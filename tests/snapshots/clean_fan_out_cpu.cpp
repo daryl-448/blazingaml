@@ -19,7 +19,7 @@ void clean_fan_out_cpu(const GraphView& g, const Params& p, std::span<const std:
     const bool ok_out_nbrs = i_n != 0;
     if (ok_out_nbrs) out.emit(i_n, 2);
   };
-  rows.saturated += sweep_count<true, true>(g, g.out, p.ts_visibility, rows, lower, keep, emit, p.sweep_stats);
+  rows.saturated += sweep_count<true, true>(g, g.out, rows, lower, keep, emit, p.sweep_stats);
 }
 
 }  // namespace blz::gen

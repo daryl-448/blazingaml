@@ -181,8 +181,6 @@ Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<cons
                                     "', not '" + bname + "'");
       if (std::find(pb.patterns.begin(), pb.patterns.end(), pi) != pb.patterns.end())
         fail(ploc, bname + ": pattern '" + pname + "' is listed twice");
-      if (!is_clean(*pi))
-        fail_code(ploc, "E403", "pattern '" + pname + "' (" + pi->file + ") is not a clean pattern (SPEC v3 §3.2)");
       if (pb.params.bins.empty() && !pi->one_instance)
         fail_code(ploc, "E403", "pattern '" + pname + "' (" + pi->file + ") can emit more than one instance per "
                                     "trigger, so block " + bname + " needs bins: a count block (no bins, SPEC v3 R7) "
@@ -272,11 +270,11 @@ Profile clean_registry_profile(std::span<const PatternInfo> registry) {
   p.name = "clean_registry";
   p.k_max_loc = p.file;
   for (const PatternInfo& pi : registry)
-    if (const ConstInfo* k = find_const(pi, "K_MAX"); k && is_clean(pi)) p.k_max = int(k->value);
+    if (const ConstInfo* k = find_const(pi, "K_MAX")) p.k_max = int(k->value);
   for (Block b : kAllBlocks) {
     ProfileBlock pb{b, {}, {}, p.file};
     for (const PatternInfo& pi : registry)
-      if (block_name(b) == pi.block && is_clean(pi)) pb.patterns.push_back(&pi);
+      if (block_name(b) == pi.block) pb.patterns.push_back(&pi);
     if (!pb.patterns.empty()) p.blocks.push_back(std::move(pb));
   }
   p.vstats = ProfileVstats{0, p.file};
