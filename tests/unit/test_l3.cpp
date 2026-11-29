@@ -1027,7 +1027,7 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
 #endif
 }
 
-TEST_CASE("L3 H8: parallel GraphIndex is byte-identical to serial on dense, sparse and radix-hub graphs", "[l3]") {
+TEST_CASE("L3 H8: parallel GraphIndex is byte-identical to serial on dense and sparse and radix-hub graphs", "[l3]") {
   const int saved_threads = omp_get_max_threads();
   std::uint64_t parallel_builds = 0, radix_hub_builds = 0;
   check(30, [&] {
