@@ -39,7 +39,6 @@
 #include "runtime/fuzz_diff.hpp"
 #if defined(BLZ_WITH_CUDA)
 #include "runtime/cuda_backend.hpp"
-#include "runtime/hybrid.hpp"
 #endif
 
 using namespace blz;
@@ -145,7 +144,6 @@ struct Case {
   std::vector<double> amount;         // per edge, for vstats
   std::vector<std::uint32_t> bins;    // every histogram block's; empty: each block's own
   std::uint32_t heavy = 1;            // cuda: a light/heavy threshold, besides 0 and all
-  std::uint32_t cpu = 1;              // the hybrid's CPU threshold
   std::uint32_t gpu = 0;              // which CUDA runs, on which profile, at which thresholds: see diff()
   std::uint64_t work_limit = kDefaultWorkLimit;
   // What the generator built (path hits); a shrunk case has none.
@@ -161,7 +159,7 @@ void showValue(const Case& c, std::ostream& os) {
   os << ", bins";
   if (c.bins.empty()) os << " (each block's own)";
   for (const std::uint32_t b : c.bins) os << ' ' << b;
-  os << ", cuda H " << c.heavy << " (runs " << c.gpu << "), hybrid C " << c.cpu << ", work limit " << c.work_limit;
+  os << ", cuda H " << c.heavy << " (runs " << c.gpu << "), work limit " << c.work_limit;
   for (const std::string& t : c.tags) os << "; " << t;
   os << "\nedges (eid: u->v@t):";
   for (std::uint64_t e = 0; e < c.g.src.size(); ++e) os << (e ? "  " : " ") << e << ": " << edge_text(c.g, e);
@@ -273,7 +271,7 @@ Case finish(const Draft& d, Rng& r, const std::vector<std::int64_t>& windows) {
       if (r.chance(40)) c.bins.push_back(b);
   }
   c.heavy = std::uint32_t(r.in(1, 64));
-  c.cpu = std::uint32_t(r.in(1, 64));
+  r.in(1, 64);  // drawn and unused since D-108, so every seed builds the cases it built before
   c.gpu = std::uint32_t(r.below(36));
   c.plant_eid = d.mark;
   return c;
@@ -327,11 +325,8 @@ rc::Seq<Case> shrinks(const Case& c0) {
         rc::seq::concat(std::move(smaller_windows),
                         rc::seq::map(rc::shrink::towards<std::int32_t>(c->windows[i], 1),
                                      [=](std::int32_t w) { return edit([&](Case& y) { y.windows[i] = w; }); }));
-  rc::Seq<Case> thresholds =
-      rc::seq::concat(rc::seq::map(rc::shrink::towards<std::uint32_t>(c->heavy, 1),
-                                   [=](std::uint32_t h) { return edit([&](Case& y) { y.heavy = h; }); }),
-                      rc::seq::map(rc::shrink::towards<std::uint32_t>(c->cpu, 1),
-                                   [=](std::uint32_t h) { return edit([&](Case& y) { y.cpu = h; }); }));
+  rc::Seq<Case> thresholds = rc::seq::map(rc::shrink::towards<std::uint32_t>(c->heavy, 1),
+                                          [=](std::uint32_t h) { return edit([&](Case& y) { y.heavy = h; }); });
   return rc::seq::concat(std::move(fewer_windows), std::move(fewer_edges), rc::seq::fromContainer(std::move(simpler)),
                          std::move(smaller_windows), std::move(thresholds));
 }
@@ -365,7 +360,7 @@ struct Hits {
   std::uint64_t slab_scc = 0, slab_trig_filt = 0, slab_bind_filt = 0;
   std::uint64_t sg_filter = 0, sg_trig_filt = 0, sg_bind_filt = 0;
   std::uint64_t sweep_direct = 0, sweep_tie_skip = 0, sweep_range_rank = 0;
-  std::uint64_t hybrid_cpu = 0, hybrid_gpu = 0, vstats_sides = 0;
+  std::uint64_t vstats_sides = 0;
   std::array<std::uint64_t, 3> packed{};
   std::array<std::uint64_t, kAllBlocks.size()> nonzero{};
   std::map<std::string, std::uint64_t> tags;
@@ -380,7 +375,6 @@ struct Hits {
     sg_filter += d.sg_filter_rows, sg_trig_filt += d.sg_filter_triggers_filtered,
         sg_bind_filt += d.sg_filter_bindings_filtered;
     light += d.light_triggers, heavy += d.heavy_triggers;
-    hybrid_cpu += d.hybrid_cpu_triggers, hybrid_gpu += d.hybrid_gpu_triggers;
     vstats_sides += d.vstats_sides;
     for (int k = 0; k < 3; ++k) packed[k] += d.packed_rows[k];
     for (std::size_t b = 0; b < kAllBlocks.size(); ++b) nonzero[b] += d.nonzero_rows[b], limited += d.limited_graphs[b];
@@ -397,15 +391,14 @@ struct Hits {
         "  hits: %llu rows, %llu limited, reach %llu, slab_scc %llu (filtered %llu triggers, %llu bindings), "
         "sg_filter %llu (filtered %llu triggers, %llu bindings), "
         "sweep %llu (direct %llu, tie-skip %llu, range-rank %llu), fused %llu, packed %llu/%llu/%llu, "
-        "light %llu, heavy %llu, hybrid cpu %llu gpu %llu, vstats sides %llu\n",
+        "light %llu, heavy %llu, vstats sides %llu\n",
         (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)reach,
         (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
         (unsigned long long)sg_filter, (unsigned long long)sg_trig_filt, (unsigned long long)sg_bind_filt,
         (unsigned long long)sweep, (unsigned long long)sweep_direct, (unsigned long long)sweep_tie_skip,
         (unsigned long long)sweep_range_rank, (unsigned long long)fused, (unsigned long long)packed[0],
         (unsigned long long)packed[1], (unsigned long long)packed[2], (unsigned long long)light,
-        (unsigned long long)heavy, (unsigned long long)hybrid_cpu, (unsigned long long)hybrid_gpu,
-        (unsigned long long)vstats_sides);
+        (unsigned long long)heavy, (unsigned long long)vstats_sides);
     for (const auto& [t, k] : tags) std::printf("  %s: %llu\n", t.c_str(), (unsigned long long)k);
   }
   // Every block of the profiles had nonzero rows.
@@ -415,13 +408,13 @@ struct Hits {
 };
 
 // Which CUDA runs a case gets, on one profile, as a GPU run costs milliseconds even on a small
-// graph: `rotating`, two of cuda plain, packed, fused and packed, and the hybrid at C = c.cpu, each at
-// one of H = 0, c.heavy and all; `packed_heavy`, cuda packed at H = 0 alone. c.gpu picks the profile
-// (c.gpu % 3), the thresholds' rotation (c.gpu / 3 % 3) and the pair (c.gpu / 9).
+// graph: `rotating`, two of cuda plain, packed, and fused and packed, each at one of H = 0, c.heavy
+// and all; `packed_heavy`, cuda packed at H = 0 alone. c.gpu picks the profile (c.gpu % 3), the
+// thresholds' rotation (c.gpu / 3 % 3) and the pair (c.gpu / 9 % 3).
 enum class Gpu { rotating, packed_heavy };
-enum class Run { plain, packed, fused, hybrid };
-constexpr std::array<std::array<Run, 2>, 4> kRunPairs = {
-    {{Run::plain, Run::packed}, {Run::fused, Run::hybrid}, {Run::plain, Run::fused}, {Run::packed, Run::hybrid}}};
+enum class Run { plain, packed, fused };
+constexpr std::array<std::array<Run, 2>, 3> kRunPairs = {
+    {{Run::plain, Run::packed}, {Run::fused, Run::plain}, {Run::packed, Run::fused}}};
 
 // fuzz_diff on c alone: the CPU on every profile (both schedules, reachability pruning both ways)
 // against the oracle; in a CUDA build, the `gpu` runs against the CPU's rows and vstats, which equal
@@ -442,15 +435,14 @@ std::optional<std::string> diff(const Case& c, Hits& hits, [[maybe_unused]] Gpu 
     if (auto b = bad(p, fuzz_diff_cpu(p, src, c.bins, c.work_limit))) return b;
 #if defined(BLZ_WITH_CUDA)
   const Profile& p = profiles()[c.gpu % 3];
-  const std::uint32_t h[] = {0, c.heavy, kAllLight}, cpu[] = {c.cpu};
+  const std::uint32_t h[] = {0, c.heavy, kAllLight};
   if (gpu == Gpu::packed_heavy)
     return bad(p, fuzz_diff_cuda(p, src, c.bins, {h, 1}, c.work_limit, {false, true}, Reference::cpu));
   for (std::uint32_t k = 0; k < 2; ++k) {
     const std::span<const std::uint32_t> at(&h[(c.gpu / 3 + k) % 3], 1);
-    const Run run = kRunPairs[c.gpu / 9 % 4][k];
-    const FuzzDiff d = run == Run::hybrid ? fuzz_diff_hybrid(p, src, c.bins, at, cpu, c.work_limit, {}, Reference::cpu)
-                                          : fuzz_diff_cuda(p, src, c.bins, at, c.work_limit,
-                                                           {run == Run::fused, run != Run::plain}, Reference::cpu);
+    const Run run = kRunPairs[c.gpu / 9 % 3][k];
+    const FuzzDiff d =
+        fuzz_diff_cuda(p, src, c.bins, at, c.work_limit, {run == Run::fused, run != Run::plain}, Reference::cpu);
     if (auto b = bad(p, d)) return b;
   }
 #endif
@@ -910,7 +902,7 @@ TEST_CASE("L3 packing at 4 bytes: 4^8 and more cycles of K_MAX edges at one trig
 
 // Through the chunk driver (SPEC v3 H7) in chunks of k triggers, k from 1 to one past the case's
 // triggers: the CPU on every profile against the oracle; in a CUDA build, against the CPU, cuda fused
-// and packed on clean_all (every fusion, and count cells past 255) and the hybrid on one profile. Past
+// and packed on clean_all (every fusion, and count cells past 255). Past
 // L2: cells of 2 bytes (L2's all fit one), heavy triggers of a hub, and chunks as large as a graph's
 // every trigger.
 TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk sizes 1 to m + 1", "[l3]") {
@@ -934,12 +926,11 @@ TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk si
         RC_FAIL("profile " + p.name + ", chunks of " + std::to_string(k[0]) + "\n" +
                 counterexample_text(*d.counterexample, src));
     };
-    for (const Profile& p : profiles()) pass(p, fuzz_diff_chunks(p, src, c.bins, Backend::cpu, k, {}, {}, c.work_limit));
+    for (const Profile& p : profiles()) pass(p, fuzz_diff_chunks(p, src, c.bins, Backend::cpu, k, {}, c.work_limit));
 #if defined(BLZ_WITH_CUDA)
-    const Profile &clean = profiles()[0], &p = profiles()[c.gpu % 3];
-    const std::uint32_t h[] = {c.heavy}, cpu[] = {c.cpu};
-    pass(clean, fuzz_diff_chunks(clean, src, c.bins, Backend::cuda, k, h, {}, c.work_limit, {true, true}, Reference::cpu));
-    pass(p, fuzz_diff_chunks(p, src, c.bins, Backend::hybrid, k, h, cpu, c.work_limit, {}, Reference::cpu));
+    const Profile& clean = profiles()[0];
+    const std::uint32_t h[] = {c.heavy};
+    pass(clean, fuzz_diff_chunks(clean, src, c.bins, Backend::cuda, k, h, c.work_limit, {true, true}, Reference::cpu));
 #endif
   });
   hits.print();
@@ -1022,8 +1013,6 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   CHECK(hits.packed[0] > 0);
   CHECK(hits.light > 0);
   CHECK(hits.heavy > 0);
-  CHECK(hits.hybrid_cpu > 0);
-  CHECK(hits.hybrid_gpu > 0);
 #endif
 }
 

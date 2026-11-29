@@ -17,8 +17,8 @@
 # and for sg_ordered_tsvis; HI-Small mined with --fuse --pack under v1_default (its hashes and
 # copy widths into results/s7_a30.json); and bench/s7.sh (results/e12_s7_a30.{json,md}).
 # With BLZ_CAMPAIGN=p13 (SPEC v3 P13, AC-V3-1 on sm_80), steps 3-5 are instead: the fast tests;
-# HI-Small mined under clean_default, clean_wc_hi_small and clean_all on the oracle, cpu, cuda and
-# hybrid, each block's hash equal to the oracle's (results/p13_a30.json); and bench/ac_v3_1.sh
+# HI-Small mined under clean_default, clean_wc_hi_small and clean_all on the oracle, cpu and cuda,
+# each block's hash equal to the oracle's (results/p13_a30.json); and bench/ac_v3_1.sh
 # (results/ac_v3_1_a30.json, its logs in results/ac_v3_1_a30_logs.tgz).
 # Results go to $BLZ_WORK/repo/results/{p11_a30,e12_gpu_a30,e11_ablation_a30}.json (and the E11
 # .md) and a30_p11_env.txt. Exit status: non-zero on the first failure.
@@ -122,11 +122,11 @@ PY
 fi
 
 if [ "$CAMPAIGN" = p13 ]; then
-  # AC-V3-1 on sm_80: HI-Small under the clean profiles on the oracle, cpu, cuda and hybrid
+  # AC-V3-1 on sm_80: HI-Small under the clean profiles on the oracle, cpu and cuda
   # (output_fnv1a per block, vstats included, into results/p13_a30.json), then bench/ac_v3_1.sh.
   R=results/p13_a30.json
   for p in clean_default clean_wc_hi_small clean_all; do
-    for be in oracle cpu cuda hybrid; do
+    for be in oracle cpu cuda; do
       t0=$(date +%s)
       "$BLZ" mine --graph data/hi_small.blzg --profile "configs/profiles/$p.yaml" --backend $be --out "features/a30_$p"
       python3 - "$R" "$p" "$be" "$(( $(date +%s) - t0 ))" "features/a30_$p/features.json" <<'PY'

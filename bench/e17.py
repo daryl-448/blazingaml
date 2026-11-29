@@ -10,13 +10,13 @@ per profile and backend, and the §6.2 budgets; `freeze` writes the clean baseli
   uv run --python 3.12 bench/e17.py freeze [--smoke]           # results/p15_baseline_local.{json,md}, once
 
 A cell is <dataset>/<profile>/<backend>: HI-Small, TransXion, LI-Small and HI-Medium; clean_default
-and the dataset's W-C profile (TransXion takes HI-Small's windows, as AC-V3-1 does); cpu and hybrid
-at 12 threads, and cuda; every backend at its default options (no --fuse, --pack or --reach-prune)
+and the dataset's W-C profile (TransXion takes HI-Small's windows, as AC-V3-1 does); cpu at 12
+threads, and cuda; every backend at its default options (no --fuse or --pack)
 and the harness chunk, 2^20 triggers (D-81). Each cell is one `blz measure --reps 5` over every
 trigger. Before it: `ps` and `free -m` go into its record; the run waits (up to 30 min) for CPU busy
 under 10 % of the machine over 3 s; and the cell's §6.2 estimates (bench/p15_preflight.py's models,
-or the preflight's HI-Medium measurement when larger) must fit MemAvailable and, on cuda and hybrid,
-the GPU's free memory. A cell that does not fit is recorded as a capacity limit and not run. e20's
+or the preflight's HI-Medium measurement when larger) must fit MemAvailable and, on cuda, the GPU's
+free memory. A cell that does not fit is recorded as a capacity limit and not run. e20's
 sampler records the foreign load every 2 s and nvidia-smi the device peak every 0.2 s. A cell with
 a record is skipped. Nothing here stops another process.
 
@@ -28,7 +28,7 @@ D-68's prepare peak, and the training estimate from the preflight's fit model. I
 cpu (the primary workloads), HI-Small both and TransXion clean_default on cpu, cuda on HI-Small both
 and HI-Medium both (in chunks, as every run is), with their capacity limits, the harness commit
 and the chunk. It refuses a missing workload, records from different or dirty commits, a run with
-errors, and an existing file. `--smoke` measures TransXion clean_default on cpu, cuda and hybrid over
+errors, and an existing file. `--smoke` measures TransXion clean_default on cpu and cuda over
 range:0:200000 at 2 reps into build/e17_smoke/, where its report and freeze go too.
 """
 import argparse
@@ -51,7 +51,7 @@ from blzg import Blzg  # noqa: E402  (bench/dg2, on the path through p15_preflig
 BLZ = "build/rel-cuda/blz"
 DATASETS = ["hi_small", "transxion", "li_small", "hi_medium"]  # smallest first
 NAMES = {"hi_small": "HI-Small", "transxion": "TransXion", "li_small": "LI-Small", "hi_medium": "HI-Medium"}
-BACKENDS = ["cpu", "cuda", "hybrid"]
+BACKENDS = ["cpu", "cuda"]
 THREADS = 12
 REPS = 5
 IDLE_BUSY, IDLE_TRIES = 0.10, 600  # busy below 10 % over 3 s; 600 tries of 3 s
@@ -70,7 +70,7 @@ WORKLOADS = [  # SPEC v3 §5.2
     ("hi_medium/clean_wc_hi_medium/cuda", "guard: 1650S, HI-Medium in trigger-range chunks"),
 ]
 SMOKE = {"triggers": "range:0:200000", "reps": 2,
-         "cells": ["transxion/clean_default/cpu", "transxion/clean_default/cuda", "transxion/clean_default/hybrid"]}
+         "cells": ["transxion/clean_default/cpu", "transxion/clean_default/cuda"]}
 
 
 class Mode:
@@ -98,12 +98,12 @@ def sh(cmd):
 # ---- §6.2 budgets --------------------------------------------------------------------------------
 
 def budgets(pf, ds, prof, be):
-    """A cell's estimates from the preflight's models (host split, device split on cuda and hybrid),
+    """A cell's estimates from the preflight's models (host split, device split on cuda),
     and the value its gate uses: the estimate, or the preflight's HI-Medium measurement when larger."""
     f = pf["facts"][ds]
     out = {"host_estimate_mib": PF.estimate_host(be, prof, f, pf["host_calibration"]["models"][be], None)}
     host_gate, dev_gate = out["host_estimate_mib"]["peak"], None
-    if be in ("cuda", "hybrid"):
+    if be == "cuda":
         d = pf["device_calibration"][be]
         g = PF.device_graph_bytes(f) / PF.MIB
         out["device_estimate_mib"] = {"context": d["context"], "graph": round(g), "scratch_and_output": d["scratch_and_output"],
@@ -128,7 +128,7 @@ def budgets(pf, ds, prof, be):
 
 def gate(b, be):
     free, why = PF.mem_available_mib(), None
-    g = PF.gpu_free_mib() if be in ("cuda", "hybrid") else None
+    g = PF.gpu_free_mib() if be == "cuda" else None
     if b["gate_mib"]["host"] > free:
         why = f"host {b['gate_mib']['host']} MiB > {free:.0f} MiB available"
     elif g is not None and b["gate_mib"]["device"] > g["free"]:
@@ -166,7 +166,7 @@ def run_cell(mode, cell, pf):
         return rec
     cmd = [BLZ, "measure", "--graph", f"data/{ds}.blzg", "--profile", f"configs/profiles/{prof}.yaml", "--backend", be,
            "--reps", str(mode.reps), "--triggers", mode.triggers, "--out", rel(mode.measure_json), "--name", cell]
-    if be in ("cpu", "hybrid"):
+    if be == "cpu":
         cmd += ["--threads", str(THREADS)]
     log = mode.work / (cell.replace("/", "__") + ".log")
     print("+", " ".join(cmd), flush=True)
@@ -175,7 +175,7 @@ def run_cell(mode, cell, pf):
     t0 = time.time()
     with open(log, "w") as fh:
         p = subprocess.Popen(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT)
-        poll = PF.GpuPoll(p.pid) if be in ("cuda", "hybrid") else None
+        poll = PF.GpuPoll(p.pid) if be == "cuda" else None
         if poll:
             poll.start()
         rc = p.wait()
@@ -317,7 +317,7 @@ def device_cell(r, split):
 
 def markdown(doc):
     L = [f"# E17: datasets, M and memory per backend (SPEC v3 §8){' — smoke' if doc['smoke'] else ''}", "",
-         f"`{doc['blz']} measure --reps {doc['reps']} --triggers {doc['triggers']}`, cpu and hybrid at {doc['threads']} "
+         f"`{doc['blz']} measure --reps {doc['reps']} --triggers {doc['triggers']}`, cpu at {doc['threads']} "
          f"threads, default options, chunk 2^20 (D-81); commits {', '.join(g['sha'][:7] + (' (dirty)' if g['dirty'] else '') for g in doc['git']) or '—'}. "
          "M is §5.1's: median of the reps, min and max kept. Estimates are bench/p15_preflight.py's models.", "",
          "## Prepare invariants", "",

@@ -20,7 +20,6 @@
 #include "runtime/clean_vstats.hpp"
 #include "runtime/cuda_backend.hpp"
 #include "runtime/fusion.hpp"
-#include "runtime/hybrid.hpp"
 
 namespace blz {
 
@@ -361,8 +360,6 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   for (std::size_t i = 0; i < a.packed_rows.size(); ++i) a.packed_rows[i] += b.packed_rows[i];
   a.light_triggers += b.light_triggers;
   a.heavy_triggers += b.heavy_triggers;
-  a.hybrid_cpu_triggers += b.hybrid_cpu_triggers;
-  a.hybrid_gpu_triggers += b.hybrid_gpu_triggers;
   const auto chunks = [](FuzzDiff::ChunkHits& x, const FuzzDiff::ChunkHits& y) {
     x.streams += y.streams;
     x.puts += y.puts;
@@ -538,22 +535,11 @@ FuzzDiff fuzz_diff_cpu(const Profile& prof, const DiffSource& src, std::span<con
 FuzzDiff fuzz_diff_cuda(const Profile& prof, const DiffSource& src, std::span<const std::uint32_t> bins,
                         std::span<const std::uint32_t> thresholds, std::uint64_t work_limit, CudaOptions opts,
                         Reference ref) {
-  return fuzz_diff_hybrid(prof, src, bins, thresholds, {}, work_limit, opts, ref);
-}
-
-FuzzDiff fuzz_diff_hybrid(const Profile& prof, const DiffSource& src, std::span<const std::uint32_t> bins,
-                          std::span<const std::uint32_t> thresholds, std::span<const std::uint32_t> cpu_thresholds,
-                          std::uint64_t work_limit, CudaOptions opts, Reference ref) {
   const Run run{prof, all_fuzz_bins(prof, bins), work_limit, ref};
-  const bool hybrid = !cpu_thresholds.empty();
-  if (hybrid && (opts.fuse || opts.pack)) throw std::invalid_argument("fuzz-diff: the hybrid neither fuses nor packs");
   std::vector<const ProfileBlock*> blocks;
   for (const ProfileBlock& pb : prof.blocks) blocks.push_back(&pb);
   const std::vector<CudaUnit> units = cuda_units(blocks, opts.fuse);
-  CudaMiner miner(hybrid);
-  // The plain CUDA runs have one pass per GPU threshold; the hybrid one per (GPU, CPU) pair.
-  const std::uint32_t plain[] = {0};
-  const std::span<const std::uint32_t> splits = hybrid ? cpu_thresholds : std::span<const std::uint32_t>(plain);
+  CudaMiner miner;
 
   // A case's host side, built in parallel: its index and the reference at each window.
   struct Item {
@@ -569,7 +555,7 @@ FuzzDiff fuzz_diff_hybrid(const Profile& prof, const DiffSource& src, std::span<
     if (ref == Reference::oracle) oracle.emplace(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, prof, Quirks{}, c.amount);
     it.index = std::make_unique<GraphIndex>(c.g.src, c.g.dst, c.g.ts, c.g.n, prof.self_loops());
     for (const std::int32_t w : c.windows)
-      it.want.push_back(reference_want(run, oracle ? &*oracle : nullptr, *it.index, c, w, !hybrid));
+      it.want.push_back(reference_want(run, oracle ? &*oracle : nullptr, *it.index, c, w, true));
     return it;
   };
   // The GPU's runs of one case, in case order on this thread.
@@ -597,79 +583,51 @@ FuzzDiff fuzz_diff_hybrid(const Profile& prof, const DiffSource& src, std::span<
         if (opts.pack) r.d.packed_rows[t.d2h_width == 1 ? 0 : t.d2h_width == 2 ? 1 : 2] += m;
       };
       for (const CudaUnit& unit : units)
-        for (std::uint32_t h : thresholds)
-          for (std::uint32_t hc : splits) {
-            const std::string run_text = hybrid ? "hybrid H=" + threshold_text(h) + " C=" + threshold_text(hc)
-                                                : "cuda H=" + threshold_text(h);
-            const std::string pack_text = opts.pack ? " packed" : "";
-            const std::string path = run_text + pack_text;  // an unfused run's
-            std::vector<BlockParams> params;
-            for (const ProfileBlock* pb : unit.blocks) {
-              BlockParams& p = params.emplace_back(run.params(pb->block, w));
-              p.reach_prune = hybrid;  // the hybrid's CPU side prunes where it can (SPEC v2 §8 S6)
+        for (std::uint32_t h : thresholds) {
+          const std::string run_text = "cuda H=" + threshold_text(h);
+          const std::string pack_text = opts.pack ? " packed" : "";
+          const std::string path = run_text + pack_text;  // an unfused run's
+          std::vector<BlockParams> params;
+          for (const ProfileBlock* pb : unit.blocks) params.push_back(run.params(pb->block, w));
+          std::vector<std::vector<std::uint32_t>> got(unit.blocks.size());
+          for (std::size_t sl = 0; sl < got.size(); ++sl) got[sl].assign(m * block_cols(params[sl]), 0xdeadbeefu);
+          // A fused run (no fused pattern counts work, so it never stops) has every member at w, and
+          // then, with more than one window, member k at the k-th window after w (cyclically): a
+          // profile may give the members different windows, so their starts in the shared scan differ.
+          for (std::size_t shift = 0; unit.fusion && shift < std::min<std::size_t>(2, c.windows.size()); ++shift) {
+            std::vector<std::size_t> at(got.size());
+            std::string windows_text;
+            std::vector<const BlockParams*> pp;
+            std::vector<std::uint32_t*> outs;
+            for (std::size_t sl = 0; sl < got.size(); ++sl) {
+              at[sl] = (wi + shift * sl) % c.windows.size();
+              params[sl] = run.params(unit.blocks[sl]->block, c.windows[at[sl]]);
+              got[sl].assign(m * block_cols(params[sl]), 0xdeadbeefu);
+              if (shift) windows_text += (sl ? "," : " at windows ") + std::to_string(c.windows[at[sl]]);
+              pp.push_back(&params[sl]);
+              outs.push_back(got[sl].data());
             }
-            std::vector<std::vector<std::uint32_t>> got(unit.blocks.size());
-            for (std::size_t sl = 0; sl < got.size(); ++sl) got[sl].assign(m * block_cols(params[sl]), 0xdeadbeefu);
-            // A fused run (no fused pattern counts work, so it never stops) has every member at w, and
-            // then, with more than one window, member k at the k-th window after w (cyclically): a
-            // profile may give the members different windows, so their starts in the shared scan differ.
-            for (std::size_t shift = 0; unit.fusion && shift < std::min<std::size_t>(2, c.windows.size()); ++shift) {
-              std::vector<std::size_t> at(got.size());
-              std::string windows_text;
-              std::vector<const BlockParams*> pp;
-              std::vector<std::uint32_t*> outs;
-              for (std::size_t sl = 0; sl < got.size(); ++sl) {
-                at[sl] = (wi + shift * sl) % c.windows.size();
-                params[sl] = run.params(unit.blocks[sl]->block, c.windows[at[sl]]);
-                got[sl].assign(m * block_cols(params[sl]), 0xdeadbeefu);
-                if (shift) windows_text += (sl ? "," : " at windows ") + std::to_string(c.windows[at[sl]]);
-                pp.push_back(&params[sl]);
-                outs.push_back(got[sl].data());
+            const std::string fused_path = run_text + " fused" + windows_text + pack_text;
+            const CudaMiner::FusedTiming t =
+                miner.mine_fused(dg, *unit.fusion, pp, prof.visibility, 0, m, h, outs, opts.pack);
+            r.d.light_triggers += t.group.light;
+            r.d.heavy_triggers += t.group.heavy;
+            for (std::size_t sl = 0; sl < got.size(); ++sl)
+              if (check(*unit.blocks[sl], fused_path, at[sl], got[sl], UINT64_MAX)) {
+                r.d.fused_rows += m;
+                packed(t.slots[sl]);
               }
-              const std::string fused_path = run_text + " fused" + windows_text + pack_text;
-              const CudaMiner::FusedTiming t =
-                  miner.mine_fused(dg, *unit.fusion, pp, prof.visibility, 0, m, h, outs, opts.pack);
-              r.d.light_triggers += t.group.light;
-              r.d.heavy_triggers += t.group.heavy;
-              for (std::size_t sl = 0; sl < got.size(); ++sl)
-                if (check(*unit.blocks[sl], fused_path, at[sl], got[sl], UINT64_MAX)) {
-                  r.d.fused_rows += m;
-                  packed(t.slots[sl]);
-                }
-            }
-            if (unit.fusion) continue;
-            const ProfileBlock& pb = *unit.blocks.front();
-            CudaBlockTiming t;
-            HybridTiming ht;
-            const std::uint64_t got_stop = stop_eid([&] {
-              if (hybrid)
-                ht = mine_hybrid(it.index->view(), dg, miner, pb.patterns, params[0], prof.visibility, 0, m, hc, h,
-                                 Schedule::sorted, got[0].data());
-              else
-                t = miner.mine(dg, pb.patterns, params[0], prof.visibility, 0, m, h, got[0].data(), opts.pack);
-            });
-            if (!check(pb, path, wi, got[0], got_stop)) continue;
-            if (hybrid) {
-              r.d.hybrid_cpu_triggers += ht.cpu_triggers;
-              r.d.hybrid_gpu_triggers += ht.gpu_triggers;
-              t = ht.gpu;
-              if (has(pb, &PatternInfo::cpu_reach)) r.d.reach_rows += ht.cpu_triggers;
-              if (has(pb, &PatternInfo::cpu_slab_scc)) {
-                r.d.slab_scc_rows += ht.cpu_triggers;
-                r.d.slab_scc_triggers_filtered += ht.cpu.slab_triggers_filtered;
-                r.d.slab_scc_bindings_filtered += ht.cpu.slab_bindings_filtered;
-              }
-              if (has(pb, &PatternInfo::cpu_sg_filter)) {
-                r.d.sg_filter_rows += ht.cpu_triggers;
-                r.d.sg_filter_triggers_filtered += ht.cpu.sg_triggers_filtered;
-                r.d.sg_filter_bindings_filtered += ht.cpu.sg_bindings_filtered;
-              }
-            } else {
-              packed(t);
-            }
-            r.d.light_triggers += t.light;
-            r.d.heavy_triggers += t.heavy;
           }
+          if (unit.fusion) continue;
+          const ProfileBlock& pb = *unit.blocks.front();
+          CudaBlockTiming t;
+          const std::uint64_t got_stop = stop_eid(
+              [&] { t = miner.mine(dg, pb.patterns, params[0], prof.visibility, 0, m, h, got[0].data(), opts.pack); });
+          if (!check(pb, path, wi, got[0], got_stop)) continue;
+          packed(t);
+          r.d.light_triggers += t.light;
+          r.d.heavy_triggers += t.heavy;
+        }
       for (const ProfileBlock& pb : prof.blocks)
         if (const PatternInfo* g = sg_gather_of(pb); g && !x.sg_gather.empty())
           for (std::uint32_t h : thresholds) {
@@ -678,12 +636,12 @@ FuzzDiff fuzz_diff_hybrid(const Profile& prof, const DiffSource& src, std::span<
             miner.mine(dg, std::span(&g, 1), p, prof.visibility, 0, m, h, got.data(), opts.pack);
             r.rows(pb.block, "cuda H=" + threshold_text(h) + " sg_gather alone", w, got, x.sg_gather, block_cols(p));
           }
-      if (prof.vstats) {  // on the GPU, for cuda and the hybrid alike
+      if (prof.vstats) {  // on the GPU
         std::vector<double> got(m * kVstatsCols);
         CleanVstats cv(it.index->view(), c.amount, w, &dg);
         cv.rows(all, got.data());
         r.d.vstats_sides += cv.sides();
-        r.vstats(hybrid ? "hybrid" : "cuda", w, got, x.vstats);
+        r.vstats("cuda", w, got, x.vstats);
       }
     }
     r.close(c.id);
@@ -841,10 +799,9 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
     if (br.whole) {
       ++r.d.whole_streams;
       r.d.sweep_rows += n;
-      const CpuBlockTiming& sw = d.options().backend == Backend::hybrid ? br.hybrid.cpu : br.cpu;
-      r.d.sweep_direct_writes += sw.sweep_direct_writes;
-      r.d.sweep_tie_skipped += sw.sweep_tie_skipped;
-      r.d.sweep_range_rank_rows += sw.sweep_range_rank_rows;
+      r.d.sweep_direct_writes += br.cpu.sweep_direct_writes;
+      r.d.sweep_tie_skipped += br.cpu.sweep_tie_skipped;
+      r.d.sweep_range_rank_rows += br.cpu.sweep_range_rank_rows;
     }
     if (br.fusion) {
       ++r.d.fused_streams;
@@ -868,23 +825,6 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
       r.d.sg_filter_triggers_filtered += br.cpu.sg_triggers_filtered;
       r.d.sg_filter_bindings_filtered += br.cpu.sg_bindings_filtered;
     }
-    if (d.options().backend == Backend::hybrid) {
-      r.d.hybrid_cpu_triggers += br.hybrid.cpu_triggers;
-      r.d.hybrid_gpu_triggers += br.hybrid.gpu_triggers;
-      r.d.light_triggers += br.hybrid.gpu.light;
-      r.d.heavy_triggers += br.hybrid.gpu.heavy;
-      if (has(pb, &PatternInfo::cpu_reach)) r.d.reach_rows += br.hybrid.cpu_triggers;
-      if (has(pb, &PatternInfo::cpu_slab_scc)) {
-        r.d.slab_scc_rows += br.hybrid.cpu_triggers;
-        r.d.slab_scc_triggers_filtered += br.hybrid.cpu.slab_triggers_filtered;
-        r.d.slab_scc_bindings_filtered += br.hybrid.cpu.slab_bindings_filtered;
-      }
-      if (has(pb, &PatternInfo::cpu_sg_filter)) {
-        r.d.sg_filter_rows += br.hybrid.cpu_triggers;
-        r.d.sg_filter_triggers_filtered += br.hybrid.cpu.sg_triggers_filtered;
-        r.d.sg_filter_bindings_filtered += br.hybrid.cpu.sg_bindings_filtered;
-      }
-    }
   }
   if (sel.sampled) ++r.d.sampled_runs;
   else if (!all) ++r.d.range_runs;
@@ -894,7 +834,6 @@ std::string chunk_path(const MineOptions& o, std::uint64_t k, const TriggerSel& 
   std::string p = backend_name(o.backend);
   if (o.backend == Backend::cpu) p += std::string(" ") + schedule_name(o.schedule);
   if (o.backend != Backend::cpu) p += " H=" + threshold_text(o.heavy_threshold);
-  if (o.backend == Backend::hybrid) p += " C=" + threshold_text(o.cpu_threshold);
   p += " chunks of " + std::to_string(k);
   if (o.fuse) p += " fused";
   if (o.pack) p += " packed";
@@ -905,21 +844,18 @@ std::string chunk_path(const MineOptions& o, std::uint64_t k, const TriggerSel& 
 
 FuzzDiff fuzz_diff_chunks(const Profile& prof, const DiffSource& src, std::span<const std::uint32_t> bins,
                           Backend backend, std::span<const std::uint64_t> chunk_rows,
-                          std::span<const std::uint32_t> thresholds, std::span<const std::uint32_t> cpu_thresholds,
-                          std::uint64_t work_limit, CudaOptions opts, Reference ref) {
-  const bool gpu = backend == Backend::cuda || backend == Backend::hybrid;
-  if (!gpu && backend != Backend::cpu) throw std::invalid_argument("fuzz-diff --chunk-rows: the backend is cpu, cuda or hybrid");
+                          std::span<const std::uint32_t> thresholds, std::uint64_t work_limit, CudaOptions opts,
+                          Reference ref) {
+  const bool gpu = backend == Backend::cuda;
+  if (!gpu && backend != Backend::cpu) throw std::invalid_argument("fuzz-diff --chunk-rows: the backend is cpu or cuda");
   if (chunk_rows.empty() || std::find(chunk_rows.begin(), chunk_rows.end(), 0) != chunk_rows.end())
     throw std::invalid_argument("fuzz-diff --chunk-rows: one or more chunk sizes, each > 0");
   if (gpu && thresholds.empty()) throw std::invalid_argument("fuzz-diff --chunk-rows: no light/heavy threshold");
-  if (backend == Backend::hybrid && cpu_thresholds.empty())
-    throw std::invalid_argument("fuzz-diff --chunk-rows: no CPU threshold for the hybrid");
   if ((opts.fuse || opts.pack) && backend != Backend::cuda)
     throw std::invalid_argument("fuzz-diff: --fuse and --pack are for the cuda backend");
   const Run run{prof, all_fuzz_bins(prof, bins), work_limit, ref};
   const std::uint32_t none[] = {0};
   const std::span<const std::uint32_t> hs = gpu ? thresholds : std::span<const std::uint32_t>(none);
-  const std::span<const std::uint32_t> cs = backend == Backend::hybrid ? cpu_thresholds : std::span<const std::uint32_t>(none);
   // Every chunked run of one case: at each window, chunk size and threshold, over its selections.
   const auto check = [&](const DiffCase& c, const std::vector<Want>& want) {
     const std::uint64_t m = c.g.src.size();
@@ -932,21 +868,17 @@ FuzzDiff fuzz_diff_chunks(const Profile& prof, const DiffSource& src, std::span<
         r.reference(pb.block, want[wi].stop[int(pb.block)], want[wi].rows[int(pb.block)],
                     block_cols(run.bins[int(pb.block)]));
       for (const std::uint64_t k : chunk_rows)
-        for (const std::uint32_t h : hs)
-          for (const std::uint32_t hc : cs) {
-            MineOptions o;
-            o.backend = backend;
-            o.schedule = backend == Backend::hybrid ? Schedule::sorted : Schedule::dynamic;
-            o.heavy_threshold = h;
-            o.cpu_threshold = hc;
-            o.reach_prune = backend == Backend::hybrid;  // as fuzz_diff_hybrid's CPU side
-            o.fuse = opts.fuse;
-            o.pack = opts.pack;
-            o.work_limit = work_limit;
-            o.chunk_rows = k;
-            ChunkDriver d(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount, pw, o);
-            for (const TriggerSel& sel : sels) chunked_run(r, d, pw, want[wi], m, w, sel, k, chunk_path(o, k, sel));
-          }
+        for (const std::uint32_t h : hs) {
+          MineOptions o;
+          o.backend = backend;
+          o.heavy_threshold = h;
+          o.fuse = opts.fuse;
+          o.pack = opts.pack;
+          o.work_limit = work_limit;
+          o.chunk_rows = k;
+          ChunkDriver d(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount, pw, o);
+          for (const TriggerSel& sel : sels) chunked_run(r, d, pw, want[wi], m, w, sel, k, chunk_path(o, k, sel));
+        }
     }
     r.close(c.id);
     return r;

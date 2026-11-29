@@ -4,8 +4,8 @@
     bench/p15_chunks.py [--blz build/rel-cuda/blz] [--graph data/hi_small.blzg]
                         [--out results/p15_chunks_local.json] [--quick]
 
-Runs `blz mine` on HI-Small for clean_default and clean_all on cpu, cuda, cuda --fuse --pack and
-hybrid, at chunk sizes {the whole stream, the default, 1,000,003, 65,537}, and checks every block's
+Runs `blz mine` on HI-Small for clean_default and clean_all on cpu, cuda and cuda --fuse --pack,
+at chunk sizes {the whole stream, the default, 1,000,003, 65,537}, and checks every block's
 output_fnv1a (vstats and lcyc included) against the same backend's whole-stream run, and
 clean_default's and clean_all's against results/p13_a30.json (hi_small/<profile>/<backend>). Then
 v1_parity on cpu at 65,537 against AC-V3-0's six hashes (SPEC §2.3), and the oracle on
@@ -25,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 AC_V3_0_PARITY = {"fan_in": 231040277472725923, "fan_out": 6330076044337963426, "deg_in": 6366489652548864147,
                   "deg_out": 10227089942834718195, "sg": 2140027548842065401, "tcyc": 3161311333401399936}
 BACKENDS = {"cpu": ["--backend", "cpu"], "cuda": ["--backend", "cuda"],
-            "cuda_fuse_pack": ["--backend", "cuda", "--fuse", "--pack"], "hybrid": ["--backend", "hybrid"]}
+            "cuda_fuse_pack": ["--backend", "cuda", "--fuse", "--pack"]}
 
 
 def mine(blz, graph, profile, args, chunk, out):

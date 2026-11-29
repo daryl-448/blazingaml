@@ -1,4 +1,4 @@
-// The clean family on the CUDA backend and the hybrid (SPEC v3 §3.2): count rows (R7) on the
+// The clean family on the CUDA backend (SPEC v3 §3.2): count rows (R7) on the
 // loop-free index (R1) through the light, heavy, fused and packed paths, on a hand-checked graph,
 // against the clean oracle on fuzz graphs, and the metamorphic tests.
 #include <catch2/catch_test_macros.hpp>
@@ -11,7 +11,6 @@
 #include "graph/index.hpp"
 #include "runtime/cuda_backend.hpp"
 #include "runtime/fuzz_diff.hpp"
-#include "runtime/hybrid.hpp"
 #include "runtime/metamorphic.hpp"
 #include "runtime/profile.hpp"
 
@@ -75,19 +74,9 @@ TEST_CASE("cuda: count rows on a hand-checked graph, light, heavy, fused and pac
         CHECK(gb == want[std::size_t(b)].second);
       }
     }
-  // The hybrid, every trigger on the CPU, then every trigger on the GPU.
-  for (const std::uint32_t hc : {0u, kAllGpu}) {
-    INFO("hybrid cpu threshold " << hc);
-    CudaMiner hm(true);
-    std::vector<std::uint32_t> got(m, 0xdeadbeefu);
-    const PatternInfo* pi = pattern("clean_fan_in");
-    mine_hybrid(idx.view(), dg, hm, std::span(&pi, 1), p, Visibility::timestamp, 0, m, hc, 4, Schedule::sorted,
-                got.data());
-    CHECK(got == want[0].second);
-  }
 }
 
-TEST_CASE("cuda, hybrid: clean_all equals the clean oracle on fuzz graphs, every threshold, fused and packed") {
+TEST_CASE("cuda: clean_all equals the clean oracle on fuzz graphs, every threshold, fused and packed") {
   const Profile all = load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/clean_all.yaml");
   // lcyc apart: its unordered search on one GPU thread per trigger (H = all) is the slow part, so
   // it runs on fewer graphs with a lower work limit (R11: a limited graph compares stop eids).
@@ -110,9 +99,6 @@ TEST_CASE("cuda, hybrid: clean_all equals the clean oracle on fuzz graphs, every
     check(rest, fuzz_diff_cuda(rest, DiffSource::fuzz(0, 120), {}, kThresholds, kDefaultWorkLimit, opts), 120);
     check(lcyc, fuzz_diff_cuda(lcyc, DiffSource::fuzz(0, 24), {}, kThresholds, 20'000, opts), 24);
   }
-  const std::uint32_t cpu_thresholds[] = {0, 4, kAllGpu};
-  check(rest, fuzz_diff_hybrid(rest, DiffSource::fuzz(0, 40), {}, kThresholds, cpu_thresholds), 40);
-  check(lcyc, fuzz_diff_hybrid(lcyc, DiffSource::fuzz(0, 12), {}, kThresholds, cpu_thresholds, 20'000), 12);
   // The sparse-time setting (SPEC v3 §4.4), every block at once.
   const auto sparse = [&](const FuzzDiff& d, std::uint64_t graphs) {
     check(all, d, graphs);
@@ -123,38 +109,33 @@ TEST_CASE("cuda, hybrid: clean_all equals the clean oracle on fuzz graphs, every
   sparse(fuzz_diff_cuda(all, DiffSource::fuzz(0, 300, FuzzSetting::sparse), {}, kThresholds, kDefaultWorkLimit,
                         {true, true}),
          300);
-  sparse(fuzz_diff_hybrid(all, DiffSource::fuzz(0, 40, FuzzSetting::sparse), {}, kThresholds, cpu_thresholds), 40);
 }
 
 // The metamorphic suite on clean_all (SPEC v3 §4.4: every clean pattern), lcyc at a low work limit
 // (R11: a limited graph is inconclusive for lcyc).
-TEST_CASE("cuda, hybrid: the metamorphic tests on clean_all, every threshold") {
+TEST_CASE("cuda: the metamorphic tests on clean_all, every threshold") {
   const Profile all = load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/clean_all.yaml");
-  const std::uint32_t cpu_thresholds[] = {0, 4, kAllGpu};
-  for (const Backend b : {Backend::cuda, Backend::hybrid}) {
-    INFO(backend_name(b));
-    const std::uint64_t graphs = b == Backend::cuda ? 30 : 12;
-    const MetamorphicResult r = metamorphic(all, b, 0, graphs, {}, kThresholds, cpu_thresholds, 20'000);
-    CHECK(r.graphs == graphs);
-    for (MetaTest t : kMetaTests) {
-      INFO(meta_test_name(t));
-      CHECK((r.rows_compared[int(t)] > 0) == meta_test_applies(t, all, b));
-      for (std::uint64_t n : r.mismatched_rows[int(t)]) CHECK(n == 0);
-      CHECK(r.vstats_mismatched_rows[int(t)] == 0);
-    }
-    CHECK(r.vstats_sides > 0);
-    CHECK(r.limited_graphs[int(Block::lcyc)] < graphs);
-    CHECK(r.bad_seeds.empty());
-    // The sparse-time setting (SPEC v3 §4.4).
-    const MetamorphicResult sp = metamorphic(all, b, 0, b == Backend::cuda ? 150 : 24, {}, kThresholds, cpu_thresholds,
-                                             kDefaultWorkLimit, FuzzSetting::sparse);
-    for (MetaTest t : kMetaTests) {
-      INFO(meta_test_name(t));
-      CHECK((sp.rows_compared[int(t)] > 0) == meta_test_applies(t, all, b));
-      for (std::uint64_t n : sp.mismatched_rows[int(t)]) CHECK(n == 0);
-      CHECK(sp.vstats_mismatched_rows[int(t)] == 0);
-    }
-    for (const ProfileBlock& pb : all.blocks) CHECK(sp.nonzero_rows[int(pb.block)] > 0);
-    CHECK(sp.vstats_nonzero_rows > 0);
+  const Backend b = Backend::cuda;
+  const std::uint64_t graphs = 30;
+  const MetamorphicResult r = metamorphic(all, b, 0, graphs, {}, kThresholds, 20'000);
+  CHECK(r.graphs == graphs);
+  for (MetaTest t : kMetaTests) {
+    INFO(meta_test_name(t));
+    CHECK((r.rows_compared[int(t)] > 0) == meta_test_applies(t, all, b));
+    for (std::uint64_t n : r.mismatched_rows[int(t)]) CHECK(n == 0);
+    CHECK(r.vstats_mismatched_rows[int(t)] == 0);
   }
+  CHECK(r.vstats_sides > 0);
+  CHECK(r.limited_graphs[int(Block::lcyc)] < graphs);
+  CHECK(r.bad_seeds.empty());
+  // The sparse-time setting (SPEC v3 §4.4).
+  const MetamorphicResult sp = metamorphic(all, b, 0, 150, {}, kThresholds, kDefaultWorkLimit, FuzzSetting::sparse);
+  for (MetaTest t : kMetaTests) {
+    INFO(meta_test_name(t));
+    CHECK((sp.rows_compared[int(t)] > 0) == meta_test_applies(t, all, b));
+    for (std::uint64_t n : sp.mismatched_rows[int(t)]) CHECK(n == 0);
+    CHECK(sp.vstats_mismatched_rows[int(t)] == 0);
+  }
+  for (const ProfileBlock& pb : all.blocks) CHECK(sp.nonzero_rows[int(pb.block)] > 0);
+  CHECK(sp.vstats_nonzero_rows > 0);
 }

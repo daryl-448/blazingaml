@@ -69,7 +69,7 @@ def main():
                 name = f"{be}/{c}/round{rnd}"
                 cmd = [a.blz, "measure", "--graph", a.graph, "--profile", a.profile, "--backend", be,
                        "--reps", str(a.reps), "--out", a.out, "--name", name]
-                if be in ("cpu", "hybrid"):
+                if be == "cpu":
                     cmd += ["--threads", str(a.threads)]
                 cmd += ["--chunk-rows", str(2**64 - 1) if c == "whole" else c]
                 r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)

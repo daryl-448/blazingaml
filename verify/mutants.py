@@ -72,7 +72,7 @@ def fd(bound, *extra):
 
 LIMIT1 = ("--batch-edges", "1", "--work-limit", "1")
 # Through the chunk driver (SPEC v3 H7, D-83): chunks of 1, 2 and 3 triggers; on the GPU as codegen.sh
-# --smoke runs it: H = C = 2, small unions, clean_all (every clean block, vstats and fusion).
+# --smoke runs it: H = 2, small unions, clean_all (every clean block, vstats and fusion).
 CHUNKS = ("--chunk-rows", "1,2,3")
 CHUNKS_GPU = (*CHUNKS, "--heavy", "2", "--batch-edges", "256", "--profile", os.path.join(SRC, PROFILES[0]))
 LADDERS = {  # cheapest first; the smoke rungs take about a second each, L3 a few
@@ -90,17 +90,13 @@ LADDERS = {  # cheapest first; the smoke rungs take about a second each, L3 a fe
     "cuda": [
         Check("l2-smoke-cuda", "L2", fd(BOUND["SMOKE"], "--backend", "cuda"), True),
         Check("l2-smoke-cuda-fuse-pack", "L2", fd(BOUND["SMOKE"], "--backend", "cuda", "--fuse", "--pack"), True),
-        Check("l2-smoke-hybrid", "L2", fd(BOUND["SMOKE"], "--backend", "hybrid"), True),
         Check("l2-chunks-cuda", "L2", fd(BOUND["CHUNKS_GPU_SMOKE"], "--backend", "cuda", *CHUNKS_GPU)),
         Check("l2-chunks-cuda-fuse-pack", "L2",
               fd(BOUND["CHUNKS_GPU_SMOKE"], "--backend", "cuda", "--fuse", "--pack", *CHUNKS_GPU)),
-        Check("l2-chunks-hybrid", "L2",
-              fd(BOUND["CHUNKS_GPU_SMOKE"], "--backend", "hybrid", "--cpu-threshold", "2", *CHUNKS_GPU)),
         Check("l3", "L3"),
         Check("l2-a-cuda", "L2", fd(BOUND["A"], "--backend", "cuda"), True),
         Check("l2-a-cuda-fuse-pack", "L2", fd(BOUND["A"], "--backend", "cuda", "--fuse", "--pack"), True),
         Check("l2-limit1-cuda", "L2", fd(BOUND["LIMIT_GPU"], "--backend", "cuda", *LIMIT1), True),
-        Check("l2-a-hybrid", "L2", fd(BOUND["A"], "--backend", "hybrid"), True),
     ],
 }
 

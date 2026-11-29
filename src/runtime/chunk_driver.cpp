@@ -41,27 +41,10 @@ void add(CudaBlockTiming& a, const CudaBlockTiming& b) {
   a.widen_seconds += b.widen_seconds;
   a.d2h_width = std::max(a.d2h_width, b.d2h_width);
   a.d2h_bytes += b.d2h_bytes;
-  a.h2d_seconds += b.h2d_seconds;
-  a.split_seconds += b.split_seconds;
-  a.cpu_triggers += b.cpu_triggers;
   a.wall_seconds += b.wall_seconds;
   a.light += b.light;
   a.heavy += b.heavy;
   a.saturated += b.saturated;
-}
-
-void add(HybridTiming& a, const HybridTiming& b) {
-  a.split_seconds += b.split_seconds;
-  a.cpu_seconds += b.cpu_seconds;
-  a.gpu_seconds += b.gpu_seconds;
-  a.overlap_seconds += b.overlap_seconds;
-  a.merge_seconds += b.merge_seconds;
-  a.total_seconds += b.total_seconds;
-  a.cpu_triggers += b.cpu_triggers;
-  a.gpu_triggers += b.gpu_triggers;
-  a.saturated += b.saturated;
-  add(a.cpu, b.cpu);
-  add(a.gpu, b.gpu);
 }
 
 }  // namespace
@@ -70,11 +53,10 @@ ChunkDriver::ChunkDriver(const EdgeStream& s, std::span<const double> amount, co
                          const MineOptions& o)
     : prof_(prof), o_(o), amount_(amount) {
   const Backend be = o.backend;
-  gpu_ = be == Backend::cuda || be == Backend::hybrid;
+  gpu_ = be == Backend::cuda;
   if (o.chunk_rows == 0) throw std::invalid_argument("--chunk-rows must be > 0");
   if ((o.fuse || o.pack) && be != Backend::cuda) throw std::runtime_error("--fuse and --pack are for the cuda backend");
-  if (o.reach_prune && be != Backend::cpu && be != Backend::hybrid)
-    throw std::runtime_error("--reach-prune is for the cpu and hybrid backends");
+  if (o.reach_prune && be != Backend::cpu) throw std::runtime_error("--reach-prune is for the cpu backend");
   if (!quirk_ids(o.quirks).empty() && (be != Backend::oracle || prof.family != Family::clean))
     throw std::runtime_error("--quirks is for the oracle backend and a clean profile (SPEC v3 §3.6)");
   if (gpu_ && !cuda_built()) cuda_device();  // throws: no CUDA backend in this build
@@ -85,7 +67,7 @@ ChunkDriver::ChunkDriver(const EdgeStream& s, std::span<const double> amount, co
   build_s_ = since(t0);
   if (gpu_) {
     dev_.emplace(index_->view());
-    miner_.emplace(be == Backend::hybrid);  // hybrid: the GPU's host thread sleeps while the CPU team works
+    miner_.emplace();
   }
 }
 
@@ -130,12 +112,6 @@ std::uint64_t ChunkDriver::mine_part(const ProfileBlock& pb, BlockRun& r, const 
       add(r.cuda, tm);
       return tm.saturated;
     }
-    case Backend::hybrid: {
-      const HybridTiming tm = mine_hybrid(index_->view(), *dev_, *miner_, pb.patterns, p, prof_.visibility, part.first,
-                                          part.last, o_.cpu_threshold, o_.heavy_threshold, o_.schedule, out);
-      add(r.hybrid, tm);
-      return tm.saturated;
-    }
   }
   throw std::logic_error("mine_part: unknown backend");
 }
@@ -150,7 +126,7 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
   const std::uint32_t cols = block_cols(r.params);
   const std::uint64_t rows = sel.rows();
   std::unique_ptr<BlockStream> stream = sink.open({r.name, Cell::u32, rows, cols});
-  r.whole = (o_.backend == Backend::cpu || o_.backend == Backend::hybrid) &&
+  r.whole = o_.backend == Backend::cpu &&
             std::any_of(pb.patterns.begin(), pb.patterns.end(), [](const PatternInfo* pi) { return pi->cpu_sweep; });
   // Share one SlabSccCache across all chunks of a slab-SCC-planned block on CPU (SPEC v3 §5.3 H1)
   // so every slab touched by `sel` is built at most once; its build time is inside r.mine_seconds.
@@ -244,7 +220,7 @@ BlockRun ChunkDriver::run_vstats(const TriggerSel& sel, BlockSink& sink) {
   std::unique_ptr<BlockStream> stream = sink.open({r.name, Cell::f64, rows, std::uint32_t(kVstatsCols)});
   const std::int32_t window = prof_.vstats->window;
   auto t0 = Clock::now();
-  std::optional<CleanVstats> vs;  // the CPU's or (cuda, hybrid) the GPU's; the oracle has its own
+  std::optional<CleanVstats> vs;  // the CPU's or (cuda) the GPU's; the oracle has its own
   if (!oracle_) vs.emplace(index_->view(), amount_, window, gpu_ ? &*dev_ : nullptr);
   r.mine_seconds += since(t0);
   for (std::uint64_t a = 0; a < rows; a += o_.chunk_rows) {

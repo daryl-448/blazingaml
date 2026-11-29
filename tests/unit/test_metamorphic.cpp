@@ -55,14 +55,14 @@ TEST_CASE("metamorphic: clean_all on the clean oracle and cpu, lcyc limited on s
   const Profile clean = load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/clean_all.yaml");
   for (Backend b : {Backend::oracle, Backend::cpu}) {
     INFO(backend_name(b));
-    const MetamorphicResult r = metamorphic(clean, b, 0, 60, {}, {}, {}, 100'000);
+    const MetamorphicResult r = metamorphic(clean, b, 0, 60, {}, {}, 100'000);
     check_clean(r, 60, clean, b);
     CHECK(r.limited_graphs[int(Block::lcyc)] > 0);
     CHECK(r.limited_graphs[int(Block::lcyc)] < 30);
     for (const ProfileBlock& pb : clean.blocks)
       if (pb.block != Block::lcyc) CHECK(r.limited_graphs[int(pb.block)] == 0);
     // The sparse-time setting (SPEC v3 §4.4), every block with nonzero rows (path hit).
-    const MetamorphicResult sp = metamorphic(clean, b, 0, 500, {}, {}, {}, kDefaultWorkLimit, FuzzSetting::sparse);
+    const MetamorphicResult sp = metamorphic(clean, b, 0, 500, {}, {}, kDefaultWorkLimit, FuzzSetting::sparse);
     check_clean(sp, 500, clean, b);
     for (const ProfileBlock& pb : clean.blocks) {
       INFO(block_name(pb.block));

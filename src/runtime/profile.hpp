@@ -20,7 +20,7 @@ namespace blz {
 // Visibility (and visibility_name) is in runtime/features.hpp, so the oracle can take it.
 
 // The backends a profile can be run on (E404 names them).
-enum class Backend { oracle, cpu, cuda, hybrid };  // hybrid: cpu + cuda (SPEC v2 §8 S6)
+enum class Backend { oracle, cpu, cuda };
 const char* backend_name(Backend b);
 Backend parse_backend(const std::string& s);
 

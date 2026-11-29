@@ -17,7 +17,6 @@
 #include "runtime/clean_vstats.hpp"
 #include "runtime/cpu_backend.hpp"
 #include "runtime/cuda_backend.hpp"
-#include "runtime/hybrid.hpp"
 
 namespace blz {
 
@@ -42,14 +41,10 @@ struct Graph {
   std::uint64_t m() const { return src.size(); }
 };
 
-// One run of the backend over a graph: the oracle and cpu have one; cuda one per light/heavy
-// threshold; the hybrid one per pair of a GPU threshold and a CPU threshold.
-struct Run {
-  std::uint32_t gpu = 0, cpu = 0;
-};
 using BlockBins = std::array<std::vector<std::uint32_t>, kAllBlocks.size()>;
 
-// A graph's rows on one backend, rows[r][block] for run r. A block that reached the work limit in
+// A graph's rows on one backend, rows[r][block] for run r: the oracle and cpu have one run, cuda one
+// per light/heavy threshold (runs[r]). A block that reached the work limit in
 // some run is limited: inconclusive (SPEC v3 R11), its rows are not compared.
 struct Mined {
   std::vector<std::array<std::vector<std::uint32_t>, kAllBlocks.size()>> rows;
@@ -60,7 +55,7 @@ struct Mined {
 };
 
 Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t window, const BlockBins& bins,
-               std::uint64_t work_limit, std::span<const Run> runs, CudaMiner* miner) {
+               std::uint64_t work_limit, std::span<const std::uint32_t> runs, CudaMiner* miner) {
   const std::uint64_t m = g.m();
   std::optional<ProfileOracle> oracle;
   std::optional<GraphIndex> index;
@@ -108,12 +103,7 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
             out.cpu.sweep_range_rank_rows += ti.sweep_range_rank_rows;
             break;
           }
-          case Backend::cuda: miner->mine(*dg, pb.patterns, p, prof.visibility, 0, m, runs[t].gpu, r.data()); break;
-          case Backend::hybrid:
-            p.reach_prune = true;  // as blz mine --backend hybrid runs it (SPEC v2 §8 S6)
-            mine_hybrid(index->view(), *dg, *miner, pb.patterns, p, prof.visibility, 0, m, runs[t].cpu, runs[t].gpu,
-                        Schedule::sorted, r.data());
-            break;
+          case Backend::cuda: miner->mine(*dg, pb.patterns, p, prof.visibility, 0, m, runs[t], r.data()); break;
         }
       } catch (const WorkLimitExceeded&) {
         out.limited[int(pb.block)] = true;
@@ -156,21 +146,12 @@ bool meta_test_applies(MetaTest t, const Profile& prof, [[maybe_unused]] Backend
 
 MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0, std::uint64_t s1,
                               std::span<const std::uint32_t> bins, std::span<const std::uint32_t> thresholds,
-                              std::span<const std::uint32_t> cpu_thresholds, std::uint64_t work_limit,
-                              FuzzSetting setting) {
+                              std::uint64_t work_limit, FuzzSetting setting) {
   check_profile_backend(prof, be);
-  const bool gpu = be == Backend::cuda || be == Backend::hybrid;
-  if (gpu && thresholds.empty()) throw std::invalid_argument("metamorphic: cuda and hybrid need thresholds");
-  if (be == Backend::hybrid && cpu_thresholds.empty())
-    throw std::invalid_argument("metamorphic: the hybrid needs CPU thresholds");
-  std::vector<Run> runs;
-  if (be == Backend::cuda)
-    for (std::uint32_t h : thresholds) runs.push_back({h, 0});
-  else if (be == Backend::hybrid)
-    for (std::uint32_t h : thresholds)
-      for (std::uint32_t c : cpu_thresholds) runs.push_back({h, c});
-  else
-    runs.push_back({});
+  const bool gpu = be == Backend::cuda;
+  if (gpu && thresholds.empty()) throw std::invalid_argument("metamorphic: cuda needs thresholds");
+  const std::vector<std::uint32_t> runs = gpu ? std::vector<std::uint32_t>(thresholds.begin(), thresholds.end())
+                                              : std::vector<std::uint32_t>{0};
   // tcyc and tchain (SPEC v2 §8 S5) alone, under the other visibility: every hop of either is
   // strictly before t. Every backend runs both visibilities (P10), so the check of `prof` covers
   // it; checking the reduced profile itself would fail a v1 config's E402.
@@ -206,7 +187,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
   }
   MetamorphicResult res;
   std::optional<CudaMiner> miner;
-  if (gpu) miner.emplace(be == Backend::hybrid);  // hybrid: the GPU's host thread sleeps while the CPU works
+  if (gpu) miner.emplace();
 
   auto one_graph = [&](std::uint64_t seed, MetamorphicResult& out) {
     const FuzzGraph fg = fuzz_graph(seed, setting);

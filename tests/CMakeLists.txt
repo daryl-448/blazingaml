@@ -44,8 +44,7 @@ if(BLZ_WITH_XGBOOST)
   target_sources(blz_unit_tests PRIVATE unit/test_xgb.cpp)
 endif()
 if(BLZ_ENABLE_CUDA)
-  target_sources(blz_unit_tests PRIVATE unit/test_cuda_backend.cpp unit/test_hybrid.cpp unit/test_pack_fuse.cpp
-    unit/test_clean_cuda.cpp)
+  target_sources(blz_unit_tests PRIVATE unit/test_cuda_backend.cpp unit/test_pack_fuse.cpp unit/test_clean_cuda.cpp)
 endif()
 target_link_libraries(blz_unit_tests PRIVATE blz_core blz_codegen Catch2::Catch2WithMain rapidcheck)
 # The vertex-statistics references must round as vstats.cpp and clean_oracle.cpp do (SPEC v2 §8 S2, v3 R8).
@@ -91,14 +90,6 @@ if(BLZ_ENABLE_CUDA)
   # The same for CUDA, with every trigger on the heavy kernel, then mixed, then on the light one.
   add_test(NAME fuzz_diff_cuda_10k COMMAND blz fuzz-diff --backend cuda --seeds 0:10000)
   set_tests_properties(fuzz_diff_cuda_10k PROPERTIES LABELS slow)
-  # SPEC v2 §8 S6: the hybrid (heavy triggers on the CPU, pruned, the light ones on the GPU), every
-  # pair of GPU thresholds 0, 4, all and CPU thresholds 0, 4, all, under both visibilities.
-  add_test(NAME fuzz_diff_hybrid_10k COMMAND blz fuzz-diff --backend hybrid --seeds 0:10000)
-  add_test(NAME fuzz_diff_hybrid_tsvis_10k COMMAND blz fuzz-diff --backend hybrid --seeds 0:10000
-    --profile ${PROJECT_SOURCE_DIR}/configs/profiles/sg_ordered_tsvis.yaml)
-  # Nine runs per graph on tiny graphs: two OpenMP threads spin less than twelve (about 8 min each).
-  set_tests_properties(fuzz_diff_hybrid_10k fuzz_diff_hybrid_tsvis_10k PROPERTIES LABELS slow
-    ENVIRONMENT OMP_NUM_THREADS=2 TIMEOUT 3000)
 endif()
 
 if(BLZ_ENABLE_CUDA)
@@ -113,12 +104,11 @@ endif()
 # over <= 4 nodes with ts in [0, 3), at the windows 1..3 (every block has nonzero rows), on
 # clean_all (every clean pattern and vstats) and the two legacy L2 profiles (every legacy pattern,
 # each visibility), also with each graph alone at a work limit of 1 binding (R11's stop eids); and
-# T4, the index primitives' contracts. CUDA builds also run cuda, cuda --fuse --pack and the
-# hybrid. The full suite is verify/codegen.sh (label verify, below). The l2_smoke_chunks_* tests run
+# T4, the index primitives' contracts. CUDA builds also run cuda and cuda --fuse --pack. The full suite is verify/codegen.sh (label verify, below). The l2_smoke_chunks_* tests run
 # the backends through the chunk driver in chunks of 1, 2 and 3 triggers (fuzz-diff --chunk-rows, SPEC
 # v3 H7): cpu at the smoke bound on each profile; the GPU on clean_all at 3 edges, in 256-edge unions
-# so that 16 cases' drivers overlap, as a put costs it about 25 us, at H = C = 2, where both kernels
-# and both hybrid sides run (D-83).
+# so that 16 cases' drivers overlap, as a put costs it about 25 us, at H = 2, where both kernels run
+# (D-83).
 set(BLZ_L2_SMOKE m=4,n=4,t=3)
 set(BLZ_L2_PROFILES
   ${PROJECT_SOURCE_DIR}/configs/profiles/clean_all.yaml
@@ -135,8 +125,7 @@ foreach(prof IN LISTS BLZ_L2_PROFILES)
     add_test(NAME l2_smoke_cuda_${pn} COMMAND blz fuzz-diff --backend cuda --bound ${BLZ_L2_SMOKE} --profile ${prof})
     add_test(NAME l2_smoke_cuda_fuse_pack_${pn}
       COMMAND blz fuzz-diff --backend cuda --fuse --pack --bound ${BLZ_L2_SMOKE} --profile ${prof})
-    add_test(NAME l2_smoke_hybrid_${pn} COMMAND blz fuzz-diff --backend hybrid --bound ${BLZ_L2_SMOKE} --profile ${prof})
-    set_tests_properties(l2_smoke_cuda_${pn} l2_smoke_cuda_fuse_pack_${pn} l2_smoke_hybrid_${pn} PROPERTIES LABELS fast)
+    set_tests_properties(l2_smoke_cuda_${pn} l2_smoke_cuda_fuse_pack_${pn} PROPERTIES LABELS fast)
   endif()
 endforeach()
 if(BLZ_ENABLE_CUDA)
@@ -144,8 +133,7 @@ if(BLZ_ENABLE_CUDA)
     --profile ${PROJECT_SOURCE_DIR}/configs/profiles/clean_all.yaml)
   add_test(NAME l2_smoke_chunks_cuda COMMAND blz fuzz-diff --backend cuda ${BLZ_L2_CHUNKS_GPU})
   add_test(NAME l2_smoke_chunks_cuda_fuse_pack COMMAND blz fuzz-diff --backend cuda --fuse --pack ${BLZ_L2_CHUNKS_GPU})
-  add_test(NAME l2_smoke_chunks_hybrid COMMAND blz fuzz-diff --backend hybrid --cpu-threshold 2 ${BLZ_L2_CHUNKS_GPU})
-  set_tests_properties(l2_smoke_chunks_cuda l2_smoke_chunks_cuda_fuse_pack l2_smoke_chunks_hybrid PROPERTIES LABELS fast)
+  set_tests_properties(l2_smoke_chunks_cuda l2_smoke_chunks_cuda_fuse_pack PROPERTIES LABELS fast)
 endif()
 add_test(NAME l2_smoke_index_contracts COMMAND blz index-contracts --bound ${BLZ_L2_SMOKE})
 set_tests_properties(l2_smoke_index_contracts PROPERTIES LABELS fast)

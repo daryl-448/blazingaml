@@ -3,7 +3,6 @@
 // bucketing, and the per-block driver with its timings. Plain C++ interface; a build without
 // BLZ_ENABLE_CUDA links cuda_backend_stub.cpp, whose functions throw.
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <span>
 #include <string>
@@ -78,9 +77,6 @@ struct CudaBlockTiming {
   double widen_seconds = 0;   // packed: the host's widening, summed over the chunks (inside d2h_seconds)
   std::uint32_t d2h_width = 4;  // bytes per cell over PCIe: 1, 2 or 4
   std::uint64_t d2h_bytes = 0;  // bytes over PCIe
-  double h2d_seconds = 0;     // mine_subset: the trigger list to the device (cudaEvents)
-  double split_seconds = 0;   // mine_split: the CPU's triggers found and copied to the host (cudaEvents)
-  std::uint64_t cpu_triggers = 0;  // mine_split: how many
   double wall_seconds = 0;    // host wall clock of the whole call
   std::uint64_t light = 0, heavy = 0;  // triggers per kernel, summed over the block's patterns
   std::uint64_t saturated = 0;
@@ -88,11 +84,9 @@ struct CudaBlockTiming {
 
 // The per-block driver. Owns a stream, events and scratch buffers, which grow as needed and are
 // reused by later calls. Not thread-safe, but it may be used from any one thread at a time.
-// `blocking_sync` makes every host wait sleep instead of spin (cudaEventBlockingSync), so a
-// thread driving the GPU next to an OpenMP team (the hybrid, SPEC v2 §8 S6) does not take a core.
 class CudaMiner {
  public:
-  explicit CudaMiner(bool blocking_sync = false);
+  CudaMiner();
   ~CudaMiner();
   CudaMiner(const CudaMiner&) = delete;
   CudaMiner& operator=(const CudaMiner&) = delete;
@@ -131,32 +125,8 @@ class CudaMiner {
   // For tests: uploads `values` as one block's device rows and copies them to host_out as mine()
   // does with `pack`.
   CudaBlockTiming fetch_for_test(std::span<const std::uint32_t> values, std::uint32_t* host_out, bool pack);
-  // The hybrid's GPU side (SPEC v2 §8 S6): the same, but only for the triggers `subset` (ascending
-  // eids in [first, last)), which are uploaded first (h2d_seconds). All (last - first) rows are
-  // still written to host_out; the rows of the other triggers are zero.
-  CudaBlockTiming mine_subset(const DeviceGraph& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                              Visibility vis, std::uint64_t first, std::uint64_t last,
-                              std::span<const std::uint32_t> subset, std::uint32_t heavy_threshold,
-                              std::uint32_t* host_out);
-  // The hybrid's GPU side with the split on the device (SPEC v2 §8 S6): the triggers in [first,
-  // last) whose work estimate (pats.front()'s, the CPU's estimate compiled for the device) is
-  // >= cpu_threshold are the CPU's. Their eids, ascending, go to on_cpu_list as soon as they are
-  // known (split_seconds), on this call's thread; then the GPU mines every other trigger as
-  // mine_subset does. The CPU's rows are written as zero.
-  using CpuListFn = std::function<void(std::vector<std::uint32_t>)>;
-  CudaBlockTiming mine_split(const DeviceGraph& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                             Visibility vis, std::uint64_t first, std::uint64_t last, std::uint32_t cpu_threshold,
-                             std::uint32_t heavy_threshold, std::uint32_t* host_out, const CpuListFn& on_cpu_list);
 
  private:
-  struct Split {
-    std::uint32_t cpu_threshold;
-    const CpuListFn* on_cpu_list;
-  };
-  CudaBlockTiming run(const DeviceGraph& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                      Visibility vis, std::uint64_t first, std::uint64_t last,
-                      const std::span<const std::uint32_t>* subset, const Split* split,
-                      std::uint32_t heavy_threshold, std::uint32_t* host_out, bool pack);
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };

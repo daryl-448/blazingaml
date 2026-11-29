@@ -82,8 +82,8 @@ class DiffSource {
 // the limit; a backend that stops elsewhere, or not at all, or stops where the reference does not,
 // counts as one mismatched row.
 // A profile with vstats (SPEC v3 R8) also has its vertex statistics compared, bit for bit, at each
-// window with the case's amounts: CleanVstats on the backend's device (the GPU for cuda and the
-// hybrid) against the reference's.
+// window with the case's amounts: CleanVstats on the backend's device (the GPU for cuda) against
+// the reference's.
 // What the rows are compared against: the oracle, or the CPU backend with the dynamic schedule
 // (backend against backend, cheaper than the oracle). With Reference::cpu, fuzz_diff_cpu checks the
 // sorted schedule (and reachability pruning) against it, and no vstats: the CPU's are the reference.
@@ -92,7 +92,7 @@ enum class Reference { oracle, cpu };
 // The first row a check found different, in check order (window, block, path, trigger).
 struct Mismatch {
   std::string block;  // a block's name, or "vstats"
-  std::string path;   // the run that computed `got`: "cpu sorted reach", "cuda H=4 fused packed", "hybrid H=0 C=4", ...
+  std::string path;   // the run that computed `got`: "cpu sorted reach", "cuda H=4 fused packed", ...
   std::int32_t window = 0;
   std::uint64_t eid = 0;                  // the trigger (a work-limit mismatch: the smaller stop eid)
   std::vector<std::uint32_t> got, want;   // a block's rows
@@ -149,7 +149,7 @@ struct FuzzDiff {
   std::uint64_t sweep_direct_writes = 0;      // H3: triggers written via zeroed direct count store
   std::uint64_t sweep_tie_skipped = 0;        // H3: tied-ts triggers reusing prior window count
   std::uint64_t sweep_range_rank_rows = 0;    // H3: triggers counted via hi - lo (trivial keep, non-distinct)
-  std::uint64_t reach_rows = 0;  // reachability pruning (SPEC v2 §8 S6), on the CPU or the hybrid's CPU side
+  std::uint64_t reach_rows = 0;  // reachability pruning (SPEC v2 §8 S6), on the CPU
   std::uint64_t slab_scc_rows = 0;               // slab SCC filter (SPEC v3 §5.3 H1), on CPU
   std::uint64_t slab_scc_triggers_filtered = 0;  // non-loop triggers skipped at root (comp[V] != comp[U])
   std::uint64_t slab_scc_bindings_filtered = 0;  // bindings skipped (comp[C] != comp[U])
@@ -158,8 +158,7 @@ struct FuzzDiff {
   std::uint64_t sg_filter_bindings_filtered = 0;  // bindings skipped (bound endpoint < 2 distinct)
   std::uint64_t fused_rows = 0;  // fused CUDA kernels (SPEC v2 §8 S7)
   std::array<std::uint64_t, 3> packed_rows{};  // --pack: rows copied at 1, 2 and 4 bytes per cell
-  std::uint64_t light_triggers = 0, heavy_triggers = 0;            // cuda: triggers per kernel
-  std::uint64_t hybrid_cpu_triggers = 0, hybrid_gpu_triggers = 0;  // hybrid: triggers per side
+  std::uint64_t light_triggers = 0, heavy_triggers = 0;  // cuda: triggers per kernel
   // The chunk driver (fuzz_diff_chunks, SPEC v3 H7): per block, and for vstats, the streams compared,
   // the puts they took, and the streams of more than one put; the streams of sweep blocks mined once
   // and put in chunks (D-79) and of fused units; the runs over a range and over a sample.
@@ -192,23 +191,12 @@ FuzzDiff fuzz_diff_cuda(const Profile& prof, const DiffSource& src, std::span<co
                         std::span<const std::uint32_t> thresholds, std::uint64_t work_limit = kDefaultWorkLimit,
                         CudaOptions opts = {}, Reference ref = Reference::oracle);
 
-// AC1 for the hybrid (SPEC v2 §8 S6): mine_hybrid with reachability pruning on its CPU side and
-// the sorted schedule, once per pair of a GPU light/heavy threshold in `thresholds` and a CPU
-// threshold in `cpu_thresholds` (0: every trigger on the CPU, kAllGpu: every trigger on the GPU).
-// With no CPU threshold it is fuzz_diff_cuda.
-// `opts` is for the plain CUDA runs only (no CPU threshold).
-FuzzDiff fuzz_diff_hybrid(const Profile& prof, const DiffSource& src, std::span<const std::uint32_t> bins,
-                          std::span<const std::uint32_t> thresholds, std::span<const std::uint32_t> cpu_thresholds,
-                          std::uint64_t work_limit = kDefaultWorkLimit, CudaOptions opts = {},
-                          Reference ref = Reference::oracle);
-
-// L2 and V-diff through the chunk driver (SPEC v3 H7, §4.4 V-code): `backend` (cpu, cuda or hybrid)
+// L2 and V-diff through the chunk driver (SPEC v3 H7, §4.4 V-code): `backend` (cpu or cuda)
 // runs every block of `prof` and its vstats through ChunkDriver into a MemorySink, as `blz mine` and
 // `blz measure` do, once per chunk size in `chunk_rows` (each > 0), per light/heavy threshold in
-// `thresholds` (cuda, hybrid) and per CPU threshold in `cpu_thresholds` (hybrid), with `opts` (cuda),
-// over each case's selections: every trigger; the range [m/4, m - m/5) when it is neither empty nor
-// every trigger; and on the cpu a sample of about 40 % of the triggers. The cpu runs the dynamic
-// schedule, the hybrid's CPU side the sorted one with reachability pruning, as fuzz_diff_hybrid.
+// `thresholds` (cuda), with `opts` (cuda), over each case's selections: every trigger; the range
+// [m/4, m - m/5) when it is neither empty nor every trigger; and on the cpu a sample of about 40 % of
+// the triggers. The cpu runs the dynamic schedule.
 // Every stream is compared with the reference's rows at its triggers, bit for bit, and its tally
 // with them: rows, ⌈rows / chunk_rows⌉ puts, the cells' sum and FNV-1a (`fnv1a_bytes`). A chunked
 // run that throws std::logic_error (the streams' and slice()'s guards) is a mismatch of the block
@@ -217,11 +205,11 @@ FuzzDiff fuzz_diff_hybrid(const Profile& prof, const DiffSource& src, std::span<
 // inconclusive. The comparison is fuzz_diff's own (drive), so counterexamples narrow the same way.
 // The cases run in parallel on every backend, each driver with its own device graph, miner and
 // pinned buffers: a chunk of one trigger costs a backend call per row and block, and the GPU's calls
-// from several host threads overlap (the hybrid's CPU side then runs on one thread per case).
+// from several host threads overlap.
 FuzzDiff fuzz_diff_chunks(const Profile& prof, const DiffSource& src, std::span<const std::uint32_t> bins,
                           Backend backend, std::span<const std::uint64_t> chunk_rows,
-                          std::span<const std::uint32_t> thresholds = {}, std::span<const std::uint32_t> cpu_thresholds = {},
-                          std::uint64_t work_limit = kDefaultWorkLimit, CudaOptions opts = {},
+                          std::span<const std::uint32_t> thresholds = {}, std::uint64_t work_limit = kDefaultWorkLimit,
+                          CudaOptions opts = {},
                           Reference ref = Reference::oracle);
 
 }  // namespace blz

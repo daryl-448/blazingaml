@@ -282,7 +282,7 @@ TEST_CASE("profiles: vstats, a clean profile's vertex statistics (SPEC v3 R8)") 
   CHECK(vs.resolved()["vstats"] == nlohmann::json{{"window", 3600}});
   CHECK(vs.id() != plain.id());
   CHECK(parse_profile(profile(fan, kClean + "vstats: {window: 7200}\n"), "c.yaml").id() != vs.id());
-  for (Backend b : {Backend::oracle, Backend::cpu, Backend::cuda, Backend::hybrid}) CHECK(backend_error(vs, b) == "ok");
+  for (Backend b : {Backend::oracle, Backend::cpu, Backend::cuda}) CHECK(backend_error(vs, b) == "ok");
 
   CHECK(error_of(profile("  fan_in: {patterns: [fan_in], window: 86400, bins: [2]}\n",
                          "visibility: stream\ncredit: trigger\nk_max: 10\nvstats: {window: 3600}\n")) ==

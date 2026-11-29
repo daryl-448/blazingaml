@@ -30,7 +30,7 @@ Profile at_window(Profile p, std::int32_t w) {
 }
 
 std::vector<Backend> backends() {
-  if (cuda_built()) return {Backend::oracle, Backend::cpu, Backend::cuda, Backend::hybrid};
+  if (cuda_built()) return {Backend::oracle, Backend::cpu, Backend::cuda};
   return {Backend::oracle, Backend::cpu};
 }
 
@@ -68,9 +68,7 @@ bool same(const Mined& a, const Mined& b) {
 MineOptions options(Backend be) {
   MineOptions o;
   o.backend = be;
-  o.heavy_threshold = 4;  // cuda, hybrid: both kernels on fuzz graphs
-  o.cpu_threshold = 4;    // hybrid: both sides
-  if (be == Backend::hybrid) o.schedule = Schedule::sorted;
+  o.heavy_threshold = 4;  // cuda: both kernels on fuzz graphs
   return o;
 }
 
@@ -97,7 +95,7 @@ TEST_CASE("chunk driver: any chunk size gives one chunk's rows, on every backend
         std::optional<Mined> oracle_all;
         for (const Backend be : backends()) {
           for (const TriggerSel& sel : sels) {
-            if (sel.sampled && (be == Backend::cuda || be == Backend::hybrid)) continue;  // an eid range only
+            if (sel.sampled && be == Backend::cuda) continue;  // an eid range only
             INFO(base.name << " " << fuzz_setting_name(setting) << " seed " << seed << " " << backend_name(be) << " "
                            << sel.spec);
             MineOptions o = options(be);

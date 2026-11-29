@@ -52,7 +52,6 @@
 #include "runtime/fusion.hpp"
 #include "runtime/features.hpp"
 #include "runtime/fuzz_diff.hpp"
-#include "runtime/hybrid.hpp"
 #include "runtime/metamorphic.hpp"
 #include "runtime/profile.hpp"
 #include "runtime/block_sink.hpp"
@@ -369,8 +368,7 @@ std::vector<std::uint64_t> parse_chunk_rows(const std::string& s) {
 // extrapolated time.
 nlohmann::json block_json(const blz::BlockRun& r, const blz::Profile& prof, const blz::MineOptions& o,
                           const blz::TriggerSel& sel, std::uint64_t m) {
-  const bool cpu = o.backend == blz::Backend::cpu, hybrid = o.backend == blz::Backend::hybrid;
-  const bool gpu = o.backend == blz::Backend::cuda || hybrid;
+  const bool cpu = o.backend == blz::Backend::cpu, gpu = o.backend == blz::Backend::cuda;
   nlohmann::json j = nlohmann::json::object();
   if (r.block) {
     const blz::Block b = r.block->block;
@@ -383,16 +381,8 @@ nlohmann::json block_json(const blz::BlockRun& r, const blz::Profile& prof, cons
       j["loop_seconds"] = r.cpu.loop_seconds;
       j["cpu_plans"] = cpu_plans_json(*r.block);
     }
-    if (hybrid) {
-      const blz::HybridTiming& h = r.hybrid;
-      j["hybrid"] = {{"split_seconds", h.split_seconds},         {"cpu_seconds", h.cpu_seconds},
-                     {"gpu_seconds", h.gpu_seconds},             {"overlap_seconds", h.overlap_seconds},
-                     {"merge_seconds", h.merge_seconds},         {"total_seconds", h.total_seconds},
-                     {"cpu_triggers", h.cpu_triggers},           {"gpu_triggers", h.gpu_triggers},
-                     {"gpu_split_seconds", h.gpu.split_seconds}, {"cpu_plans", cpu_plans_json(*r.block)}};
-    }
     if (gpu) {
-      const blz::CudaBlockTiming& c = hybrid ? r.hybrid.gpu : r.cuda;
+      const blz::CudaBlockTiming& c = r.cuda;
       j["cuda"] = {{"kernel_seconds", c.kernel_seconds}, {"bucket_seconds", c.bucket_seconds},
                    {"light_seconds", c.light_seconds},   {"heavy_seconds", c.heavy_seconds},
                    {"d2h_seconds", c.d2h_seconds},       {"light_triggers", c.light},
@@ -438,8 +428,7 @@ int mine(const std::string& graph, const std::string& profile_path, const blz::M
   const std::vector<const blz::ProfileBlock*> blocks = select_blocks(prof, blocks_opt);
   const bool want_vstats = select_vstats(prof, blocks_opt);
   const std::string backend = blz::backend_name(o.backend);
-  const bool cpu = o.backend == blz::Backend::cpu, hybrid = o.backend == blz::Backend::hybrid;
-  const bool gpu = o.backend == blz::Backend::cuda || hybrid;
+  const bool cpu = o.backend == blz::Backend::cpu, gpu = o.backend == blz::Backend::cuda;
   // E16 (SPEC v3 §3.6): GFP / v2 behaviours switched back on in the clean oracle.
   const std::vector<std::string> quirk_ids = blz::quirk_ids(o.quirks);
 
@@ -487,15 +476,14 @@ int mine(const std::string& graph, const std::string& profile_path, const blz::M
   meta["patterns"] = patterns_json(prof);
   // blzc --disable (SPEC v2 §7.2) changes only the generated CPU code.
   nlohmann::json jbe = {{"name", backend}, {"threads", omp_get_max_threads()},
-                        {"disabled_optimizations", cpu || hybrid ? disabled_json() : nlohmann::json::array()}};
-  if (cpu || hybrid) jbe["schedule"] = blz::schedule_name(o.schedule);
-  if (cpu || hybrid) jbe["reach_prune"] = o.reach_prune;
+                        {"disabled_optimizations", cpu ? disabled_json() : nlohmann::json::array()}};
+  if (cpu) jbe["schedule"] = blz::schedule_name(o.schedule);
+  if (cpu) jbe["reach_prune"] = o.reach_prune;
   if (gpu) jbe["heavy_threshold"] = threshold_name(o.heavy_threshold);
   if (o.backend == blz::Backend::cuda) {  // SPEC v2 §8 S7: the same rows either way
     jbe["fuse"] = o.fuse;
     jbe["pack"] = o.pack;
   }
-  if (hybrid) jbe["cpu_threshold"] = threshold_name(o.cpu_threshold);
   if (o.backend == blz::Backend::oracle && prof.family == blz::Family::clean) jbe["quirks"] = quirk_ids;
   meta["backend"] = jbe;
   meta["triggers"] = sel.json();
@@ -507,7 +495,7 @@ int mine(const std::string& graph, const std::string& profile_path, const blz::M
   meta["config"] = profile_path;
   meta["git"] = git_info();
   meta["threads"] = omp_get_max_threads();
-  if (cpu || hybrid) meta["schedule"] = blz::schedule_name(o.schedule);
+  if (cpu) meta["schedule"] = blz::schedule_name(o.schedule);
   if (gpu)
     meta["cuda"] = {{"env", cuda_json()},
                     {"heavy_threshold", threshold_name(o.heavy_threshold)},
@@ -1225,179 +1213,6 @@ int bench_cuda(const std::string& graph, const std::string& config, int reps, co
   return 0;
 }
 
-// E13 (SPEC v2 §8 S6): the hybrid against GPU-only and CPU-only, per block, with `reps` timed runs
-// after one warm-up each. Every run's rows must equal the block's first run (SPEC §8).
-//   gpu: CudaMiner::mine over every trigger at --heavy (E5's form); T = upload + kernels + D2H.
-//   cpu: mine_cpu over every trigger, per --prune setting; T = schedule + loop.
-//   hybrid: mine_hybrid per CPU threshold and --prune setting; T = upload + the call's wall clock
-//     (the GPU's split, then both sides at once, then the merge; the GPU side holds every kernel
-//     and the D2H). T_formula = upload + max(gpu, split + cpu) + merge, from each side's own wall
-//     clock: the two paths from the call to the merge.
-// The CPU uses `threads` (0: the OpenMP default) and the schedule `sched_opt`.
-int bench_hybrid(const std::string& graph, const std::string& config, int reps, int threads, const std::string& sched_opt,
-                 const std::string& heavy_opt, const std::string& cpu_heavy_opt, const std::string& prune_opt,
-                 const std::string& blocks_opt, const std::string& out, const std::string& name) {
-  if (reps < 1) throw std::runtime_error("--reps must be >= 1");
-  const blz::Profile prof = blz::load_profile(config);
-  blz::check_profile_backend(prof, blz::Backend::hybrid);
-  const std::vector<const blz::ProfileBlock*> blocks = select_blocks(prof, blocks_opt);
-  const blz::Schedule schedule = blz::parse_schedule(sched_opt);
-  const std::vector<std::uint32_t> gpu_h = parse_thresholds(heavy_opt), cpu_h = parse_thresholds(cpu_heavy_opt);
-  if (gpu_h.size() != 1) throw std::runtime_error("bench --backend hybrid takes one --heavy threshold");
-  std::vector<bool> prunes;
-  for (std::size_t q = 0; q <= prune_opt.size();) {
-    const std::size_t r = std::min(prune_opt.find(',', q), prune_opt.size());
-    const std::string v = prune_opt.substr(q, r - q);
-    if (v != "off" && v != "on") throw std::runtime_error("--prune takes off and on, got '" + v + "'");
-    prunes.push_back(v == "on");
-    q = r + 1;
-  }
-  if (threads > 0) omp_set_num_threads(threads);
-  nlohmann::json hs = nlohmann::json::array();
-  for (std::uint32_t h : cpu_h) hs.push_back(threshold_name(h));
-  nlohmann::json env = environment(config);
-  env["nvidia_smi"] = run_command("nvidia-smi -q 2>/dev/null");
-  nlohmann::json res = {{"env", env},
-                        {"cuda", cuda_json()},
-                        {"backend", "hybrid"},
-                        {"graph", graph},
-                        {"reps", reps},
-                        {"warmup", 1},
-                        {"threads", omp_get_max_threads()},
-                        {"schedule", blz::schedule_name(schedule)},
-                        {"heavy_threshold", threshold_name(gpu_h[0])},
-                        {"cpu_thresholds", hs},
-                        {"prune", prune_opt},
-                        {"profile", {{"name", prof.name}, {"id", prof.id()}}},
-                        {"disabled_optimizations", disabled_json()}};
-
-  blz::BlzgView g(graph);
-  auto t0 = Clock::now();
-  const blz::GraphIndex index(g.src, g.dst, g.ts, g.n(), prof.self_loops());
-  res["index_build_seconds"] = secs(t0);
-  res["csv_sha256"] = blz::to_hex(g.csv_sha256());
-  std::vector<double> uploads;
-  for (int r = 0; r <= reps; ++r) {  // r == 0 is the warm-up
-    const blz::DeviceGraph dg(index.view());
-    if (r > 0) uploads.push_back(dg.upload_seconds());
-  }
-  res["graph_upload"] = summary(uploads);
-  const double upload = res["graph_upload"]["median"].get<double>();
-  const blz::DeviceGraph dg(index.view());
-  blz::CudaMiner gpu_miner;           // E5's miner, for the GPU-only runs
-  blz::CudaMiner hybrid_miner(true);  // blocking sync, next to the CPU team
-  const std::uint64_t m = g.m();
-  blz::TriggerSel all;
-  all.spec = "all";
-  all.last = m;
-
-  nlohmann::json runs = nlohmann::json::object();
-  for (const blz::ProfileBlock* pb : blocks) {
-    const std::string bname(blz::block_name(pb->block));
-    const std::uint64_t cells = m * blz::block_cols(pb->params);
-    blz::PinnedBuffer buf(cells);
-    std::vector<std::uint32_t> ref;
-    nlohmann::json jb = {{"patterns", nlohmann::json::array()},
-                         {"window", pb->params.window},
-                         {"bins", pb->params.bins},
-                         {"cpu_plans", cpu_plans_json(*pb)}};
-    for (const blz::PatternInfo* pi : pb->patterns) jb["patterns"].push_back(pi->name);
-    const auto check = [&](const std::string& what) {
-      const std::span<const std::uint32_t> got(buf.data(), cells);
-      if (ref.empty()) {
-        ref.assign(got.begin(), got.end());
-        jb["output_fnv1a"] = blz::fnv1a(ref);
-      } else if (!std::equal(got.begin(), got.end(), ref.begin())) {
-        throw std::runtime_error("bench: " + bname + " output differs in " + what + " (SPEC §8)");
-      }
-    };
-    {  // GPU only
-      std::vector<double> total, kernel, d2h;
-      blz::CudaBlockTiming tm;
-      for (int r = 0; r <= reps; ++r) {
-        tm = gpu_miner.mine(dg, pb->patterns, pb->params, prof.visibility, 0, m, gpu_h[0], buf.data());
-        check("gpu");
-        if (r == 0) continue;
-        total.push_back(upload + tm.kernel_seconds + tm.d2h_seconds);
-        kernel.push_back(tm.kernel_seconds);
-        d2h.push_back(tm.d2h_seconds);
-      }
-      jb["gpu"] = {{"total", summary(total)},
-                   {"kernel", summary(kernel)},
-                   {"d2h", summary(d2h)},
-                   {"light_triggers", tm.light},
-                   {"heavy_triggers", tm.heavy}};
-      std::fprintf(stderr, "%-8s gpu    H=%-4s total median %8.4f s\n", bname.c_str(), threshold_name(gpu_h[0]).c_str(),
-                   jb["gpu"]["total"]["median"].get<double>());
-    }
-    for (const bool prune : prunes) {
-      blz::BlockParams p = pb->params;
-      p.reach_prune = prune;
-      const std::string pk = prune ? "prune_on" : "prune_off";
-      {  // CPU only
-        std::vector<double> total;
-        std::vector<std::uint32_t> feats(cells);
-        for (int r = 0; r <= reps; ++r) {
-          std::fill(feats.begin(), feats.end(), 0u);
-          const blz::CpuBlockTiming tm =
-              blz::mine_cpu(index.view(), pb->patterns, p, prof.visibility, all, schedule, feats.data());
-          std::copy(feats.begin(), feats.end(), buf.data());
-          check("cpu, " + pk);
-          if (r > 0) total.push_back(tm.schedule_seconds + tm.loop_seconds);
-        }
-        jb["cpu"][pk] = {{"total", summary(total)}};
-        std::fprintf(stderr, "%-8s cpu    %-9s total median %8.4f s\n", bname.c_str(), pk.c_str(),
-                     jb["cpu"][pk]["total"]["median"].get<double>());
-      }
-      for (const std::uint32_t hc : cpu_h) {  // hybrid, per CPU threshold
-        std::vector<double> total, formula, split, gpu_split, cpu_s, gpu_s, overlap, merge, kernel, d2h;
-        blz::HybridTiming tm;
-        for (int r = 0; r <= reps; ++r) {
-          std::fill(buf.data(), buf.data() + cells, 0xdeadbeefu);  // every row must be written
-          tm = blz::mine_hybrid(index.view(), dg, hybrid_miner, pb->patterns, p, prof.visibility, 0, m, hc, gpu_h[0],
-                                schedule, buf.data());
-          check("hybrid, " + pk + ", cpu threshold " + threshold_name(hc));
-          if (r == 0) continue;
-          total.push_back(upload + tm.total_seconds);
-          formula.push_back(upload + std::max(tm.gpu_seconds, tm.split_seconds + tm.cpu_seconds) + tm.merge_seconds);
-          split.push_back(tm.split_seconds);
-          cpu_s.push_back(tm.cpu_seconds);
-          gpu_s.push_back(tm.gpu_seconds);
-          overlap.push_back(tm.overlap_seconds);
-          merge.push_back(tm.merge_seconds);
-          gpu_split.push_back(tm.gpu.split_seconds);
-          kernel.push_back(tm.gpu.kernel_seconds);
-          d2h.push_back(tm.gpu.d2h_seconds);
-        }
-        nlohmann::json jh = {{"total", summary(total)}, {"total_formula", summary(formula)},
-                             {"split", summary(split)}, {"cpu", summary(cpu_s)},
-                             {"gpu", summary(gpu_s)},   {"overlap", summary(overlap)},
-                             {"merge", summary(merge)}, {"gpu_split", summary(gpu_split)},
-                             {"kernel", summary(kernel)}, {"d2h", summary(d2h)},
-                             {"cpu_triggers", tm.cpu_triggers}, {"gpu_triggers", tm.gpu_triggers}};
-        std::fprintf(stderr,
-                     "%-8s hybrid %-9s Hc=%-5s total median %8.4f s (cpu %.4f s on %llu, gpu %.4f s on %llu, split "
-                     "%.4f, merge %.4f)\n",
-                     bname.c_str(), pk.c_str(), threshold_name(hc).c_str(), jh["total"]["median"].get<double>(),
-                     jh["cpu"]["median"].get<double>(), (unsigned long long)tm.cpu_triggers,
-                     jh["gpu"]["median"].get<double>(), (unsigned long long)tm.gpu_triggers,
-                     jh["split"]["median"].get<double>(), jh["merge"]["median"].get<double>());
-        jb["hybrid"][pk][threshold_name(hc)] = jh;
-      }
-    }
-    runs[bname] = jb;
-  }
-  res["blocks"] = runs;
-  res["peak_rss_mb"] = peak_rss_mb();
-  nlohmann::json doc = nlohmann::json::object();
-  if (std::filesystem::exists(out)) doc = nlohmann::json::parse(std::ifstream(out));
-  doc[nlohmann::json::json_pointer("/" + name)] = res;
-  ensure_parent(out);
-  std::ofstream(out) << doc.dump(1) << '\n';
-  std::fprintf(stderr, "wrote %s (/%s)\n", out.c_str(), name.c_str());
-  return 0;
-}
-
 // The JSON that names a profile in a results file.
 nlohmann::json profile_ref(const blz::Profile& prof) {
   return {{"name", prof.name}, {"file", prof.file}, {"id", prof.id()}};
@@ -1479,10 +1294,6 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
     if (fuse) line += ", fused rows " + n(d.fused_rows);
     if (pack)
       line += ", packed rows at 1/2/4 bytes " + n(d.packed_rows[0]) + "/" + n(d.packed_rows[1]) + "/" + n(d.packed_rows[2]);
-    if (backend == "hybrid")
-      line += ", CPU-side triggers " + n(d.hybrid_cpu_triggers) + " (reach-pruned rows " + n(d.reach_rows) +
-              ", slab-scc rows " + n(d.slab_scc_rows) + ", sg-filter rows " + n(d.sg_filter_rows) +
-              "), GPU-side triggers " + n(d.hybrid_gpu_triggers);
   }
   std::printf("  optimised paths: %s\n", line.c_str());
   return {{"sweep_rows", d.sweep_rows},
@@ -1499,9 +1310,7 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
           {"fused_rows", d.fused_rows},
           {"packed_rows_by_width", {{"1", d.packed_rows[0]}, {"2", d.packed_rows[1]}, {"4", d.packed_rows[2]}}},
           {"light_kernel_triggers", d.light_triggers},
-          {"heavy_kernel_triggers", d.heavy_triggers},
-          {"hybrid_cpu_triggers", d.hybrid_cpu_triggers},
-          {"hybrid_gpu_triggers", d.hybrid_gpu_triggers}};
+          {"heavy_kernel_triggers", d.heavy_triggers}};
 }
 
 // The chunk driver's path hit in a fuzz-diff --chunk-rows run (SPEC v3 H7, §4.4 item 6), as JSON, and
@@ -1584,8 +1393,8 @@ nlohmann::json print_counterexample(const blz::Counterexample& cx, const blz::Di
 // size instead of its direct paths (blz::fuzz_diff_chunks, SPEC v3 H7).
 int fuzz_diff(const std::string& seeds, const std::string& bound_opt, std::uint64_t batch_edges,
               const std::string& bins_opt, const std::string& backend, const std::string& heavy_opt,
-              const std::string& cpu_heavy_opt, const std::string& profile_path, std::uint64_t work_limit, bool fuse,
-              bool pack, const std::string& reference, const std::string& setting_opt, const std::string& chunk_rows_opt,
+              const std::string& profile_path, std::uint64_t work_limit, bool fuse, bool pack,
+              const std::string& reference, const std::string& setting_opt, const std::string& chunk_rows_opt,
               const std::string& report, const std::string& name) {
   const bool exhaustive = !bound_opt.empty();
   const blz::FuzzSetting setting = blz::parse_fuzz_setting(setting_opt);
@@ -1594,8 +1403,7 @@ int fuzz_diff(const std::string& seeds, const std::string& bound_opt, std::uint6
     const auto [s0, s1] = parse_range(seeds);
     return blz::DiffSource::fuzz(s0, s1, setting);
   }();
-  const bool hybrid = backend == "hybrid";
-  const bool gpu = backend == "cuda" || hybrid;
+  const bool gpu = backend == "cuda";
   if ((fuse || pack) && backend != "cuda") throw std::runtime_error("--fuse and --pack are for --backend cuda");
   const blz::Reference ref = reference == "cpu" ? blz::Reference::cpu : blz::Reference::oracle;
   const blz::Profile prof = profile_path.empty() ? blz::registry_profile() : blz::load_profile(profile_path);
@@ -1604,16 +1412,14 @@ int fuzz_diff(const std::string& seeds, const std::string& bound_opt, std::uint6
   blz::check_profile_backend(prof, blz::parse_backend(backend));
   const auto bins = fuzz_bins(bins_opt, !profile_path.empty());
   const std::vector<std::uint32_t> thresholds = parse_thresholds(heavy_opt);
-  const std::vector<std::uint32_t> cpu_thresholds = hybrid ? parse_thresholds(cpu_heavy_opt) : std::vector<std::uint32_t>{};
   const std::vector<std::uint64_t> chunk_rows =
       chunk_rows_opt.empty() ? std::vector<std::uint64_t>{} : parse_chunk_rows(chunk_rows_opt);
   auto t0 = Clock::now();
   const blz::FuzzDiff d =
       !chunk_rows.empty() ? blz::fuzz_diff_chunks(prof, src, bins, blz::parse_backend(backend), chunk_rows, thresholds,
-                                                  cpu_thresholds, work_limit, {fuse, pack}, ref)
-      : hybrid ? blz::fuzz_diff_hybrid(prof, src, bins, thresholds, cpu_thresholds, work_limit, {}, ref)
-      : gpu    ? blz::fuzz_diff_cuda(prof, src, bins, thresholds, work_limit, {fuse, pack}, ref)
-               : blz::fuzz_diff_cpu(prof, src, bins, work_limit, ref);
+                                                  work_limit, {fuse, pack}, ref)
+      : gpu ? blz::fuzz_diff_cuda(prof, src, bins, thresholds, work_limit, {fuse, pack}, ref)
+            : blz::fuzz_diff_cpu(prof, src, bins, work_limit, ref);
   const double seconds = secs(t0);
   // SPEC v3 R11: a block of a graph where the reference hit the work limit is inconclusive; a gate
   // counts the completed ones.
@@ -1678,16 +1484,8 @@ int fuzz_diff(const std::string& seeds, const std::string& bound_opt, std::uint6
     nlohmann::json hs = nlohmann::json::array();
     for (std::uint32_t h : thresholds) hs.push_back(threshold_name(h));
     res["heavy_thresholds"] = hs;
-    if (!hybrid) {  // SPEC v2 §8 S7
-      res["fuse"] = fuse;
-      res["pack"] = pack;
-    }
-    if (hybrid) {
-      nlohmann::json cs = nlohmann::json::array();
-      for (std::uint32_t h : cpu_thresholds) cs.push_back(threshold_name(h));
-      res["cpu_thresholds"] = cs;
-      res["hybrid_cpu"] = {{"schedule", "sorted"}, {"reach_prune", true}};
-    }
+    res["fuse"] = fuse;  // SPEC v2 §8 S7
+    res["pack"] = pack;
     res["cuda"] = cuda_json();
   } else {
     res["schedules"] = ref == blz::Reference::oracle ? nlohmann::json{"dynamic", "sorted"} : nlohmann::json{"sorted"};
@@ -1770,7 +1568,7 @@ int index_contracts(const std::string& bound_opt, const std::string& report, con
 // SPEC v2 §3.4: the metamorphic tests on fuzz graphs, for one backend. Exit code 0 if every row
 // is unchanged, 2 if not.
 int metamorphic(const std::string& seeds, const std::string& bins_opt, const std::string& backend,
-                const std::string& heavy_opt, const std::string& cpu_heavy_opt, const std::string& profile_path,
+                const std::string& heavy_opt, const std::string& profile_path,
                 std::uint64_t work_limit, const std::string& setting_opt, const std::string& report,
                 const std::string& name) {
   const auto [s0, s1] = parse_range(seeds);
@@ -1779,11 +1577,8 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
   const blz::Profile prof = profile_path.empty() ? blz::registry_profile() : blz::load_profile(profile_path);
   const auto bins = fuzz_bins(bins_opt, !profile_path.empty());
   const std::vector<std::uint32_t> thresholds = parse_thresholds(heavy_opt);
-  const std::vector<std::uint32_t> cpu_thresholds =
-      be == blz::Backend::hybrid ? parse_thresholds(cpu_heavy_opt) : std::vector<std::uint32_t>{};
   auto t0 = Clock::now();
-  const blz::MetamorphicResult r =
-      blz::metamorphic(prof, be, s0, s1, bins, thresholds, cpu_thresholds, work_limit, setting);
+  const blz::MetamorphicResult r = blz::metamorphic(prof, be, s0, s1, bins, thresholds, work_limit, setting);
   std::uint64_t bad = 0;
   nlohmann::json tests = nlohmann::json::object();
   for (blz::MetaTest t : blz::kMetaTests) {
@@ -1831,16 +1626,10 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
                         {"first_mismatched_seeds", first_bad},
                         {"seconds", secs(t0)},
                         {"git", git_info()}};
-  if (be == blz::Backend::cuda || be == blz::Backend::hybrid) {
+  if (be == blz::Backend::cuda) {
     nlohmann::json hs = nlohmann::json::array();
     for (std::uint32_t h : thresholds) hs.push_back(threshold_name(h));
     res["heavy_thresholds"] = hs;
-    if (be == blz::Backend::hybrid) {
-      nlohmann::json cs = nlohmann::json::array();
-      for (std::uint32_t h : cpu_thresholds) cs.push_back(threshold_name(h));
-      res["cpu_thresholds"] = cs;
-      res["hybrid_cpu"] = {{"schedule", "sorted"}, {"reach_prune", true}};
-    }
     res["cuda"] = cuda_json();
   }
   std::printf("metamorphic %s, %s, seeds %s (%s): %llu graphs, %llu edges, %llu mismatching rows (%.1f s)\n",
@@ -2007,8 +1796,8 @@ void fault_in(std::span<const T> v) {
 
 // SPEC v3 §5.1, the metric M: `reps` runs of every block of the profile, its vstats included, for
 // `triggers`, through the chunk driver into the bounded host sink (HashSink: hashed, counted,
-// dropped). A run is timed from the start of index construction (and the graph upload for cuda and
-// hybrid) to the last chunk hashed; the .blzg is mapped and the columns the run reads are faulted in
+// dropped). A run is timed from the start of index construction (and the graph upload for cuda) to
+// the last chunk hashed; the .blzg is mapped and the columns the run reads are faulted in
 // before the first clock starts. Each run prints its errors, triggers, instances, saturated emits
 // and per block its time and row hash; a run that misses a block or a row, whose hashes differ from
 // the first complete run's, or that throws, is an error. The result (median, min and max of the
@@ -2021,7 +1810,7 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
   std::vector<const blz::ProfileBlock*> blocks;
   for (const blz::ProfileBlock& pb : prof.blocks) blocks.push_back(&pb);
   const bool vstats = prof.vstats.has_value();
-  const bool gpu = o.backend == blz::Backend::cuda || o.backend == blz::Backend::hybrid;
+  const bool gpu = o.backend == blz::Backend::cuda;
   if (gpu && !blz::cuda_built()) blz::cuda_device();  // throws: no CUDA backend in this build
 
   blz::BlzgView g(graph);
@@ -2042,7 +1831,6 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
                           {"threads", omp_get_max_threads()},
                           {"schedule", blz::schedule_name(o.schedule)},
                           {"heavy_threshold", threshold_name(o.heavy_threshold)},
-                          {"cpu_threshold", threshold_name(o.cpu_threshold)},
                           {"reach_prune", o.reach_prune},
                           {"fuse", o.fuse},
                           {"pack", o.pack},
@@ -2193,19 +1981,15 @@ int main(int argc, char** argv) {
   int threads = 0;
   std::uint64_t edges = 0;  // mine --edges (0: every edge)
   std::uint32_t heavy = blz::kDefaultHeavyThreshold;
-  std::string cpu_heavy_opt = std::to_string(blz::kDefaultCpuThreshold);
   bool reach_prune = false, fuse = false, pack = false;
   std::uint64_t work_limit = blz::kDefaultWorkLimit, chunk_rows = blz::kDefaultChunkRows;
   // The flags of mine and measure that choose the backend and its options (blz::MineOptions).
   const auto add_backend_flags = [&](CLI::App* sub) {
-    sub->add_option("--backend", backend)->check(CLI::IsMember({"oracle", "cpu", "cuda", "hybrid"}));
+    sub->add_option("--backend", backend)->check(CLI::IsMember({"oracle", "cpu", "cuda"}));
     sub->add_option("--threads", threads);
     sub->add_option("--schedule", schedule, "cpu backend: dynamic | sorted")->check(CLI::IsMember({"dynamic", "sorted"}));
     sub->add_option("--heavy-threshold", heavy, "cuda backend: work estimate from which a trigger is heavy");
-    sub->add_option("--cpu-threshold", cpu_heavy_opt,
-                    "hybrid backend: work estimate from which a trigger runs on the CPU ('all': none; SPEC v2 §8 S6)");
-    sub->add_flag("--reach-prune", reach_prune,
-                  "cpu and hybrid backends: reachability pruning (SPEC v2 §8 S6), same rows");
+    sub->add_flag("--reach-prune", reach_prune, "cpu backend: reachability pruning (SPEC v2 §8 S6), same rows");
     sub->add_option("--work-limit", work_limit,
                     "lcyc: bindings per trigger; past it the run stops with an error (SPEC v2 §8 S3)");
     sub->add_flag("--fuse", fuse,
@@ -2214,16 +1998,11 @@ int main(int argc, char** argv) {
                   "cuda backend: copy the rows as uint8 or uint16 where they fit (SPEC v2 §8 S7), same rows");
     sub->add_option("--chunk-rows", chunk_rows, "triggers per chunk: rows reach the sink in chunks (SPEC v3 H7, §5.1)");
   };
-  const auto mine_options = [&](CLI::App* sub, const std::string& quirks) {
+  const auto mine_options = [&](const std::string& quirks) {
     blz::MineOptions o;
     o.backend = blz::parse_backend(backend);
-    // The hybrid's CPU side runs the sorted schedule unless --schedule says otherwise (SPEC v2 §8 S6).
-    o.schedule = blz::parse_schedule(o.backend == blz::Backend::hybrid && !*sub->get_option("--schedule") ? "sorted"
-                                                                                                         : schedule);
+    o.schedule = blz::parse_schedule(schedule);
     o.heavy_threshold = heavy;
-    const std::vector<std::uint32_t> cpu_h = parse_thresholds(cpu_heavy_opt);
-    if (cpu_h.size() != 1) throw std::runtime_error("--cpu-threshold takes one value");
-    o.cpu_threshold = cpu_h[0];
     o.reach_prune = reach_prune;
     o.fuse = fuse;
     o.pack = pack;
@@ -2323,16 +2102,13 @@ int main(int argc, char** argv) {
   auto* bn_prof = bn->add_option("--profile", profile, "semantic profile (SPEC v2 §3.1)");
   auto* bn_cfg = bn->add_option("--config", config, "a v1 feature config (or a profile)");
   bn_prof->excludes(bn_cfg);
-  bn->add_option("--backend", backend)->check(CLI::IsMember({"cpu", "cuda", "hybrid"}))->required();
+  bn->add_option("--backend", backend)->check(CLI::IsMember({"cpu", "cuda"}))->required();
   bn->add_option("--threads", threads_list, "comma-separated thread counts");
   bn->add_option("--reps", reps, "timed runs after one warm-up");
   bn->add_option("--schedule", schedules, "cpu: comma-separated: dynamic, sorted");
   bn->add_option("--heavy", heavy_list, "cuda: comma-separated light/heavy thresholds; 'all' = every trigger light "
                                         "(default 32)");
   bn->add_option("--blocks", blocks, "comma-separated; default: every block in the config");
-  std::string bn_cpu_heavy = "0,64,128,256,512,1024,all", bn_prune = "off,on";
-  bn->add_option("--cpu-threshold", bn_cpu_heavy, "hybrid: comma-separated CPU thresholds (SPEC v2 §8 S6)");
-  bn->add_option("--prune", bn_prune, "hybrid: reachability pruning on the CPU side: off, on or off,on");
   bn->add_flag("--fuse", fuse, "cuda: time each compiled fusion's blocks as one unit (SPEC v2 §8 S7)");
   bn->add_flag("--pack", pack, "cuda: packed D2H (SPEC v2 §8 S7)");
   bn->add_option("--out", out, "merge the result into this JSON file")->required();
@@ -2351,10 +2127,8 @@ int main(int argc, char** argv) {
   fd->add_option("--batch-edges", batch_edges,
                  "--bound: graphs per disjoint-union batch, as edges (1: each graph alone)")->needs(fd_bound_opt);
   fd->add_option("--bins", fd_bins, "default: the profile's bins per block, or 2..33 without --profile");
-  fd->add_option("--backend", fd_backend)->check(CLI::IsMember({"cpu", "cuda", "hybrid"}));
-  fd->add_option("--heavy", fd_heavy, "cuda, hybrid: light/heavy thresholds, each run on every graph");
-  std::string fd_cpu_heavy = "0,4,all";
-  fd->add_option("--cpu-threshold", fd_cpu_heavy, "hybrid: CPU thresholds, each run with every --heavy (SPEC v2 §8 S6)");
+  fd->add_option("--backend", fd_backend)->check(CLI::IsMember({"cpu", "cuda"}));
+  fd->add_option("--heavy", fd_heavy, "cuda: light/heavy thresholds, each run on every graph");
   fd->add_option("--profile", profile, "blocks, patterns and k_max (SPEC v2 §10); windows come from the graphs");
   fd->add_option("--work-limit", work_limit, "lcyc: bindings per trigger; a graph past it is reported, its stop eid compared");
   fd->add_flag("--fuse", fuse, "cuda: run each compiled fusion's blocks in one kernel (SPEC v2 §8 S7)");
@@ -2384,9 +2158,8 @@ int main(int argc, char** argv) {
   auto* mt = app.add_subcommand("metamorphic", "SPEC v2 §3.4: prefix closure, relabeling, time shift, tcyc and tchain visibility invariance, order relaxation on fuzz graphs");
   mt->add_option("--seeds", seeds, "a:b")->required();
   mt->add_option("--bins", fd_bins, "default: the profile's bins per block, or 2..33 without --profile");
-  mt->add_option("--backend", mt_backend)->check(CLI::IsMember({"oracle", "cpu", "cuda", "hybrid"}));
-  mt->add_option("--heavy", fd_heavy, "cuda, hybrid: light/heavy thresholds, each run on every graph");
-  mt->add_option("--cpu-threshold", fd_cpu_heavy, "hybrid: CPU thresholds, each run with every --heavy (SPEC v2 §8 S6)");
+  mt->add_option("--backend", mt_backend)->check(CLI::IsMember({"oracle", "cpu", "cuda"}));
+  mt->add_option("--heavy", fd_heavy, "cuda: light/heavy thresholds, each run on every graph");
   mt->add_option("--profile", profile, "default: every registered pattern (v1)");
   mt->add_option("--work-limit", work_limit, "lcyc: bindings per trigger; a graph past it is reported, not compared");
   mt->add_option("--setting", setting, setting_help)->check(setting_check);
@@ -2419,20 +2192,11 @@ int main(int argc, char** argv) {
       if (profile.empty() == config.empty()) throw std::runtime_error("give one of --profile and --config");
       if (profile.empty()) profile = config;
     }
-    if (*mn) return mine(graph, profile, mine_options(mn, quirks), blocks, triggers, edges, out);
-    if (*ms) return measure(graph, profile, mine_options(ms, ""), ms_reps, triggers, ms_out, ms_name);
+    if (*mn) return mine(graph, profile, mine_options(quirks), blocks, triggers, edges, out);
+    if (*ms) return measure(graph, profile, mine_options(""), ms_reps, triggers, ms_out, ms_name);
     if (*bn) {
       if (bench_name.empty()) bench_name = backend;
       if ((fuse || pack) && backend != "cuda") throw std::runtime_error("--fuse and --pack are for --backend cuda");
-      if (backend == "hybrid") {
-        const std::string nt = *bn->get_option("--threads") ? threads_list : "0";
-        if (nt.find(',') != std::string::npos) throw std::runtime_error("bench --backend hybrid takes one --threads value");
-        if (schedules.find(',') != std::string::npos) throw std::runtime_error("bench --backend hybrid takes one --schedule");
-        if (!*bn->get_option("--schedule")) schedules = "sorted";
-        return bench_hybrid(graph, profile, reps, std::stoi(nt), schedules,
-                            heavy_list.empty() ? std::to_string(blz::kDefaultHeavyThreshold) : heavy_list, bn_cpu_heavy,
-                            bn_prune, blocks, out, bench_name);
-      }
       if (backend == "cuda") {
         if (*bn->get_option("--threads") || *bn->get_option("--schedule"))
           throw std::runtime_error("bench --backend cuda takes --heavy, not --threads or --schedule");
@@ -2447,8 +2211,8 @@ int main(int argc, char** argv) {
       if (seeds.empty() == fd_bound.empty()) throw std::runtime_error("fuzz-diff needs --seeds or --bound");
       if (!fd_bound.empty() && *fd->get_option("--setting"))
         throw std::runtime_error("--setting is for fuzz graphs (--seeds), not --bound");
-      return fuzz_diff(seeds, fd_bound, batch_edges, fd_bins, fd_backend, fd_heavy, fd_cpu_heavy, profile, work_limit,
-                       fuse, pack, fd_reference, setting, fd_chunk_rows, report, name);
+      return fuzz_diff(seeds, fd_bound, batch_edges, fd_bins, fd_backend, fd_heavy, profile, work_limit, fuse, pack,
+                       fd_reference, setting, fd_chunk_rows, report, name);
     }
     if (*ic) {
       if (!report.empty() && name.empty()) throw std::runtime_error("--report needs --name");
@@ -2456,8 +2220,7 @@ int main(int argc, char** argv) {
     }
     if (*mt) {
       if (!report.empty() && name.empty()) throw std::runtime_error("--report needs --name");
-      return metamorphic(seeds, fd_bins, mt_backend, fd_heavy, fd_cpu_heavy, profile, work_limit, setting, report,
-                         name);
+      return metamorphic(seeds, fd_bins, mt_backend, fd_heavy, profile, work_limit, setting, report, name);
     }
     if (*gj) return gt_join(graph, gt_csv, gt_patterns, out);
     if (*cv) {

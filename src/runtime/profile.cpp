@@ -246,14 +246,13 @@ Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<cons
 const char* visibility_name(Visibility v) { return v == Visibility::stream ? "stream" : "timestamp"; }
 const char* family_name(Family f) { return f == Family::clean ? "clean" : "legacy"; }
 const char* backend_name(Backend b) {
-  return b == Backend::oracle ? "oracle" : b == Backend::cpu ? "cpu" : b == Backend::cuda ? "cuda" : "hybrid";
+  return b == Backend::oracle ? "oracle" : b == Backend::cpu ? "cpu" : "cuda";
 }
 Backend parse_backend(const std::string& s) {
   if (s == "oracle") return Backend::oracle;
   if (s == "cpu") return Backend::cpu;
   if (s == "cuda") return Backend::cuda;
-  if (s == "hybrid") return Backend::hybrid;
-  throw std::runtime_error("unknown backend '" + s + "' (oracle, cpu, cuda, hybrid)");
+  throw std::runtime_error("unknown backend '" + s + "' (oracle, cpu, cuda)");
 }
 
 const ProfileBlock* Profile::find(Block b) const {

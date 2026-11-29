@@ -14,7 +14,7 @@ self-loops and the distinct pairs, the row buffers from the chunk), and from HI-
 TransXion runs scaled by their counts. Recorded runs are reused, not run again: D-82's HI-Medium cpu
 measure, U3a's LI-Small and TransXion cpu measures, D-81's HI-Small cpu and cuda measures, D-68's
 prepare peaks. Each step is one `blz measure --reps 1` (nvidia-smi polled every 0.2 s for the device
-peak of the cuda and hybrid runs) or one XGBoost fit in a child process. Before a HI-Medium step its
+peak of the cuda runs) or one XGBoost fit in a child process. Before a HI-Medium step its
 host and device estimates are compared with MemAvailable and the GPU's free memory; a step over
 what is free is aborted and recorded, never truncated. A sampled step (`sample:<pct>`) times a
 uniform sample of the triggers and extrapolates: a sweep block (fan, degree) walks every list entry
@@ -58,7 +58,7 @@ RECORDED = {
                                     "D-82"),
 }
 PREPARE_PEAK_MIB = {"hi_small": 303, "li_small": 403, "hi_medium": 1643, "transxion": 145}  # D-68
-MID = 15_000_000  # a HI-Medium range for cuda and hybrid under clean_wc: [MID, MID + 2^21)
+MID = 15_000_000  # a HI-Medium range for cuda under clean_wc: [MID, MID + 2^21)
 # Steps: key -> (dataset, backend, profile, triggers). Sampled oracle runs plan AC-V3-1 and estimate
 # the whole; HI-Small's oracle sample is checked against its recorded whole run (106.1 s, p15_chunks).
 STEPS = {}
@@ -68,14 +68,10 @@ for ds, pct in (("hi_small", "1"), ("li_small", "1"), ("transxion", "2"), ("hi_m
         STEPS[f"{ds}/oracle/{prof}/sample"] = (ds, "oracle", prof, f"sample:{pct}:1")
 STEPS["transxion/oracle/clean_e16/sample"] = ("transxion", "oracle", "clean_e16", "sample:2:1")  # E16's cost
 STEPS["hi_small/cuda/clean_default/gpu"] = ("hi_small", "cuda", "clean_default", "all")  # device calibration
-STEPS["hi_small/hybrid/clean_default/gpu"] = ("hi_small", "hybrid", "clean_default", "all")
 STEPS["hi_medium/cpu/clean_wc_hi_medium/sample"] = ("hi_medium", "cpu", "clean_wc_hi_medium", "sample:1:1")
 STEPS["hi_medium/cuda/clean_default"] = ("hi_medium", "cuda", "clean_default", "all")
-STEPS["hi_medium/hybrid/clean_default"] = ("hi_medium", "hybrid", "clean_default", "all")
 STEPS["hi_medium/cuda/clean_wc_hi_medium/range"] = ("hi_medium", "cuda", "clean_wc_hi_medium",
                                                     f"range:{MID}:{MID + 2 * CHUNK}")
-STEPS["hi_medium/hybrid/clean_wc_hi_medium/range"] = ("hi_medium", "hybrid", "clean_wc_hi_medium",
-                                                      f"range:{MID}:{MID + 2 * CHUNK}")
 # Training fits on HI-Small (fit rows, scored on validation): clean_default's 33 columns and
 # clean_all's, with the ladder's base (ids and S2's raw columns), at half and all of the fit rows.
 FITS = {"fit/clean_default/half": ("features/p13/hi_small/clean_default_cpu", 0.5),
@@ -152,10 +148,10 @@ SWEEP = {"fan_in", "fan_out", "deg_in", "deg_out"}  # CPU sweep plans (D-79): mi
 
 def row_buffer_bytes(prof, backend, rows):
     """The host row buffers (D-77, D-79): one slot of chunk x the widest block's cells, reused; on cpu
-    and the hybrid's CPU side a sweep block's whole selection; vstats' 52 float64 per chunk row."""
+    a sweep block's whole selection; vstats' 52 float64 per chunk row."""
     cols, vstats = profile_cols(prof)
     chunked = 4 * min(CHUNK, rows) * max(cols.values())
-    sweep = 4 * rows * max([c for b, c in cols.items() if b in SWEEP] or [0]) if backend in ("cpu", "hybrid") else 0
+    sweep = 4 * rows * max([c for b, c in cols.items() if b in SWEEP] or [0]) if backend == "cpu" else 0
     return max(chunked, sweep) + (8 * 52 * min(CHUNK, rows) if vstats else 0)
 
 
@@ -192,7 +188,7 @@ def run_measure(key, ds, backend, prof, triggers):
     t0 = time.time()
     with open(log, "w") as fh:
         p = subprocess.Popen(cmd, cwd=ROOT, stdout=fh, stderr=subprocess.STDOUT)
-        poll = GpuPoll(p.pid) if backend in ("cuda", "hybrid") else None
+        poll = GpuPoll(p.pid) if backend == "cuda" else None
         if poll:
             poll.start()
         rc = p.wait()
@@ -345,7 +341,7 @@ def report():
     calib, splits = {}, {}
     for backend, keys in (("cpu", [f"{d}/cpu/clean_default" for d in ("hi_small", "li_small", "transxion")]),
                           ("oracle", [f"{d}/oracle/clean_default/sample" for d in ("hi_small", "li_small", "transxion")]),
-                          ("cuda", ["hi_small/cuda/clean_default/gpu"]), ("hybrid", ["hi_small/hybrid/clean_default/gpu"])):
+                          ("cuda", ["hi_small/cuda/clean_default/gpu"])):
         pts, bins = [], []
         for k in keys:
             res, why = recorded_or_step(k, steps, measure)
@@ -361,16 +357,16 @@ def report():
             bins.append(s["file_backed"] - used_column_bytes(F[ds], "clean_default") / MIB)
         if pts:
             calib[backend] = fit_rest(pts, "node" if backend == "cpu" else "edge") if backend in ("cpu", "oracle") else None
-            if backend in ("cuda", "hybrid"):  # one point: cpu's model plus this backend's extra (CUDA's host side)
+            if backend == "cuda":  # one point: cpu's model plus CUDA's host side
                 extra = pts[0][2] - (calib["cpu"]["fixed_mib"] + calib["cpu"]["per_node_bytes"] * pts[0][0] / MIB)
                 calib[backend] = {**{k: v for k, v in calib["cpu"].items() if k != "points"}, "fixed_mib":
                                   calib["cpu"]["fixed_mib"] + extra, "cuda_host_extra_mib": round(extra),
                                   "points": [{"n": pts[0][0], "m": pts[0][1], "rest_mib": round(pts[0][2])}]}
             calib[backend]["binary_mib"] = round(max(0.0, float(np.median(bins))))
     doc["host_calibration"] = {"runs": splits, "models": calib}
-    # Device calibration: HI-Small on cuda and hybrid.
+    # Device calibration: HI-Small on cuda.
     dev_cal = {}
-    for backend in ("cuda", "hybrid"):
+    for backend in ("cuda",):
         k = f"hi_small/{backend}/clean_default/gpu"
         st = steps.get(k, {})
         if st.get("rc") == 0 and "device_mib" in st:
@@ -381,7 +377,7 @@ def report():
     doc["device_calibration"] = dev_cal
     # HI-Medium: per backend and profile, the estimate and the measurement.
     rows = []
-    for backend in ("cpu", "oracle", "cuda", "hybrid"):
+    for backend in ("cpu", "oracle", "cuda"):
         for prof in ("clean_default", "clean_wc_hi_medium"):
             row = {"backend": backend, "profile": prof}
             if backend in calib:
@@ -579,7 +575,7 @@ def gate(key, ds, backend, prof, steps, measure):
         return "no host estimate"
     if host > free:
         return f"host estimate {host} MiB > {free:.0f} MiB available"
-    if backend in ("cuda", "hybrid") and (dev is None or dev > gfree):
+    if backend == "cuda" and (dev is None or dev > gfree):
         return f"device estimate {dev} MiB > {gfree} MiB free"
     return None
 

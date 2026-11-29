@@ -1,6 +1,6 @@
 #!/bin/bash
-# AC-V3-1's fuzz part (SPEC v3 AC-V3-1, R11, §4.4): clean_all against the clean oracle on the cpu,
-# cuda and hybrid backends, dense and sparse settings, then the metamorphic suite on every backend.
+# AC-V3-1's fuzz part (SPEC v3 AC-V3-1, R11, §4.4): clean_all against the clean oracle on the cpu
+# and cuda backends, dense and sparse settings, then the metamorphic suite on every backend.
 # One run at a time, from the repo root. R11: a gate counts only the graphs that every compared
 # side completed, so each block needs completed_graphs_by_block >= 10,000. Dense lcyc reaches the
 # 1e6 work limit on about 4.7 % of graphs (14 of 300 in U2b's smoke), hence 11,000 dense seeds.
@@ -29,13 +29,13 @@ run() {  # name, command...
   echo "$name rc=$rc $((SECONDS - t0)) s: $(head -1 "$D/$name.log")"
 }
 if [[ $what == fd || $what == all ]]; then
-  for be in cpu cuda hybrid; do
+  for be in cpu cuda; do
     run fd_${be}_dense  "$B" fuzz-diff --backend $be --seeds 0:$N_DENSE --work-limit $WL "${CHUNK_ARGS[@]}"
     run fd_${be}_sparse "$B" fuzz-diff --backend $be --seeds 0:$N_SPARSE --setting sparse "${CHUNK_ARGS[@]}"
   done
 fi
 if [[ $what == mt || $what == all ]]; then
-  for be in oracle cpu cuda hybrid; do
+  for be in oracle cpu cuda; do
     run mt_${be}_dense  "$B" metamorphic --backend $be --seeds 0:$N_DENSE --work-limit $WL
     run mt_${be}_sparse "$B" metamorphic --backend $be --seeds 0:$N_SPARSE --setting sparse
   done

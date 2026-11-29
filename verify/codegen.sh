@@ -12,13 +12,11 @@
 #             A; T4 at bound T4; cpu through the chunk driver (blz fuzz-diff --chunk-rows, SPEC v3 H7)
 #             in chunks of 1, 2 and 3 triggers at bound SMOKE and of 3 and 1000 at bound A (D-83)
 #   rel-cuda  cuda at H = 0, 4, all; cuda --fuse --pack at H = 0, 4, all (each fusion again with its
-#             members at different windows); the hybrid at every pair of H and C in 0, 4, all; each at
-#             bound A, against the oracle; cuda with each graph alone and a work limit of 1 binding at
-#             bound LIMIT_GPU (a graph alone costs cuda about 6 ms, so not at A; the hybrid, at about
-#             170 ms a graph alone, has no work-limit check here); through the chunk driver, cuda, cuda
-#             --fuse --pack and the hybrid at H = C = 4 in chunks of 1, 2 and 3 triggers at bound
-#             CHUNKS_GPU on clean_all (a put costs the GPU about 25 us; --smoke: H = C = 2), and in
-#             chunks of 1000 at bound A on every profile (D-83)
+#             members at different windows); each at bound A, against the oracle; cuda with each graph
+#             alone and a work limit of 1 binding at bound LIMIT_GPU (a graph alone costs cuda about
+#             6 ms, so not at A); through the chunk driver, cuda and cuda --fuse --pack at H = 4 in
+#             chunks of 1, 2 and 3 triggers at bound CHUNKS_GPU on clean_all (a put costs the GPU about
+#             25 us; --smoke: H = 2), and in chunks of 1000 at bound A on every profile (D-83)
 #   dev       ASan + UBSan: cpu with each graph alone (no batch), and T4, at bound DEV
 #   rel-noopt the generated code with every blzc --disable optimisation (the rel-noopt preset,
 #             BLZ_DISABLE_OPTS): cpu and cpu with each graph alone at a work limit of 1, as rel, at
@@ -31,7 +29,7 @@
 # ran: rows or stop eids compared in every block, a graph at the work limit in each limit-1 run, and
 # nonzero counts on the paths the check asks for; a chunked check also needs a stream of more than
 # one chunk in every block and vstats, a run over a range (cpu: and a sample), and the sweep
-# blocks' whole buffers put in chunks (cpu, hybrid) or the fused streams (--fuse). Each check's
+# blocks' whole buffers put in chunks (cpu) or the fused streams (--fuse). Each check's
 # verdict is written into the report.
 # Exit status 0 if every check passed.
 set -uo pipefail
@@ -46,7 +44,7 @@ SMOKE=m=4,n=4,t=3  # every block has nonzero rows (sg, sg_ord and gs from 4 edge
 CHUNKS_GPU=m=4,n=4,t=3  # the GPU through the chunk driver in chunks of 1, 2 and 3 (D-83)
 CHUNKS_GPU_SMOKE=m=3,n=4,t=3  # --smoke's CHUNKS_GPU: 3 edges, so a chunked GPU check takes seconds
 # The chunked GPU checks' unions, small so that many cases' drivers overlap on the GPU, and their
-# H = C, so that both kernels and both hybrid sides run (D-83).
+# H, low enough that both kernels run (D-83).
 chunks_batch=2048 chunks_h=4
 
 smoke=0
@@ -112,22 +110,17 @@ for build in "${builds[@]}"; do
         pn=$(basename "$p" .yaml)
         run "$build/cuda/$pn/$A" "$build" fuzz-diff --backend cuda --bound "$A" --profile "$p"
         run "$build/cuda-fuse-pack/$pn/$A" "$build" fuzz-diff --backend cuda --fuse --pack --bound "$A" --profile "$p"
-        run "$build/hybrid/$pn/$A" "$build" fuzz-diff --backend hybrid --bound "$A" --profile "$p"
         run "$build/cuda-limit1/$pn/$LIMIT_GPU" "$build" fuzz-diff --backend cuda --bound "$LIMIT_GPU" --batch-edges 1 \
           --work-limit 1 --profile "$p"
         if [ "$A" != "$SMOKE" ]; then  # chunks of 1000 in 16,384-edge unions (D-83)
           run "$build/cuda-chunks/$pn/$A" "$build" fuzz-diff --backend cuda --heavy 4 --bound "$A" --chunk-rows 1000 --profile "$p"
           run "$build/cuda-fuse-pack-chunks/$pn/$A" "$build" fuzz-diff --backend cuda --fuse --pack --heavy 4 --bound "$A" \
             --chunk-rows 1000 --profile "$p"
-          run "$build/hybrid-chunks/$pn/$A" "$build" fuzz-diff --backend hybrid --heavy 4 --cpu-threshold 4 --bound "$A" \
-            --chunk-rows 1000 --profile "$p"
         fi
       done
       chunked=(--bound "$CHUNKS_GPU" --batch-edges "$chunks_batch" --heavy "$chunks_h" --chunk-rows 1,2,3 --profile "$clean")
       run "$build/cuda-chunks/clean_all/$CHUNKS_GPU" "$build" fuzz-diff --backend cuda "${chunked[@]}"
       run "$build/cuda-fuse-pack-chunks/clean_all/$CHUNKS_GPU" "$build" fuzz-diff --backend cuda --fuse --pack "${chunked[@]}"
-      run "$build/hybrid-chunks/clean_all/$CHUNKS_GPU" "$build" fuzz-diff --backend hybrid --cpu-threshold "$chunks_h" \
-        "${chunked[@]}"
       ;;
     dev)
       for p in "${profiles[@]}"; do
@@ -184,20 +177,18 @@ def missing(name, build, r):
         return "no lcyc stop eids compared at the work limit"
     op = r["path_hits"]["optimised_paths"]
     need = {"cuda": ["light_kernel_triggers", "heavy_kernel_triggers"],
-            "cuda-fuse-pack": ["light_kernel_triggers", "heavy_kernel_triggers", "fused_rows"],
-            "hybrid": ["hybrid_cpu_triggers", "hybrid_gpu_triggers"] + ["reach_pruned_rows"] * legacy}
+            "cuda-fuse-pack": ["light_kernel_triggers", "heavy_kernel_triggers", "fused_rows"]}
     slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"] * (not legacy)
     sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered"] * (not legacy and build != "rel-noopt")
     sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (not legacy and build != "rel-noopt")
     sw_direct = ["sweep_direct_writes"] * (not legacy and build != "rel-noopt")
     need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + ["reach_pruned_rows"] * legacy + slab + sg
     need["cpu-alone"] = ["sweep_rows"] + sw_clean + ["reach_pruned_rows"] * legacy + slab + sg
-    # Through the chunk driver (SPEC v3 H7): cpu runs dynamic without pruning, the hybrid sorted with
-    # it; a sweep block on cpu or the hybrid is mined once and put in chunks (sweep_rows).
+    # Through the chunk driver (SPEC v3 H7): cpu runs dynamic without pruning; a sweep block on cpu
+    # is mined once and put in chunks (sweep_rows).
     need["cpu-chunks"] = ["sweep_rows"] + sw_clean + sw_direct + slab + sg
     need["cuda-chunks"] = need["cuda"]
     need["cuda-fuse-pack-chunks"] = need["cuda-fuse-pack"]
-    need["hybrid-chunks"] = need["hybrid"] + ["sweep_rows"]
     zero = [k for k in need.get(check, []) if not op[k]]
     if build == "rel-noopt" and op["sweep_rows"]:  # blzc --disable sweep: no sweep driver
         return f"{op['sweep_rows']:,} sweep rows in a build without the sweep"
@@ -209,7 +200,7 @@ def missing(name, build, r):
             zero.append("stream of more than one chunk in every block and vstats")
         zero += [what for what, key, wanted in [
             ("run over a range", "range_runs", True), ("run over a sample", "sampled_runs", check == "cpu-chunks"),
-            ("sweep stream put in chunks", "whole_streams", check in ("cpu-chunks", "hybrid-chunks")),
+            ("sweep stream put in chunks", "whole_streams", check == "cpu-chunks"),
             ("fused stream", "fused_streams", check == "cuda-fuse-pack-chunks")] if wanted and not cd[key]]
     return "no " + ", ".join(zero) if zero else None
 

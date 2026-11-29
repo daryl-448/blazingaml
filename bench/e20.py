@@ -163,7 +163,6 @@ COVERS = {  # L2 check -> (target, what it covers)
     "cpu-limit1": ("T1", "R11's work limit: lcyc's stop eids, each graph alone at a limit of 1 binding"),
     "cuda": ("T1, T2", "generated CUDA kernels at H = 0, 4, all (light, heavy and mixed)"),
     "cuda-fuse-pack": ("T2", "scan fusion (members at the same and at different windows) and packed D2H"),
-    "hybrid": ("T2", "the hybrid: heavy triggers on the pruned CPU, light on the GPU, H x C in {0, 4, all}"),
     "cuda-limit1": ("T1", "R11 on CUDA: stop eids, each graph alone, limit 1"),
     "cpu-alone": ("T1", "ASan + UBSan: the CPU code with each graph alone (no batch)"),
     "index-contracts": ("T4", "index primitives against naive definitions; ReachScratch::search against ldJ"),
@@ -195,8 +194,7 @@ def l2_rows(report):
             op = r["path_hits"]["optimised_paths"]
             nz = r["path_hits"]["nonzero_rows_by_block"]
             parts = [f"nonzero rows in {sum(v > 0 for v in nz.values())}/{len(nz)} blocks"]
-            for key, label in (("sweep_rows", "sweep"), ("reach_pruned_rows", "reach-pruned"), ("fused_rows", "fused"),
-                               ("hybrid_cpu_triggers", "hybrid cpu triggers")):
+            for key, label in (("sweep_rows", "sweep"), ("reach_pruned_rows", "reach-pruned"), ("fused_rows", "fused")):
                 if op.get(key):
                     parts.append(f"{label} {op[key]:,}")
             packed = op.get("packed_rows_by_width", {})
@@ -243,8 +241,6 @@ NOT_COVERED = [
     "Packing at 2 and 4 bytes is L3's only: no cell passes 255 at L2's bounds (m <= 6), so L2's packed rows "
     "at 2 and 4 bytes are 0; L3's packing properties reach both widths.",
     "CUDA under compute-sanitizer: not run. dev's ASan and UBSan cover the host code only.",
-    "The hybrid's work limit: L2 checks R11's stop eids on the CPU and on cuda, not on the hybrid "
-    "(about 170 ms a graph alone).",
     "sg_ord's count len_I has no single L1 theorem: order_test decides each intermediate, Scan's lemmas say "
     "the scan visits each once, and L2 checks the count.",
     "The DFS over node sequences (simple paths, U and V excluded) is L2's and L3's, not L1's.",
