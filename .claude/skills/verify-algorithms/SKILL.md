@@ -19,20 +19,20 @@ coverage record below is how a proof stays tied to the code.
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `67d980c`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
+Sync commit: `9f70755`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
 generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (48 main
 theorems, 64 mutants); `blz index-contracts` checked every contract the proofs assume (including
 `slab_scc` and `sg_deg2`); and L2's chunked runs (`fuzz-diff --chunk-rows`) checked Chunks.lean's
 `Local`. Run:
 
 ```
-git diff --stat 67d980c -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
+git diff --stat 9f70755 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
   include/blz/sweep.hpp include/blz/reach.hpp include/blz/slab_scc.hpp src/runtime/chunk_driver.cpp \
   src/runtime/block_sink.cpp src/runtime/triggers.cpp tests/snapshots verify/lean SPEC_V3.md patterns
 ```
 
 This compares the sync commit with the working tree, so uncommitted edits are listed too. Don't
-write `67d980c..HEAD`, which compares commits only and misses a change before it is committed.
+write `9f70755..HEAD`, which compares commits only and misses a change before it is committed.
 If it lists nothing, the proofs still describe the code. If it lists files, read the matching rows
 of `verify/lean/COVERAGE.md`. The record, in short:
 
