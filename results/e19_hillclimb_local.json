@@ -1,8 +1,8 @@
 {
  "incumbent": {
-  "id": "h3c",
-  "commit": "67d980c0a7c2d6dc76be4b41cea34f736c12bc6f",
-  "since": "2026-11-29T19:35:46+0800"
+  "id": "h8a",
+  "commit": "991d1c30c06b882b11a41dfdeff81ca7f21d4838",
+  "since": "2026-11-29T20:08:34+0800"
  },
  "workloads": {
   "hi_medium/clean_default/cpu": {
@@ -20,21 +20,21 @@
     "spread_pct": 2.8
    },
    "incumbent": {
-    "median": 7.857750211,
-    "min": 7.821088072,
-    "max": 7.88769384,
+    "median": 5.300108369,
+    "min": 5.15728295,
+    "max": 5.342937431,
     "all": [
-     7.857750211,
-     7.821088072,
-     7.88769384,
-     7.885264375,
-     7.836474494
+     5.309414504,
+     5.342937431,
+     5.300108369,
+     5.15728295,
+     5.195123113
     ],
-    "spread_pct": 0.8
+    "spread_pct": 3.5
    },
-   "x_baseline": 4.46,
+   "x_baseline": 6.61,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "hi_medium/clean_wc_hi_medium/cpu": {
    "baseline": {
@@ -51,21 +51,21 @@
     "spread_pct": 0.9
    },
    "incumbent": {
-    "median": 17.749400092,
-    "min": 17.60948716,
-    "max": 17.870252031,
+    "median": 15.31362888,
+    "min": 15.09180732,
+    "max": 15.493184417,
     "all": [
-     17.749400092,
-     17.807608673,
-     17.870252031,
-     17.60948716,
-     17.623224653
+     15.125027915,
+     15.493184417,
+     15.09180732,
+     15.393365852,
+     15.31362888
     ],
-    "spread_pct": 1.5
+    "spread_pct": 2.6
    },
-   "x_baseline": 7.03,
+   "x_baseline": 8.15,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "hi_small/clean_default/cpu": {
    "baseline": {
@@ -82,21 +82,21 @@
     "spread_pct": 5.2
    },
    "incumbent": {
-    "median": 0.783780571,
-    "min": 0.770876197,
-    "max": 0.800748467,
+    "median": 0.560908337,
+    "min": 0.543373498,
+    "max": 0.57540102,
     "all": [
-     0.800748467,
-     0.783780571,
-     0.796135151,
-     0.770876197,
-     0.783680511
+     0.57540102,
+     0.560908337,
+     0.56456046,
+     0.543373498,
+     0.555618585
     ],
-    "spread_pct": 3.8
+    "spread_pct": 5.7
    },
-   "x_baseline": 1.91,
+   "x_baseline": 2.67,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "hi_small/clean_wc_hi_small/cpu": {
    "baseline": {
@@ -113,21 +113,21 @@
     "spread_pct": 2.4
    },
    "incumbent": {
-    "median": 1.495851382,
-    "min": 1.490167844,
-    "max": 1.546571504,
+    "median": 1.265265243,
+    "min": 1.251114808,
+    "max": 1.275155238,
     "all": [
-     1.517650799,
-     1.490167844,
-     1.546571504,
-     1.495851382,
-     1.495787662
+     1.268022948,
+     1.275155238,
+     1.265265243,
+     1.251114808,
+     1.259270622
     ],
-    "spread_pct": 3.8
+    "spread_pct": 1.9
    },
-   "x_baseline": 2.48,
+   "x_baseline": 2.93,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "transxion/clean_default/cpu": {
    "baseline": {
@@ -144,21 +144,21 @@
     "spread_pct": 5.2
    },
    "incumbent": {
-    "median": 0.346890552,
-    "min": 0.34151556,
-    "max": 0.361799972,
+    "median": 0.260870148,
+    "min": 0.25007246,
+    "max": 0.267595817,
     "all": [
-     0.361692028,
-     0.361799972,
-     0.34151556,
-     0.344375909,
-     0.346890552
+     0.267595817,
+     0.265030987,
+     0.260870148,
+     0.250724448,
+     0.25007246
     ],
-    "spread_pct": 5.8
+    "spread_pct": 6.7
    },
-   "x_baseline": 1.3,
+   "x_baseline": 1.72,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "hi_small/clean_default/cuda": {
    "baseline": {
@@ -175,21 +175,21 @@
     "spread_pct": 6.2
    },
    "incumbent": {
-    "median": 1.155000247,
-    "min": 1.145866831,
-    "max": 1.166139169,
+    "median": 0.918827296,
+    "min": 0.908618745,
+    "max": 0.919435229,
     "all": [
-     1.166139169,
-     1.145866831,
-     1.149391901,
-     1.155000247,
-     1.160163377
+     0.918827296,
+     0.919435229,
+     0.919381147,
+     0.914355276,
+     0.908618745
     ],
-    "spread_pct": 1.8
+    "spread_pct": 1.2
    },
-   "x_baseline": 0.98,
+   "x_baseline": 1.24,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "hi_small/clean_wc_hi_small/cuda": {
    "baseline": {
@@ -206,21 +206,21 @@
     "spread_pct": 0.9
    },
    "incumbent": {
-    "median": 2.11287327,
-    "min": 2.105291751,
-    "max": 2.11465225,
+    "median": 1.87650745,
+    "min": 1.867318283,
+    "max": 1.903799591,
     "all": [
-     2.11287327,
-     2.113927822,
-     2.105291751,
-     2.107573673,
-     2.11465225
+     1.87650745,
+     1.87893606,
+     1.903799591,
+     1.867318283,
+     1.871419829
     ],
-    "spread_pct": 0.4
+    "spread_pct": 1.9
    },
-   "x_baseline": 0.99,
+   "x_baseline": 1.11,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "hi_medium/clean_default/cuda": {
    "baseline": {
@@ -237,21 +237,21 @@
     "spread_pct": 2.6
    },
    "incumbent": {
-    "median": 14.048068564,
-    "min": 14.030171208,
-    "max": 14.099917104,
+    "median": 11.597284728,
+    "min": 11.595880434,
+    "max": 11.61598627,
     "all": [
-     14.048068564,
-     14.099917104,
-     14.043983931,
-     14.063095249,
-     14.030171208
+     11.61598627,
+     11.597080225,
+     11.595880434,
+     11.597284728,
+     11.607802873
     ],
-    "spread_pct": 0.5
+    "spread_pct": 0.2
    },
-   "x_baseline": 1.02,
+   "x_baseline": 1.24,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   },
   "hi_medium/clean_wc_hi_medium/cuda": {
    "baseline": {
@@ -268,21 +268,21 @@
     "spread_pct": 0.5
    },
    "incumbent": {
-    "median": 50.152381264,
-    "min": 50.093410606,
-    "max": 50.227984256,
+    "median": 47.784625929,
+    "min": 47.715388367,
+    "max": 47.856727804,
     "all": [
-     50.152381264,
-     50.093410606,
-     50.165304713,
-     50.140797528,
-     50.227984256
+     47.715388367,
+     47.784625929,
+     47.780788971,
+     47.856727804,
+     47.785329054
     ],
     "spread_pct": 0.3
    },
-   "x_baseline": 0.98,
+   "x_baseline": 1.02,
    "regressed": false,
-   "from": "h3c"
+   "from": "h8a"
   }
  },
  "seeded_attempts": {
@@ -298,13 +298,15 @@
    "h3b",
    "h3c"
   ],
-  "H4": []
+  "H4": [
+   "h4a"
+  ]
  },
- "attempts": 6,
- "kept": 3,
+ "attempts": 8,
+ "kept": 4,
  "predicate": {
   "4x_on_both_primary": true,
-  "H1_H4_attempted_or_ruled_out": false,
+  "H1_H4_attempted_or_ruled_out": true,
   "no_guard_regressed": true,
   "every_kept_change_verified": "check by hand: the verification column of each kept row"
  },
@@ -377,7 +379,29 @@
    "delta": "-10.0 % / -3.5 %",
    "verification": "V-proof 48/48 + 64/64 mutants (Sweep.lean range_rank_count + tie_group_same_count); V-cert local verified T-CSR (T4 list); V-code 26/26 CPU+ASan+noopt + 3/3 hybrid + ctest rel-cuda 247/247 + l3_random (BLZ_L3_SCALE=10); V-diff 10k dense clean_counts (direct + chunks) + 10k sparse clean_all + 4200 metamorphic clean_default + HI-Small/TransXion/HI-Medium exact hashes; V-mut 5/5",
    "verdict": "kept",
-   "note": "KEEP; primary -10.0% (4.46x baseline) and -3.5% (7.03x baseline); all 5 CPU workloads faster (HI-Small -17.1%/-8.2%, TransXion -20.6%); 4 count blocks 1.850s->0.767s (-58.5%); zero guard regressions; all 9 row hashes match baseline"
+   "note": "KEEP; primary -10.0% (4.46x baseline) and -3.5% (7.03x baseline); all 5 CPU workloads faster (HI-Small -17.1%/-8.2%, TransXion -20.6%); 4 count blocks mine_seconds 1.850s->0.732s (-60.4%, 2.53x); peak RSS 2417/2446 MiB; zero guard regressions; all 9 row hashes match baseline"
+  },
+  {
+   "id": "h8a",
+   "hypothesis": "H8: parallel bucketed GraphIndex builder with fused prev_same and LSD radix P-CSR (byte-identical to serial)",
+   "change": "2aab445: src/graph/index.{hpp,cpp}, src/graph/index_contracts.{hpp,cpp}",
+   "before": "7.858 / 17.749",
+   "after": "5.300 / 15.314",
+   "delta": "-32.5 % / -13.7 %",
+   "verification": "Producer byte-identity (proposed D-103): T4 parallel_build 6,211,004 checks at bound A (rel) + 58,238 under ASan+UBSan (dev), 0 violations; test_index 400 dense+sparse + radix hubs + edge cases; L3 H8 scale-10 600 parallel builds (146 radix hubs), 0 mismatches; HI-Small/TransXion/HI-Medium array FNV-1a 6/6 MATCH (drop+keep); ctest rel -L fast 218/218; V-mut 3/3 caught (t4-smoke + l3, escapes t4-a); E19 9/9 row hashes match baseline",
+   "verdict": "kept",
+   "note": "KEEP; primary -32.5% (6.61x baseline) and -13.7% (8.15x baseline); all 9/9 CPU+CUDA workloads faster (HI-Small -28.4%/-15.4%, TransXion -24.8%, CUDA -20.4%/-11.2%/-17.4%/-4.7%); HI-Medium index build 3.114s->0.627s (4.97x; 3.083s->0.608s standalone); peak RSS 2590/2672 MiB; all 9 row hashes match baseline"
+  },
+  {
+   "id": "h4a",
+   "hypothesis": "H4: compact output on CPU (sparse histogram rows)",
+   "change": "none (ruled out by recorded measurement from h2a, h3c and h8a)",
+   "before": "\u2014 / \u2014",
+   "after": "\u2014 / \u2014",
+   "delta": "\u2014 / \u2014",
+   "verification": "recorded Amdahl bound from build/p16/attempts/{h2a,h3c,h8a}/measure.json",
+   "verdict": "reverted",
+   "note": "UNMEASURED; ruled out by measurement on CPU: histogram sink (sg+sg_ord+tcyc) is 0.250s/0.257s at h2a (2.9%/1.4% of M) and 0.254s/0.262s at h8a (4.8%/1.7% of M); adding 100% of per-run unattributed chunk zeroing+other across all 7 blocks (0.182s/0.180s at h2a, 0.185s/0.183s at h8a), the hard upper bound is <=0.432s/0.437s (5.0%/2.4%) at h2a and <=0.439s/0.445s (8.3%/2.9%) at h8a, and \u00a75.1 still requires delivering decoded FNV-1a hashes (D-78 already skips 32B zero runs), leaving ~0.10-0.15s realistic gain (<3% clean_default, <1% clean_wc); CUDA H4 stays out of scope for the user"
   }
  ]
 }
