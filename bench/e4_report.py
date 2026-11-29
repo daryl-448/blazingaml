@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """E4 report (SPEC §11.2, §12.2): results/e4_cpu_<host>.json -> results/e4_cpu_<host>.md.
 
-Reads the "cpu" section (blz bench) and, if present, the "gfp" section (tools/gfp/bench_gfp.py),
-writes the speedups into the JSON under "speedup" and renders the tables as markdown.
+Reads the "cpu" section (blz bench) and, if present, the "gfp" section (tools/gfp/bench_gfp.py,
+at 3f7b780), writes the speedups into the JSON under "speedup" and renders the tables as markdown.
 
     speedup = T_GFP_best / T_BlazingAML
 

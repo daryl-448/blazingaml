@@ -30,10 +30,8 @@ LAKE = os.environ.get("LAKE") or os.path.join(
 
 R4_GREEDY = "| some x => (greedy o first lo hi (max lo (o.next x)) Ls).map (x :: ·)"
 CLEAN_TCYC = "(greedy .le first (t - δ + 1) t (t - δ + 1) hops).isSome"
-LEGACY_TCYC = "(greedy .lt first (t - δ) (min (t - 1) vis_t) (t - δ) hops).isSome"
 MIRROR = "| some y => (latestGreedy o last lo vis (min (o.prev y) vis) Ls).map (y :: ·)"
 CLEAN_TCHAIN = "(latestGreedy .le last (t - δ + 1) t t hops.reverse).isSome"
-LEGACY_TCHAIN = "(latestGreedy .lt last (t - δ) vis_t (min (t - 1) vis_t) hops.reverse).isSome"
 
 MUTANTS = [  # (name, module, old, new, where, claim)
     # Hops: the rule itself
@@ -46,15 +44,14 @@ MUTANTS = [  # (name, module, old, new, where, claim)
      "Picks ts hops ∧ True ∧ Chain o.rel ts t",
      ["EarliestWitness.Witness.mono_lo", "EarliestWitness.Witness.cons",
       "EarliestWitness.Witness.uncons", "EarliestWitness.clean_tcyc_earliest_witness",
-      "EarliestWitness.legacy_tcyc_earliest_witness", "LatestWitness.Witness.snoc",
-      "LatestWitness.witness_snoc", "LatestWitness.clean_tchain_latest_witness",
-      "LatestWitness.legacy_tchain_latest_witness"],
+      "LatestWitness.Witness.snoc", "LatestWitness.witness_snoc",
+      "LatestWitness.clean_tchain_latest_witness"],
      "EarliestWitness.Witness.uncons"),
-    # EarliestWitness: tcyc, R4 and Q5
+    # EarliestWitness: tcyc, R4 and the strict order
     ("R4: the greedy advances to x + 1 under ≤", "EarliestWitness",
      R4_GREEDY, R4_GREEDY.replace("(o.next x)", "(x + 1)"),
      ["EarliestWitness.greedy_sound", "EarliestWitness.greedy_complete",
-      "EarliestWitness.example@229"],
+      "EarliestWitness.example@215"],
      "EarliestWitness.greedy_complete"),
     ("R4: a strict spec under the ≤ greedy", "EarliestWitness",
      "Chain (· ≤ ·) ts t) ↔", "Chain (· < ·) ts t) ↔",
@@ -68,32 +65,23 @@ MUTANTS = [  # (name, module, old, new, where, claim)
      CLEAN_TCYC, CLEAN_TCYC.replace("(t - δ + 1) t (t - δ + 1)", "(t - δ) t (t - δ)"),
      ["EarliestWitness.clean_tcyc_earliest_witness"],
      "EarliestWitness.clean_tcyc_earliest_witness"),
-    ("Q5: the greedy stays at x under <", "EarliestWitness",
+    ("strict order: the greedy stays at x under <", "EarliestWitness",
      R4_GREEDY, R4_GREEDY.replace("(o.next x)", "x"),
      ["EarliestWitness.greedy_sound", "EarliestWitness.greedy_complete"],
      "EarliestWitness.greedy_sound"),
-    ("Q5: the trigger's own time included, min(t, vis_t)", "EarliestWitness",
-     LEGACY_TCYC, LEGACY_TCYC.replace("(min (t - 1) vis_t)", "(min t vis_t)"),
-     ["EarliestWitness.legacy_tcyc_earliest_witness"],
-     "EarliestWitness.legacy_tcyc_earliest_witness"),
-    ("Q5: an open lower bound, t - δ < t_1", "EarliestWitness",
-     LEGACY_TCYC, LEGACY_TCYC.replace("(t - δ) (min (t - 1) vis_t) (t - δ)",
-                                      "(t - δ + 1) (min (t - 1) vis_t) (t - δ + 1)"),
-     ["EarliestWitness.legacy_tcyc_earliest_witness"],
-     "EarliestWitness.legacy_tcyc_earliest_witness"),
     ("contract: a hop's answer need not be the earliest", "EarliestWitness",
      "  | some y => y ∈ L ∧ b ≤ y ∧ y ≤ hi ∧ ∀ x ∈ L, b ≤ x → x ≤ hi → y ≤ x",
      "  | some y => y ∈ L ∧ b ≤ y ∧ y ≤ hi",
      ["EarliestWitness.greedy_sound", "EarliestWitness.greedy_complete",
       "EarliestWitness.earliestIn_spec", "EarliestWitness.IsEarliest.unique"],
      "EarliestWitness.greedy_complete"),
-    # LatestWitness: tchain's mirror, R4 and Q5
+    # LatestWitness: tchain's mirror, R4 and the strict order
     ("R4 mirror: the cap drops to y - 1 under ≤", "LatestWitness",
      MIRROR, MIRROR.replace("(o.prev y)", "(y - 1)"),
      ["LatestWitness.latestGreedy_sound", "LatestWitness.latestGreedy_complete",
-      "LatestWitness.example@222"],
+      "LatestWitness.example@208"],
      "LatestWitness.latestGreedy_complete"),
-    ("Q5 mirror: the cap stays at y under <", "LatestWitness",
+    ("strict order mirror: the cap stays at y under <", "LatestWitness",
      MIRROR, MIRROR.replace("(o.prev y)", "y"),
      ["LatestWitness.latestGreedy_sound", "LatestWitness.latestGreedy_complete"],
      "LatestWitness.latestGreedy_sound"),
@@ -101,10 +89,6 @@ MUTANTS = [  # (name, module, old, new, where, claim)
      CLEAN_TCHAIN, CLEAN_TCHAIN.replace("(t - δ + 1) t t", "(t - δ + 1) t (t - 1)"),
      ["LatestWitness.clean_tchain_latest_witness"],
      "LatestWitness.clean_tchain_latest_witness"),
-    ("Q5 mirror: hop 1's cap min(t, vis_t)", "LatestWitness",
-     LEGACY_TCHAIN, LEGACY_TCHAIN.replace("(min (t - 1) vis_t)", "(min t vis_t)"),
-     ["LatestWitness.legacy_tchain_latest_witness"],
-     "LatestWitness.legacy_tchain_latest_witness"),
     ("R4 mirror: a closed lower bound t - δ", "LatestWitness",
      CLEAN_TCHAIN, CLEAN_TCHAIN.replace("(t - δ + 1) t t", "(t - δ) t t"),
      ["LatestWitness.clean_tchain_latest_witness"],
@@ -122,13 +106,12 @@ MUTANTS = [  # (name, module, old, new, where, claim)
     # OrderTest: sg_ord
     ("sg_ord: the test compares max(e3) R min(e2)", "OrderTest",
      "  | some a, some c => decide (o.rel a c)", "  | some a, some c => decide (o.rel c a)",
-     ["OrderTest.order_test", "OrderTest.example@75"],
+     ["OrderTest.order_test", "OrderTest.example@66"],
      "OrderTest.order_test"),
     ("sg_ord: y → w probed for its earliest edge, not its latest", "OrderTest",
      "(hA : IsEarliest A lo hi ea) (hB : IsLatest B lo hi la)",
      "(hA : IsEarliest A lo hi ea) (hB : IsEarliest B lo hi la)",
-     ["OrderTest.order_test", "OrderTest.clean_sg_ord_order_test",
-      "OrderTest.legacy_sg_ord_order_test"],
+     ["OrderTest.order_test", "OrderTest.clean_sg_ord_order_test"],
      "OrderTest.order_test"),
     ("sg_ord: a missing witness keeps y (the cold run of verify-algorithms)", "OrderTest",
      "  | _, _ => false", "  | _, _ => true",
@@ -166,11 +149,6 @@ MUTANTS = [  # (name, module, old, new, where, claim)
      "gsRow (countDistinct (fun s => !(s == w))", "gsRow (countDistinct (fun _ => true)",
      ["Gs.clean_gs_row"],
      "Gs.clean_gs_row"),
-    ("legacy gs: A's order test ts ≤ t", "Gs",
-     "(Lin.filter (inRange (t - δ + 1) (min (t - 1) vis_t) me))",
-     "(Lin.filter (inRange (t - δ + 1) (min t vis_t) me))",
-     ["Gs.legacy_gs_row"],
-     "Gs.legacy_gs_row"),
     # Sweep: the sweep lowering
     ("sweep: evicts ts ≤ lower(t_j), one too many", "Sweep",
      "if _h : s.lo < s.hi ∧ c.ts s.lo < lts then", "if _h : s.lo < s.hi ∧ c.ts s.lo ≤ lts then",

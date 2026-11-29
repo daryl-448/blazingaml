@@ -161,7 +161,7 @@ TEST_CASE("lower: visibility timestamp and indexed vars are accepted") {
 }
 
 TEST_CASE("lower: the depth limit is 16 binding levels (E301)") {
-  const std::string path = src("patterns/tcyc.yaml");
+  const std::string path = src("patterns/clean/clean_tcyc.yaml");
   const std::string text = ir::read_text_file(path);
   CHECK(ir::compile_text(text, path, {{"K_MAX", 18}}).plan.depth == 16);
   try {
@@ -243,16 +243,16 @@ TEST_CASE("lower: order constraints, lowered through earliest and latest witness
         CHECK(holds(o.keep, ea, eb) == want);
       }
     }
-  // sg_ordered: skip_if e2.t >= e3.t keeps y when min(e2) < max(e3).
-  const ir::Pattern so = ir::compile_file(src("patterns/sg_ordered.yaml"));
+  // clean_sg_ord: skip_if e2.t > e3.t keeps y when min(e2) <= max(e3) (SPEC v3 R6).
+  const ir::Pattern so = ir::compile_file(src("patterns/clean/clean_sg_ord.yaml"));
   const ir::Stage& mid = so.levels.at(1).checks.at(0);
   REQUIRE(mid.order);
-  CHECK(mid.order->skip == ir::Expr::Cmp::ge);
+  CHECK(mid.order->skip == ir::Expr::Cmp::gt);
   CHECK_FALSE(mid.order->a_latest);
   CHECK(mid.order->b_latest);
-  CHECK(mid.order->keep == ir::Expr::Cmp::lt);
-  CHECK(texts(mid.filters) == "Y == W");
-  CHECK(texts(so.levels.at(1).binding->operands[0].hi_incl) == "t - 1");  // sources: e1.t < t
+  CHECK(mid.order->keep == ir::Expr::Cmp::le);
+  CHECK(mid.filters.empty());
+  CHECK(so.levels.at(1).binding->operands[0].hi_incl.empty());  // the visibility caps the sources at t (R3)
   // E205 and E203 around it.
   CHECK(code_of(intersection_with("skip_if", "e2.t >= e3.t and Y == V")) == "E203");
   CHECK(code_of(intersection_with("skip_if", "not e2.t >= e3.t")) == "E203");
@@ -264,7 +264,7 @@ TEST_CASE("lower: order constraints, lowered through earliest and latest witness
 }
 
 TEST_CASE("library: fan, degree, sg and tcyc lower and plan as specified") {
-  const ir::Pattern fan = ir::compile_file(src("patterns/fan_in.yaml"));
+  const ir::Pattern fan = ir::compile_file(src("patterns/clean/clean_fan_in.yaml"));
   CHECK(fan.block == "fan_in");
   CHECK(fan.plan.depth == 0);
   CHECK(fan.plan.split_raw_count);
@@ -275,29 +275,29 @@ TEST_CASE("library: fan, degree, sg and tcyc lower and plan as specified") {
   CHECK(c.operands[0].access == ir::Access::scan_distinct);
   CHECK(texts(c.operands[0].lo_incl) == "t - delta_fan + 1");
   CHECK(c.operands[0].hi_incl.empty());
-  CHECK(texts(c.filters) == "X == V");
+  CHECK(c.filters.empty());  // the index has no self-loops (R1), so X != V
 
-  const ir::Pattern deg = ir::compile_file(src("patterns/deg_out.yaml"));
+  const ir::Pattern deg = ir::compile_file(src("patterns/clean/clean_deg_out.yaml"));
   CHECK(root_check(deg).operands[0].access == ir::Access::scan_edges);
   CHECK(root_check(deg).operands[0].node == "U");
   CHECK(root_check(deg).operands[0].dir == ir::Dir::out);
 
-  const ir::Pattern sg = ir::compile_file(src("patterns/sg_scatter.yaml"));
+  const ir::Pattern sg = ir::compile_file(src("patterns/clean/clean_sg_scatter.yaml"));
   CHECK(sg.block == "sg");
   REQUIRE(sg.levels.size() == 2);
   const ir::Stage& sinks = *sg.levels[1].binding;
   CHECK(sinks.bind_var == "W");
-  CHECK(texts(sinks.filters) == "W in [S, X]");
+  CHECK(texts(sinks.filters) == "W == S");
   const ir::Stage& mid = sg.levels[1].checks.at(0);
   CHECK(mid.op == ir::Op::intersection);
   CHECK_FALSE(mid.binding);
   CHECK_FALSE(mid.materialize);
   CHECK(mid.operands[0].access == ir::Access::intersect);
-  CHECK(texts(mid.operands[1].lo_incl) == "t - delta_sg");
-  CHECK(texts(mid.filters) == "Y == S");
+  CHECK(texts(mid.operands[1].lo_incl) == "t - delta_sg + 1");
+  CHECK(mid.filters.empty());
   CHECK(sg.plan.split_stage == "sinks");
 
-  const ir::Pattern cyc = ir::compile_file(src("patterns/tcyc.yaml"));
+  const ir::Pattern cyc = ir::compile_file(src("patterns/clean/clean_tcyc.yaml"));
   CHECK(cyc.plan.depth == 8);
   CHECK(cyc.plan.work_stage == "hop_1");
   std::vector<std::int64_t> sizes;
@@ -306,13 +306,13 @@ TEST_CASE("library: fan, degree, sg and tcyc lower and plan as specified") {
       if (s.emit) sizes.push_back(s.emit->size.ival);
   CHECK(sizes == std::vector<std::int64_t>{2, 3, 4, 5, 6, 7, 8, 9, 10});
   const ir::Stage& hop8 = *cyc.levels[8].binding;
-  CHECK(texts(hop8.operands[0].lo_incl) == "t - delta_cyc | h7.t + 1");
-  CHECK(texts(hop8.operands[0].hi_incl) == "t - 1");
+  CHECK(texts(hop8.operands[0].lo_incl) == "t - delta_cyc + 1 | h7.t");  // at or after the previous hop (R4)
+  CHECK(hop8.operands[0].hi_incl.empty());
   CHECK(texts(hop8.filters) == "C8 in [U, V, C1, C2, C3, C4, C5, C6, C7]");
   const ir::Stage& close10 = cyc.levels[8].checks.at(0);
   CHECK(close10.probe_node == "U");
   CHECK(close10.operands[0].access == ir::Access::probe);
-  CHECK(texts(close10.operands[0].lo_incl) == "t - delta_cyc | h8.t + 1");
+  CHECK(texts(close10.operands[0].lo_incl) == "t - delta_cyc + 1 | h8.t");
 }
 
 namespace {
@@ -332,14 +332,14 @@ bool sweeps(const std::string& body, const ir::Opts& opts = {}) {
 }  // namespace
 
 TEST_CASE("plan: the sweep lowering's recognition (SPEC v2 §7.1)") {
-  for (const char* f : {"fan_in", "fan_out", "deg_in", "deg_out"}) {
-    const ir::Pattern p = ir::compile_file(src(std::string("patterns/") + f + ".yaml"));
+  for (const char* f : {"clean_fan_in", "clean_fan_out", "clean_deg_in", "clean_deg_out"}) {
+    const ir::Pattern p = ir::compile_file(src(std::string("patterns/clean/") + f + ".yaml"));
     INFO(f);
     CHECK(p.plan.sweep);
     CHECK(p.plan.sweep_stage == root_check(p).id);
   }
-  for (const char* f : {"sg_gather", "sg_scatter", "sg_ordered", "tcyc"})
-    CHECK_FALSE(ir::compile_file(src(std::string("patterns/") + f + ".yaml")).plan.sweep);
+  for (const char* f : {"clean_sg_gather", "clean_sg_scatter", "clean_sg_ord", "clean_tcyc"})
+    CHECK_FALSE(ir::compile_file(src(std::string("patterns/clean/") + f + ".yaml")).plan.sweep);
 
   CHECK(sweeps(count_stage("V.in", "[{skip_if: \"X == V\"}]")));
   CHECK(sweeps(count_stage("U.out", "[{skip_if: \"X == U\"}]", "n - 1")));
@@ -368,7 +368,7 @@ TEST_CASE("plan: blzc --disable names (SPEC v2 §7.2)") {
   CHECK_THROWS_AS(ir::parse_disable("find_start,bogus"), std::invalid_argument);
   CHECK_THROWS_AS(ir::parse_disable("find_start,"), std::invalid_argument);
   // count_only off materializes a check intersection's set.
-  const ir::Pattern sg = ir::compile_file(src("patterns/sg_gather.yaml"), {}, ir::parse_disable("count_only"));
+  const ir::Pattern sg = ir::compile_file(src("patterns/clean/clean_sg_gather.yaml"), {}, ir::parse_disable("count_only"));
   CHECK(sg.levels.at(1).checks.at(0).materialize);
 }
 
@@ -389,7 +389,7 @@ TEST_CASE("lower: family clean and one_instance (SPEC v3 §3.2, R7)") {
       "stages:\n  - id: b\n    op: for_all\n    src: V.in\n    edge: e1\n    dst_var: S\n"
       "  - id: c\n    op: count\n    src: S.in\n    edge: e2\n    output: n\n    emit: {size: n}\n";
   CHECK_FALSE(ir::compile_text(head + bound, "x.yaml").one_instance);
-  // A legacy spec gets the flag too; its dump has no family.
+  // A spec without the family key gets the flag too; its dump has no family.
   const ir::Pattern legacy = compile("stages:\n" + count);
   CHECK(legacy.family == ir::Family::legacy);
   CHECK(legacy.one_instance);

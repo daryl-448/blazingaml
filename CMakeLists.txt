@@ -6,12 +6,13 @@ option(BLZ_NATIVE "Compile with -march=native" ON)
 option(BLZ_SANITIZE "Build with ASan + UBSan" OFF)
 # blz train (SPEC §10). Off only where nothing trains, e.g. the temporary A30 (bench/a30.sh).
 option(BLZ_WITH_XGBOOST "Build blz train against XGBoost (C API)" ON)
-# An E11 ablation variant (SPEC v2 §7.2): blzc --disable <list> for the whole pattern library, in a
-# build directory of its own. Such code is CPU-only, and nothing trains in it.
+# A blzc --disable build (SPEC v2 §7.2; the rel-noopt preset of verify/codegen.sh): blzc --disable
+# <list> for the whole pattern library, in a build directory of its own. Such code is CPU-only, and
+# nothing trains in it.
 set(BLZ_DISABLE_OPTS "" CACHE STRING
     "blzc --disable list (find_start,distinct_first,degree_order,count_only,sweep); empty = fully optimized")
 if(BLZ_DISABLE_OPTS AND (BLZ_ENABLE_CUDA OR BLZ_WITH_XGBOOST))
-  message(FATAL_ERROR "BLZ_DISABLE_OPTS (an E11 variant) needs -DBLZ_ENABLE_CUDA=OFF -DBLZ_WITH_XGBOOST=OFF")
+  message(FATAL_ERROR "BLZ_DISABLE_OPTS (a blzc --disable build) needs -DBLZ_ENABLE_CUDA=OFF -DBLZ_WITH_XGBOOST=OFF")
 endif()
 include(CTest)
 
@@ -74,21 +75,17 @@ target_link_libraries(blz_codegen PUBLIC blz_dsl)
 add_executable(blzc src/apps/blzc.cpp)
 target_link_libraries(blzc PRIVATE blz_codegen CLI11::CLI11)
 
-# The generated pattern library (SPEC §7.1): blzc runs over patterns/*.yaml, then the clean family's
-# patterns/clean/*.yaml (SPEC v3 §3.2), at build time and writes ${build}/generated/. It runs in
-# the source directory with relative spec paths, so the generated text (file names in comments
-# and E402 locations) equals tests/snapshots/. The CUDA files are always generated and compiled
-# only with BLZ_ENABLE_CUDA.
-file(GLOB BLZ_PATTERN_SPECS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/patterns/*.yaml)
+# The generated pattern library (SPEC §7.1): blzc runs over the clean family's patterns/clean/*.yaml
+# (SPEC v3 §3.2) at build time and writes ${build}/generated/. It runs in the source directory with
+# relative spec paths, so the generated text (file names in comments and the registry) equals
+# tests/snapshots/. The CUDA files are always generated and compiled only with BLZ_ENABLE_CUDA.
+file(GLOB BLZ_PATTERN_SPECS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/patterns/clean/*.yaml)
 list(SORT BLZ_PATTERN_SPECS)
-file(GLOB BLZ_CLEAN_SPECS CONFIGURE_DEPENDS ${PROJECT_SOURCE_DIR}/patterns/clean/*.yaml)
-list(SORT BLZ_CLEAN_SPECS)
-list(APPEND BLZ_PATTERN_SPECS ${BLZ_CLEAN_SPECS})
 set(BLZ_GEN_DIR ${PROJECT_BINARY_DIR}/generated)
 # The fusions (SPEC v2 §8 S7, D-46): each group becomes one CUDA kernel, fused_<a>__<b>_cuda.cu.
-# The snapshot test (tests/CMakeLists.txt) generates with the same groups. An E11 variant is
+# The snapshot test (tests/CMakeLists.txt) generates with the same groups. A blzc --disable build is
 # CPU-only (and --disable sweep leaves no member in the sweep shape), so it compiles no fusion.
-set(BLZ_FUSIONS fan_in,deg_in fan_out,deg_out clean_fan_in,clean_deg_in clean_fan_out,clean_deg_out)
+set(BLZ_FUSIONS clean_fan_in,clean_deg_in clean_fan_out,clean_deg_out)
 set(BLZ_FUSE_ARGS)
 set(BLZ_BUILD_FUSE_ARGS)
 set(BLZ_FUSED_FILES)
@@ -154,27 +151,22 @@ add_library(blz_core
   src/runtime/triggers.cpp
   src/runtime/block_sink.cpp
   src/runtime/chunk_driver.cpp
-  src/runtime/registration.cpp
   src/runtime/cpu_backend.cpp
   src/runtime/fuzz_diff.cpp
   src/runtime/metamorphic.cpp
   src/runtime/coverage.cpp
-  src/runtime/vstats.cpp
   src/runtime/clean_vstats.cpp
   src/runtime/fusion.cpp
   src/runtime/widen.cpp
-  src/oracle/oracle.cpp
   src/oracle/clean_oracle.cpp
-  src/oracle/profile_oracle.cpp
   src/ml/metrics.cpp)
-# SPEC v2 §8 S2, SPEC v3 R8: no fused multiply-add in the vertex statistics, so CPU = CUDA = the
-# clean oracle bit for bit.
-set_source_files_properties(src/runtime/vstats.cpp src/runtime/clean_vstats.cpp src/oracle/clean_oracle.cpp
+# SPEC v3 R8: no fused multiply-add in the vertex statistics, so CPU = CUDA = the clean oracle bit
+# for bit.
+set_source_files_properties(src/runtime/clean_vstats.cpp src/oracle/clean_oracle.cpp
   PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 if(BLZ_ENABLE_CUDA)
-  target_sources(blz_core PRIVATE src/runtime/vstats_cuda.cu src/runtime/clean_vstats_cuda.cu)
-  set_source_files_properties(src/runtime/vstats_cuda.cu src/runtime/clean_vstats_cuda.cu PROPERTIES COMPILE_OPTIONS
-    --fmad=false)
+  target_sources(blz_core PRIVATE src/runtime/clean_vstats_cuda.cu)
+  set_source_files_properties(src/runtime/clean_vstats_cuda.cu PROPERTIES COMPILE_OPTIONS --fmad=false)
   target_sources(blz_core PRIVATE src/runtime/cuda_backend.cu)
 else()
   target_sources(blz_core PRIVATE src/runtime/cuda_backend_stub.cpp)

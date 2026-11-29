@@ -91,15 +91,11 @@ class CudaMiner {
   CudaMiner(const CudaMiner&) = delete;
   CudaMiner& operator=(const CudaMiner&) = delete;
 
-  // Mines block b for the triggers [first, last) with every pattern of the block, under stream
-  // visibility, bucketed at `heavy_threshold`, and copies the rows to host_out: (last - first)
-  // rows of block_cols(p) columns, overwritten (p without bins: a count block, SPEC v3 R7). Pinned
-  // host memory makes the copy faster. Throws if no pattern emits into b or the build has no CUDA
-  // launchers.
-  CudaBlockTiming mine(const DeviceGraph& g, Block b, const BlockParams& p, std::uint64_t first,
-                       std::uint64_t last, std::uint32_t heavy_threshold, std::uint32_t* host_out);
-  // The same with the patterns `pats` (a profile's list for the block, SPEC v2 §3.1) under
-  // visibility `vis` (the profile's, SPEC v2 §6.1).
+  // Mines one block for the triggers [first, last) with the patterns `pats` (a profile's list for
+  // the block, SPEC v2 §3.1; their emits are summed) under timestamp visibility (SPEC v3 R3),
+  // bucketed at `heavy_threshold`, and copies the rows to host_out: (last - first) rows of
+  // block_cols(p) columns, overwritten (p without bins: a count block, SPEC v3 R7). Pinned host
+  // memory makes the copy faster. Throws if `pats` is empty or the build has no CUDA launchers.
   //
   // `pack` (SPEC v2 §8 S7) copies the rows as uint8 when every cell is <= 255, else as uint16 when
   // every cell is <= 65535, else as uint32, and widens them on the host: the same rows, fewer bytes
@@ -107,7 +103,7 @@ class CudaMiner {
   // host reads the maximum before any row is copied, so a block that overflows uint8 is packed again
   // as uint16 (or copied as uint32) and never crosses PCIe twice.
   CudaBlockTiming mine(const DeviceGraph& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                       Visibility vis, std::uint64_t first, std::uint64_t last, std::uint32_t heavy_threshold,
+                       std::uint64_t first, std::uint64_t last, std::uint32_t heavy_threshold,
                        std::uint32_t* host_out, bool pack = false);
   // A fusion's blocks at once (SPEC v2 §8 S7): one kernel runs every member of `f` for each trigger
   // in [first, last). params[s] and host_out[s] are slot s's block parameters and rows ((last - first)
@@ -120,7 +116,7 @@ class CudaMiner {
     std::vector<CudaBlockTiming> slots;
   };
   FusedTiming mine_fused(const DeviceGraph& g, const FusionInfo& f, std::span<const BlockParams* const> params,
-                         Visibility vis, std::uint64_t first, std::uint64_t last, std::uint32_t heavy_threshold,
+                         std::uint64_t first, std::uint64_t last, std::uint32_t heavy_threshold,
                          std::span<std::uint32_t* const> host_out, bool pack = false);
   // For tests: uploads `values` as one block's device rows and copies them to host_out as mine()
   // does with `pack`.

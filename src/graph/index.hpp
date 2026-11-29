@@ -9,7 +9,8 @@ namespace blz {
 
 // Whether the index holds self-loops (SPEC v3 R1): `drop` leaves every edge u -> u out of both
 // T-CSRs and both P-CSRs, so no pattern can scan, probe or count one. The edge arrays (and m, the
-// trigger domain) are the stream's either way. Profile::self_loops() chooses it.
+// trigger domain) are the stream's either way. Every backend mines on `drop`; `keep` is the
+// builders' other mode, which T4 checks too (blz index-contracts).
 enum class SelfLoops { keep, drop };
 
 // Builder path selector (SPEC v3 §5.5 H8): `auto_select` runs the parallel bucketed builder once

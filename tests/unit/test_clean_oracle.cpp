@@ -1,6 +1,5 @@
-// The clean oracle (SPEC v3 §3.2, P13 F6, F7): one test per rule R1-R11 on hand-checked graphs, the
-// tie permutation on fuzz graphs, and with every quirk on the legacy oracle's rows and vstats_cpu's
-// bits on fuzz graphs.
+// The clean oracle (SPEC v3 §3.2, P13 F6, F7): one test per rule R1-R11 on hand-checked graphs, each
+// with the quirks of E16 that change it, and the tie permutation on fuzz graphs.
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <array>
@@ -13,12 +12,7 @@
 #include <omp.h>
 
 #include "graph/fuzz_gen.hpp"
-#include "graph/index.hpp"
 #include "oracle/clean_oracle.hpp"
-#include "oracle/oracle.hpp"
-#include "oracle/profile_oracle.hpp"
-#include "runtime/profile.hpp"
-#include "runtime/vstats.hpp"
 
 using namespace blz;
 
@@ -557,94 +551,4 @@ TEST_CASE("parse_quirks: ledger ids, all, or nothing") {
     INFO(bad);
     CHECK_THROWS_AS(parse_quirks(bad), std::invalid_argument);
   }
-}
-
-// F6: with every quirk on, the clean oracle is the legacy oracle at stream visibility, every block,
-// histogram bins; a trigger range, a sample of eids and sg's gather role alone.
-TEST_CASE("clean oracle, every quirk on: the legacy oracle's rows on fuzz graphs") {
-  const Quirks all = parse_quirks("all");
-  const OneThread one;
-  int stopped = 0, completed = 0;
-  for (std::uint64_t seed = 0; seed < 300; ++seed) {
-    const FuzzGraph fg = fuzz_graph(seed);
-    const EdgeStream s{fg.src, fg.dst, fg.ts, fg.n};
-    const std::uint64_t m = fg.src.size(), nb = kFuzzBins.size();
-    const CleanOracle clean(s, {}, all);
-    const Oracle legacy(s);
-    BlockParams p{fg.window, kFuzzBins};
-    p.work_limit = 2'000;
-    std::vector<std::uint32_t> sample;
-    for (std::uint32_t e = 0; e < m; e += 3) sample.push_back(e);
-    for (Block b : kAllBlocks) {
-      INFO("seed " << seed << " " << block_name(b));
-      const auto range = [&](const auto& o) {
-        return outcome([&] {
-          Row out(m * nb, 0);
-          o.mine(b, p, 10, 0, m, out.data());
-          return out;
-        });
-      };
-      const Outcome want = range(legacy);
-      CHECK(range(clean) == want);
-      if (want.aborted != UINT64_MAX) {
-        ++stopped;
-        continue;
-      }
-      completed += b == Block::lcyc;
-      Row got(sample.size() * nb, 0);
-      clean.mine(b, p, 10, sample, got.data());
-      for (std::size_t r = 0; r < sample.size(); ++r)
-        CHECK(std::equal(got.begin() + r * nb, got.begin() + (r + 1) * nb, want.rows.begin() + sample[r] * nb));
-    }
-    Row want(m * nb, 0), got(m * nb, 0);
-    legacy.mine_sg_gather(p, 0, m, want.data());
-    clean.mine_sg_gather(p, 0, m, got.data());
-    INFO("seed " << seed << " sg gather");
-    CHECK(got == want);
-  }
-  CHECK(stopped > 50);  // lcyc hits the work limit on some graphs and not on others
-  CHECK(completed > 150);
-}
-
-// F6: with every quirk on, the clean oracle's vertex statistics are vstats_cpu's on an index that
-// keeps self-loops, bit for bit.
-TEST_CASE("clean oracle, every quirk on: vstats_cpu's rows bit for bit on fuzz graphs") {
-  const Quirks all = parse_quirks("all");
-  const OneThread one;
-  for (std::uint64_t seed = 0; seed < 300; ++seed) {
-    const FuzzGraph fg = fuzz_graph(seed);
-    const std::uint64_t m = fg.src.size();
-    const std::vector<double> amount = fuzz_amounts(seed, m);
-    const GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n);
-    TriggerSel sel;
-    sel.last = m;
-    std::vector<double> want(m * kVstatsCols), got(m * kVstatsCols);
-    vstats_cpu(idx.view(), amount, {fg.window}, sel, want.data());
-    CleanOracle({fg.src, fg.dst, fg.ts, fg.n}, amount, all).vstats(fg.window, 0, m, got.data());
-    INFO("seed " << seed);
-    CHECK(same_bits(got, want));
-  }
-}
-
-// The reference of a profile (blz mine --backend oracle, fuzz-diff, metamorphic, coverage): the clean
-// oracle for a clean profile, with E16's quirks; the legacy oracle, at the profile's visibility, for
-// a legacy one.
-TEST_CASE("ProfileOracle: the clean oracle for a clean profile, with its quirks; the legacy oracle otherwise") {
-  const Graph g{{0, 1, 0}, {2, 1, 1}, {2, 1, 1}};
-  const std::string dir = std::string(BLZ_SOURCE_DIR) + "/configs/profiles/";
-  const Profile clean = load_profile(dir + "clean_default.yaml");
-  const auto deg_in = [&](Quirks q) {
-    Row r(g.m(), 0);
-    ProfileOracle(g.view(), clean, q).mine(Block::deg_in, clean.find(Block::deg_in)->params, 0, g.m(), r.data());
-    return r;
-  };
-  CHECK(deg_in({}) == Row{1, 3, 3});                  // R3: each tie sees the other
-  CHECK(deg_in(parse_quirks("Q4")) == Row{1, 2, 3});  // Q4: eid order inside the timestamp
-  const Profile legacy = load_profile(dir + "v1_default.yaml");
-  const BlockParams& p = legacy.find(Block::deg_in)->params;
-  Row want(g.m() * block_cols(p), 0), got(want.size(), 0);
-  Oracle(g.view(), legacy.visibility).mine(Block::deg_in, p, legacy.k_max, 0, g.m(), want.data());
-  ProfileOracle(g.view(), legacy).mine(Block::deg_in, p, 0, g.m(), got.data());
-  CHECK(got == want);
-  CHECK_THROWS_AS(ProfileOracle(g.view(), legacy, parse_quirks("Q4")), std::invalid_argument);
 }

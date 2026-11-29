@@ -40,10 +40,10 @@ TEST_CASE("codegen: visibility is a runtime parameter; a spec's visibility: key 
   }
   CHECK(none[0].text.find("const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;") != std::string::npos);
   CHECK(none[0].text.find("const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;") != std::string::npos);
-  // The pin goes to the registry, which E403 checks against the profile (test_profile.cpp).
+  // The pin goes to the registry, and from there to the manifest's visibility_pin.
   const ir::Pattern ts = ir::compile_text(with("visibility: timestamp\n"), "a.yaml");
   const std::string reg = codegen::emit_registry({ts}, {"a"}).text;
-  CHECK(reg.find("\"timestamp\", \"a.yaml:5:13\"") != std::string::npos);
+  CHECK(reg.find("\"timestamp\", \"delta_fan\"") != std::string::npos);
 }
 
 TEST_CASE("codegen: two specs defining one pattern name are E102") {

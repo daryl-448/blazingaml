@@ -7,7 +7,6 @@
 #include <stdexcept>
 
 #include "blz/slab_scc.hpp"
-#include "runtime/registration.hpp"
 
 namespace blz {
 
@@ -32,35 +31,10 @@ Schedule parse_schedule(const std::string& s) {
   throw std::runtime_error("--schedule must be dynamic or sorted, got '" + s + "'");
 }
 
-std::vector<const PatternInfo*> patterns_for(Block b) {
-  std::vector<const PatternInfo*> out;
-  for (const PatternInfo& p : registered_patterns())
-    if (block_name(b) == p.block && !is_clean(p)) out.push_back(&p);
-  return out;
-}
-
-void check_backend_config(const FeatureConfig& cfg, const std::string& config_name) {
-  // A v1 config covers the v1 blocks with the legacy patterns. A pattern of a v2 block
-  // (sg_ordered, SPEC v2 §6.3) or a clean one (SPEC v3 §3.2) runs only from a profile that lists
-  // it, so a v1 config that leaves it out is not E402.
-  std::vector<PatternRef> refs;
-  for (const PatternInfo& p : registered_patterns())
-    if (const auto b = parse_block(p.block); !is_clean(p) && (!b || is_v1_block(*b)))
-      refs.push_back({p.name, p.block, p.block_loc});
-  check_registration(refs, cfg, config_name);
-  for (const PatternInfo& p : registered_patterns())
-    if (const auto b = parse_block(p.block); is_clean(p) || (b && !is_v1_block(*b))) continue;  // not run by a v1 config
-    else if (const ConstInfo* k = find_const(p, "K_MAX"); k && k->value != cfg.k_max)
-      throw std::runtime_error(std::string(p.file) + ": pattern '" + p.name + "' was compiled with K_MAX = " +
-                               std::to_string(k->value) + ", but " + config_name + " has k_max: " +
-                               std::to_string(cfg.k_max));
-}
-
 int compiled_k_max() {
   int k = -1;
   for (const PatternInfo& p : registered_patterns())
-    if (is_clean(p)) continue;  // the legacy patterns' cap (blz fuzz --lcyc)
-    else if (const ConstInfo* c = find_const(p, "K_MAX")) {
+    if (const ConstInfo* c = find_const(p, "K_MAX")) {
       if (k >= 0 && k != c->value) throw std::runtime_error("patterns were compiled with different K_MAX values");
       k = int(c->value);
     }
@@ -69,7 +43,7 @@ int compiled_k_max() {
 }
 
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                        Visibility vis, const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
+                        const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
                         SlabSccCache* slab_cache, bool zeroed_out) {
   if (pats.empty()) throw std::runtime_error("mine_cpu: no pattern to run");
   if (sel.first > sel.last || sel.last > g.m) throw std::invalid_argument("mine_cpu: bad trigger range");
@@ -78,7 +52,7 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   SlabSccStats slab_stats;
   SgFilterStats sg_stats;
   SweepStats sweep_stats;
-  const Params params{p.window, vis == Visibility::timestamp, p.work_limit, p.slab_scc, slab_cache, &slab_stats,
+  const Params params{p.window, true, p.work_limit, p.slab_scc, slab_cache, &slab_stats,
                       p.sg_filter, &sg_stats, &sweep_stats};
   BlockOut bo{out, sel.first, p.bins.data(), block_cols(p), p.bins.empty(), 0,
               sel.sampled ? sel.eids.data() : nullptr, sel.sampled ? sel.eids.size() : 0, sel.last};
@@ -133,18 +107,6 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   timing.sweep_tie_skipped = sweep_stats.tie_skipped;
   timing.sweep_range_rank_rows = sweep_stats.range_rank_rows;
   return timing;
-}
-
-CpuBlockTiming mine_cpu(const GraphView& g, Block b, const BlockParams& p, std::uint64_t first,
-                        std::uint64_t last, Schedule schedule, std::uint32_t* out) {
-  const auto pats = patterns_for(b);
-  if (pats.empty()) throw std::runtime_error("no registered pattern emits into block " + std::string(block_name(b)));
-  if (first > last || last > g.m) throw std::invalid_argument("mine_cpu: bad trigger range");
-  TriggerSel sel;
-  sel.spec = "range";
-  sel.first = first;
-  sel.last = last;
-  return mine_cpu(g, pats, p, Visibility::stream, sel, schedule, out);
 }
 
 }  // namespace blz

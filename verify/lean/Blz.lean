@@ -18,7 +18,7 @@ to the C++ it justifies and every contract to the executable check that verifies
 code. `verify/algorithms.sh` builds this library from scratch and fails if any theorem depends on
 `sorryAx`; `--mutants` runs the proof mutants.
 
-- `Hops`: hop lists, the window and the two orders (R4 ≤, legacy Q5 <).
+- `Hops`: hop lists, the window and the two orders (R4's ≤, and a strict <).
 - `EarliestWitness`: tcyc's one greedy binding per hop finds a witness iff one exists.
 - `LatestWitness`: the mirror, tchain's backward search with pair_latest.
 - `OrderTest`: sg_ord compares one earliest with one latest witness (R6b).

@@ -56,13 +56,13 @@ ChunkDriver::ChunkDriver(const EdgeStream& s, std::span<const double> amount, co
   gpu_ = be == Backend::cuda;
   if (o.chunk_rows == 0) throw std::invalid_argument("--chunk-rows must be > 0");
   if ((o.fuse || o.pack) && be != Backend::cuda) throw std::runtime_error("--fuse and --pack are for the cuda backend");
-  if (!quirk_ids(o.quirks).empty() && (be != Backend::oracle || prof.family != Family::clean))
-    throw std::runtime_error("--quirks is for the oracle backend and a clean profile (SPEC v3 §3.6)");
+  if (!quirk_ids(o.quirks).empty() && be != Backend::oracle)
+    throw std::runtime_error("--quirks is for the oracle backend (SPEC v3 §3.6)");
   if (gpu_ && !cuda_built()) cuda_device();  // throws: no CUDA backend in this build
-  check_profile_backend(prof, be);           // E404 (v1 configs: E402, K_MAX)
+  check_profile_backend(prof, be);           // E404
   const auto t0 = Clock::now();
-  if (be == Backend::oracle) oracle_.emplace(s, prof, o.quirks, amount);
-  else index_.emplace(s.src, s.dst, s.ts, s.n, prof.self_loops());
+  if (be == Backend::oracle) oracle_.emplace(s, amount, o.quirks);
+  else index_.emplace(s.src, s.dst, s.ts, s.n, SelfLoops::drop);
   build_s_ = since(t0);
   if (gpu_) {
     dev_.emplace(index_->view());
@@ -97,17 +97,17 @@ std::uint64_t ChunkDriver::mine_part(const ProfileBlock& pb, BlockRun& r, const 
   const BlockParams& p = r.params;
   switch (o_.backend) {
     case Backend::oracle:
-      return part.sampled ? oracle_->mine(pb.block, p, part.eids, out)
-                          : oracle_->mine(pb.block, p, part.first, part.last, out);
+      return part.sampled ? oracle_->mine(pb.block, p, prof_.k_max, part.eids, out)
+                          : oracle_->mine(pb.block, p, prof_.k_max, part.first, part.last, out);
     case Backend::cpu: {
       const CpuBlockTiming tm =
-          mine_cpu(index_->view(), pb.patterns, p, prof_.visibility, part, o_.schedule, out, slab_cache, true);
+          mine_cpu(index_->view(), pb.patterns, p, part, o_.schedule, out, slab_cache, true);
       add(r.cpu, tm);
       return tm.saturated;
     }
     case Backend::cuda: {
-      const CudaBlockTiming tm = miner_->mine(*dev_, pb.patterns, p, prof_.visibility, part.first, part.last,
-                                              o_.heavy_threshold, out, o_.pack);
+      const CudaBlockTiming tm =
+          miner_->mine(*dev_, pb.patterns, p, part.first, part.last, o_.heavy_threshold, out, o_.pack);
       add(r.cuda, tm);
       return tm.saturated;
     }
@@ -183,8 +183,8 @@ std::vector<BlockRun> ChunkDriver::run_fused(const CudaUnit& unit, const Trigger
     const std::uint64_t b = a + std::min(o_.chunk_rows, rows - a);
     for (std::size_t sl = 0; sl < nslots; ++sl) outs[sl] = rows_buffer(sl, (b - a) * block_cols(runs[sl].params));
     const auto t0 = Clock::now();
-    const CudaMiner::FusedTiming ftm = miner_->mine_fused(*dev_, *unit.fusion, params, prof_.visibility, sel.first + a,
-                                                          sel.first + b, o_.heavy_threshold, outs, o_.pack);
+    const CudaMiner::FusedTiming ftm =
+        miner_->mine_fused(*dev_, *unit.fusion, params, sel.first + a, sel.first + b, o_.heavy_threshold, outs, o_.pack);
     const double mine_s = since(t0);
     for (std::size_t sl = 0; sl < nslots; ++sl) {
       BlockRun& r = runs[sl];
@@ -227,7 +227,8 @@ BlockRun ChunkDriver::run_vstats(const TriggerSel& sel, BlockSink& sink) {
     vstats_.resize((b - a) * kVstatsCols);
     t0 = Clock::now();
     if (vs) vs->rows(part, vstats_.data());
-    else oracle_->vstats(window, part, vstats_.data());
+    else if (part.sampled) oracle_->vstats(window, part.eids, vstats_.data());
+    else oracle_->vstats(window, part.first, part.last, vstats_.data());
     r.mine_seconds += since(t0);
     t0 = Clock::now();
     stream->put(std::span<const double>(vstats_));
@@ -248,11 +249,10 @@ std::vector<BlockRun> ChunkDriver::run(std::span<const ProfileBlock* const> bloc
                              "uses cpu); the CUDA kernels take an eid range");
   if (vstats && !prof_.vstats) throw std::runtime_error("vstats: " + prof_.file + " has no vstats (SPEC v3 R8)");
   std::vector<CudaUnit> units = cuda_units(blocks, o_.fuse && o_.backend == Backend::cuda);
-  // R11: a clean run that reaches the work limit aborts with no rows. lcyc is the one block that
-  // counts work, so it runs first: an abort comes before any other block is mined.
-  if (prof_.family == Family::clean)
-    std::stable_partition(units.begin(), units.end(),
-                          [](const CudaUnit& u) { return u.blocks.front()->block == Block::lcyc; });
+  // R11: a run that reaches the work limit aborts with no rows. lcyc is the one block that counts
+  // work, so it runs first: an abort comes before any other block is mined.
+  std::stable_partition(units.begin(), units.end(),
+                        [](const CudaUnit& u) { return u.blocks.front()->block == Block::lcyc; });
   std::vector<BlockRun> out;
   const auto done = [&](BlockRun r) {
     if (on_block) on_block(r);

@@ -65,7 +65,7 @@ CleanOracle::CleanOracle(const EdgeStream& s, std::span<const double> amount, Qu
   }
 }
 
-// R2: W_P(e) = (t - delta_P, t]. Q3: the legacy closed bound [t - delta, t] for its closed blocks.
+// R2: W_P(e) = (t - delta_P, t]. Q3: V2's closed bound [t - delta, t] for its closed blocks.
 // Q1: sg and sg_ord keep self-loops.
 CleanOracle::Trigger CleanOracle::pattern_trigger(Block b, const BlockParams& p, std::uint32_t e) const {
   return {e,

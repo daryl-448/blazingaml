@@ -114,18 +114,18 @@ TEST_CASE("expand_spec: const override and emit_yaml round trip") {
   CHECK(same_tree(a, b));
 }
 
-TEST_CASE("tcyc.yaml expanded with K_MAX = 5 equals the fixture (SPEC §13.4)") {
-  const std::string path = src("patterns/tcyc.yaml");
+TEST_CASE("clean_tcyc.yaml expanded with K_MAX = 5 equals the fixture (SPEC §13.4)") {
+  const std::string path = src("patterns/clean/clean_tcyc.yaml");
   const YNode got = blz::ir::expand_text(blz::ir::read_text_file(path), path, {{"K_MAX", 5}});
-  const std::string fix = src("tests/specs/expanded/tcyc_k5.yaml");
+  const std::string fix = src("tests/specs/expanded/clean_tcyc_k5.yaml");
   const YNode want = load_yaml(blz::ir::read_text_file(fix), fix);
   CHECK(same_tree(got, want));
   // And the emitted text parses back to the same tree.
   CHECK(same_tree(load_yaml(emit_yaml(got), "e.yaml"), want));
 }
 
-TEST_CASE("tcyc.yaml at the default K_MAX = 10") {
-  const std::string path = src("patterns/tcyc.yaml");
+TEST_CASE("clean_tcyc.yaml at the default K_MAX = 10") {
+  const std::string path = src("patterns/clean/clean_tcyc.yaml");
   const YNode got = blz::ir::expand_text(blz::ir::read_text_file(path), path);
   const auto v = ids(got);
   REQUIRE(v.size() == 17);  // close_2, hop_1, close_3, then (hop_k, close_k+2) for k = 2..8

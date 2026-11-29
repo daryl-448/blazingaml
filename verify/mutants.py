@@ -49,8 +49,7 @@ SRC = os.path.join(WORK, "src")
 LOGS = os.path.join(WORK, "logs")
 NVCC = "/opt/cuda/bin/nvcc"
 DEPS = ("catch2", "nlohmann_json", "cli11", "yaml-cpp", "rapidcheck")
-PROFILES = ("configs/profiles/clean_all.yaml", "tests/profiles/l2_legacy_stream.yaml",
-            "tests/profiles/l2_legacy_tsvis.yaml")
+PROFILE = "configs/profiles/clean_all.yaml"  # L2's profile: every clean pattern, vstats and fusion
 CHECK_TIMEOUT = 3600  # s; a check that hangs is an error (BAD), not a catch
 
 # L2's bounds, read from verify/codegen.sh so the two never disagree: A, B, T4, DEV, LIMIT_GPU, SMOKE.
@@ -63,7 +62,7 @@ class Check:
     name: str
     layer: str           # T4: blz index-contracts; L2: blz fuzz-diff --bound; L3: the [l3] properties
     args: tuple = ()     # blz's arguments; L3 has none
-    per_profile: bool = False  # run once per L2 profile, with --profile
+    profiled: bool = False  # run with --profile PROFILE
 
 
 def fd(bound, *extra):
@@ -72,9 +71,9 @@ def fd(bound, *extra):
 
 LIMIT1 = ("--batch-edges", "1", "--work-limit", "1")
 # Through the chunk driver (SPEC v3 H7, D-83): chunks of 1, 2 and 3 triggers; on the GPU as codegen.sh
-# --smoke runs it: H = 2, small unions, clean_all (every clean block, vstats and fusion).
+# --smoke runs it: H = 2, small unions.
 CHUNKS = ("--chunk-rows", "1,2,3")
-CHUNKS_GPU = (*CHUNKS, "--heavy", "2", "--batch-edges", "256", "--profile", os.path.join(SRC, PROFILES[0]))
+CHUNKS_GPU = (*CHUNKS, "--heavy", "2", "--batch-edges", "256", "--profile", os.path.join(SRC, PROFILE))
 LADDERS = {  # cheapest first; the smoke rungs take about a second each, L3 a few
     "cpu": [
         Check("t4-smoke", "T4", ("index-contracts", "--bound", BOUND["SMOKE"])),
@@ -121,11 +120,11 @@ MUTANTS = [
            "if (b == a || std::int64_t(run_ts[b - 1]) < lo_ts) return kNoTs;",
            "if (b == a || std::int64_t(run_ts[b - 1]) <= lo_ts) return kNoTs;",
            "cpu", "t4-smoke", "pair_latest drops a latest entry whose ts equals lo", "L2 M1"),
-    Mutant("order_keep_le", "src/codegen/cpu_emitter.cpp",
+    Mutant("order_keep_lt", "src/codegen/cpu_emitter.cpp",
            "keep = dsl::cmp_text(r.keep);",
-           "keep = dsl::cmp_text(r.keep == dsl::Expr::Cmp::lt ? dsl::Expr::Cmp::le : r.keep);",
-           "cpu", "l2-smoke-cpu", "the emitter writes sg_ord's order keep `<` as `<=` (legacy only; clean is `<=`)",
-           "L2 M2"),
+           "keep = dsl::cmp_text(r.keep == dsl::Expr::Cmp::le ? dsl::Expr::Cmp::lt : r.keep);",
+           "cpu", "l2-smoke-cpu", "the emitter writes clean sg_ord's order keep `<=` as `<` (R6b)",
+           "L2 M2, retargeted from legacy's `<` at D-108"),
     Mutant("sweep_evict_le", "include/blz/sweep.hpp",
            "for (; lo < hi && std::int64_t(l.ts[lo]) < lo_ts; ++lo)",
            "for (; lo < hi && std::int64_t(l.ts[lo]) <= lo_ts; ++lo)",
@@ -385,19 +384,17 @@ def run_check(check, build, log, report):
                 return res
         return res
     exe = os.path.join(build.dir, "blz")
-    for prof in (PROFILES if check.per_profile else (None,)):
-        args = [exe, *check.args] + (["--profile", os.path.join(SRC, prof)] if prof else [])
-        if os.path.exists(report):
-            os.remove(report)
-        rc, dt, out = sh(args + ["--report", report, "--name", "x"], log, timeout=CHECK_TIMEOUT)
-        res["seconds"] += dt
-        if rc != 0:
-            part = os.path.basename(prof)[:-5] if prof else check.args[0]
-            cx = blz_counterexample(report) if rc == 2 else None
-            if cx is None:  # blz exits 2 on a mismatch, with its counterexample in the report
-                return {**res, "error": f"{part}: exit {rc} without a mismatch in the report: {tail(out)}"}
-            res.update(caught=True, rc=rc, part=part, counterexample=cx)
-            return res
+    args = [exe, *check.args] + (["--profile", os.path.join(SRC, PROFILE)] if check.profiled else [])
+    if os.path.exists(report):
+        os.remove(report)
+    rc, dt, out = sh(args + ["--report", report, "--name", "x"], log, timeout=CHECK_TIMEOUT)
+    res["seconds"] += dt
+    if rc != 0:
+        part = os.path.basename(PROFILE)[:-5] if check.profiled else check.args[0]
+        cx = blz_counterexample(report) if rc == 2 else None
+        if cx is None:  # blz exits 2 on a mismatch, with its counterexample in the report
+            return {**res, "error": f"{part}: exit {rc} without a mismatch in the report: {tail(out)}"}
+        res.update(caught=True, rc=rc, part=part, counterexample=cx)
     return res
 
 
@@ -509,7 +506,7 @@ def main():
     t_run = time.monotonic()
     out = {"rev": rev, "started": time.strftime("%Y-%m-%d %H:%M:%S %z"), "bounds": BOUND,
            "load_start": load(), "foreign_load_start": foreign_load(),
-           "ladders": {k: [{"check": c.name, "layer": c.layer, "args": list(c.args), "per_profile": c.per_profile}
+           "ladders": {k: [{"check": c.name, "layer": c.layer, "args": list(c.args), "profiled": c.profiled}
                            for c in v] for k, v in LADDERS.items()},
            "baseline": {}, "mutants": {}}
     report_tmp = os.path.join(WORK, "check.json")

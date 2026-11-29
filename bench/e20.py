@@ -226,7 +226,7 @@ def l3_rows(step, log, build):
         tags = [l.strip() for l in extra.splitlines() if l.strip() and not l.strip().startswith("hits:")]
         key = name.split()[1].rstrip(":")
         out.append({"layer": "L3", "target": L3_TARGET.get(key, "T1"), "build": build, "check": step,
-                    "profile": "clean_all, l2_legacy_stream, l2_legacy_tsvis", "covers": name[3:],
+                    "profile": "clean_all", "covers": name[3:],
                     "bound": "fresh seeds, 10x the cases" if step == "l3_random" else "the fixed seeds",
                     "seed": seed, "n_cases": int(cases), "cases": f"{int(cases):,} cases",
                     "seconds": float(secs.group(1)) if secs else None,

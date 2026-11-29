@@ -14,7 +14,6 @@
 
 #include "blz/cuda_kernels.cuh"
 #include "blz/registry.hpp"
-#include "runtime/cpu_backend.hpp"
 #include "runtime/widen.hpp"
 
 namespace blz {
@@ -344,15 +343,8 @@ struct CudaMiner::Impl {
 CudaMiner::CudaMiner() : impl_(std::make_unique<Impl>()) {}
 CudaMiner::~CudaMiner() = default;
 
-CudaBlockTiming CudaMiner::mine(const DeviceGraph& g, Block b, const BlockParams& p, std::uint64_t first,
-                                std::uint64_t last, std::uint32_t heavy_threshold, std::uint32_t* host_out) {
-  const auto pats = patterns_for(b);
-  if (pats.empty()) throw std::runtime_error("no registered pattern emits into block " + std::string(block_name(b)));
-  return mine(g, pats, p, Visibility::stream, first, last, heavy_threshold, host_out);
-}
-
 CudaBlockTiming CudaMiner::mine(const DeviceGraph& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
-                                Visibility vis, std::uint64_t first, std::uint64_t last, std::uint32_t heavy_threshold,
+                                std::uint64_t first, std::uint64_t last, std::uint32_t heavy_threshold,
                                 std::uint32_t* host_out, bool pack) {
   const auto t0 = Clock::now();
   Impl& s = *impl_;
@@ -377,7 +369,7 @@ CudaBlockTiming CudaMiner::mine(const DeviceGraph& g, std::span<const PatternInf
   const std::size_t temp_bytes = s.partition_temp(count);
 
   const cudaStream_t st = s.stream;
-  const Params params{p.window, vis == Visibility::timestamp, p.work_limit};
+  const Params params{p.window, true, p.work_limit};
   if (!p.bins.empty())
     BLZ_CUDA(cudaMemcpyAsync(s.bins.ptr, p.bins.data(), nbins * sizeof(std::uint32_t), cudaMemcpyHostToDevice, st));
   BLZ_CUDA(cudaEventRecord(s.ev[Impl::kStart], st));
@@ -448,8 +440,8 @@ CudaBlockTiming CudaMiner::mine(const DeviceGraph& g, std::span<const PatternInf
 }
 
 CudaMiner::FusedTiming CudaMiner::mine_fused(const DeviceGraph& g, const FusionInfo& f,
-                                             std::span<const BlockParams* const> params, Visibility vis,
-                                             std::uint64_t first, std::uint64_t last, std::uint32_t heavy_threshold,
+                                             std::span<const BlockParams* const> params, std::uint64_t first,
+                                             std::uint64_t last, std::uint32_t heavy_threshold,
                                              std::span<std::uint32_t* const> host_out, bool pack) {
   const auto t0 = Clock::now();
   Impl& s = *impl_;
@@ -493,7 +485,7 @@ CudaMiner::FusedTiming CudaMiner::mine_fused(const DeviceGraph& g, const FusionI
   FusedParams fp;
   for (std::size_t k = 0; k < f.members.size(); ++k) {
     const BlockParams& bp = *params[f.slots[k]];
-    fp.member[k] = Params{bp.window, vis == Visibility::timestamp, bp.work_limit};
+    fp.member[k] = Params{bp.window, true, bp.work_limit};
   }
   if (!all_bins.empty())
     BLZ_CUDA(cudaMemcpyAsync(s.bins.ptr, all_bins.data(), all_bins.size() * sizeof(std::uint32_t), cudaMemcpyHostToDevice,

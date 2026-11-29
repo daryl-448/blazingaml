@@ -13,7 +13,7 @@
 
 #include "graph/fuzz_gen.hpp"
 #include "graph/index.hpp"
-#include "oracle/profile_oracle.hpp"
+#include "oracle/clean_oracle.hpp"
 #include "runtime/clean_vstats.hpp"
 #include "runtime/cpu_backend.hpp"
 #include "runtime/cuda_backend.hpp"
@@ -57,11 +57,11 @@ struct Mined {
 Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t window, const BlockBins& bins,
                std::uint64_t work_limit, std::span<const std::uint32_t> runs, CudaMiner* miner) {
   const std::uint64_t m = g.m();
-  std::optional<ProfileOracle> oracle;
+  std::optional<CleanOracle> oracle;
   std::optional<GraphIndex> index;
   std::optional<DeviceGraph> dg;
-  if (be == Backend::oracle) oracle.emplace(EdgeStream{g.src, g.dst, g.ts, g.n}, prof, Quirks{}, g.amount);
-  else index.emplace(g.src, g.dst, g.ts, g.n, prof.self_loops());
+  if (be == Backend::oracle) oracle.emplace(EdgeStream{g.src, g.dst, g.ts, g.n}, g.amount);
+  else index.emplace(g.src, g.dst, g.ts, g.n, SelfLoops::drop);
   if (miner) dg.emplace(index->view());
   TriggerSel all;
   all.last = m;
@@ -69,7 +69,7 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
   if (prof.vstats) {
     out.vs.resize(m * kVstatsCols);
     if (oracle) {
-      oracle->vstats(window, all, out.vs.data());
+      oracle->vstats(window, 0, m, out.vs.data());
     } else {
       CleanVstats cv(index->view(), g.amount, window, dg ? &*dg : nullptr);
       cv.rows(all, out.vs.data());
@@ -89,11 +89,11 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
             // check_profile_backend holds for the profiles under test, so an sg block of one pattern
             // is the order-relaxation bound, the gather role alone (the oracle's sg is both roles).
             if (pb.block == Block::sg && pb.patterns.size() == 1) oracle->mine_sg_gather(p, 0, m, r.data());
-            else oracle->mine(pb.block, p, 0, m, r.data());
+            else oracle->mine(pb.block, p, prof.k_max, 0, m, r.data());
             break;
           case Backend::cpu: {
             const CpuBlockTiming ti =
-                mine_cpu(index->view(), pb.patterns, p, prof.visibility, all, Schedule::dynamic, r.data(), nullptr, true);
+                mine_cpu(index->view(), pb.patterns, p, all, Schedule::dynamic, r.data(), nullptr, true);
             out.cpu.slab_triggers_filtered += ti.slab_triggers_filtered;
             out.cpu.slab_bindings_filtered += ti.slab_bindings_filtered;
             out.cpu.sg_triggers_filtered += ti.sg_triggers_filtered;
@@ -103,7 +103,7 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
             out.cpu.sweep_range_rank_rows += ti.sweep_range_rank_rows;
             break;
           }
-          case Backend::cuda: miner->mine(*dg, pb.patterns, p, prof.visibility, 0, m, runs[t], r.data()); break;
+          case Backend::cuda: miner->mine(*dg, pb.patterns, p, 0, m, runs[t], r.data()); break;
         }
       } catch (const WorkLimitExceeded&) {
         out.limited[int(pb.block)] = true;
@@ -119,7 +119,6 @@ const char* meta_test_name(MetaTest t) {
     case MetaTest::prefix_closure: return "prefix_closure";
     case MetaTest::relabeling: return "relabeling";
     case MetaTest::time_shift: return "time_shift";
-    case MetaTest::visibility_invariance: return "visibility_invariance";
     case MetaTest::order_relaxation: return "order_relaxation";
     case MetaTest::tie_permutation: return "tie_permutation";
     case MetaTest::duplicate_uvt: return "duplicate_uvt";
@@ -127,21 +126,11 @@ const char* meta_test_name(MetaTest t) {
   return "?";
 }
 
-bool meta_test_applies(MetaTest t, const Profile& prof, [[maybe_unused]] Backend be) {
-  switch (t) {
-    // A clean profile's visibility is timestamp, fixed (SPEC v3 R3), so it has nothing to flip.
-    case MetaTest::visibility_invariance:
-      return prof.family == Family::legacy && (prof.find(Block::tcyc) || prof.find(Block::tchain));
-    case MetaTest::order_relaxation: return prof.find(Block::sg_ord) != nullptr;
-    // SPEC v3 R3a, R3b. Under timestamp visibility a trigger at t sees exactly the edges with
-    // t' <= t, so every window is fixed by the timestamps, and every definition, legacy or clean,
-    // reads only the (u, v, t) of the trigger and of its window edges, never the eid order inside a
-    // timestamp. Under stream visibility a trigger sees the edges before it in the stream, so the
-    // order of tied edges changes rows, and of two equal edges the later one sees the earlier.
-    case MetaTest::tie_permutation:
-    case MetaTest::duplicate_uvt: return prof.visibility == Visibility::timestamp;
-    default: return true;
-  }
+// Tie permutation and duplicate (u, v, t) (SPEC v3 R3a, R3b): a trigger at t sees exactly the edges
+// with t' <= t, so every window is fixed by the timestamps, and every clean rule reads only the
+// (u, v, t) of the trigger and of its window edges, never the eid order inside a timestamp.
+bool meta_test_applies(MetaTest t, const Profile& prof) {
+  return t != MetaTest::order_relaxation || prof.find(Block::sg_ord) != nullptr;
 }
 
 MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0, std::uint64_t s1,
@@ -152,34 +141,21 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
   if (gpu && thresholds.empty()) throw std::invalid_argument("metamorphic: cuda needs thresholds");
   const std::vector<std::uint32_t> runs = gpu ? std::vector<std::uint32_t>(thresholds.begin(), thresholds.end())
                                               : std::vector<std::uint32_t>{0};
-  // tcyc and tchain (SPEC v2 §8 S5) alone, under the other visibility: every hop of either is
-  // strictly before t. Every backend runs both visibilities (P10), so the check of `prof` covers
-  // it; checking the reduced profile itself would fail a v1 config's E402.
-  std::optional<Profile> flipped;
-  if (meta_test_applies(MetaTest::visibility_invariance, prof, be)) {
-    flipped = prof;
-    flipped->visibility = prof.visibility == Visibility::stream ? Visibility::timestamp : Visibility::stream;
-    flipped->blocks.clear();
-    flipped->vstats.reset();
-    for (Block b : {Block::tcyc, Block::tchain})
-      if (const ProfileBlock* pb = prof.find(b)) flipped->blocks.push_back(*pb);
-  }
   BlockBins block_bins;
   for (const ProfileBlock& pb : prof.blocks) try {
-      block_bins[int(pb.block)] = fuzz_bins(prof, pb, bins);
+      block_bins[int(pb.block)] = fuzz_bins(pb, bins);
     } catch (const std::invalid_argument& e) {
       throw std::invalid_argument(std::string("metamorphic: ") + e.what());
     }
-  // Order relaxation: sg_gather alone (the profile's family's: clean_sg_gather for a clean
-  // profile, SPEC v3 R6), at sg_ord's window and bins, mined by the same backend.
+  // Order relaxation: clean_sg_gather alone (SPEC v3 R6), at sg_ord's window and bins, mined by the
+  // same backend.
   std::optional<Profile> gather;
   BlockBins gather_bins;
-  if (meta_test_applies(MetaTest::order_relaxation, prof, be)) {
-    const std::string_view want = prof.family == Family::clean ? "clean_sg_gather" : "sg_gather";
+  if (meta_test_applies(MetaTest::order_relaxation, prof)) {
     const PatternInfo* sg_gather = nullptr;
     for (const PatternInfo& pi : registered_patterns())
-      if (std::string_view(pi.name) == want) sg_gather = &pi;
-    if (!sg_gather) throw std::runtime_error("metamorphic: order relaxation needs the pattern " + std::string(want));
+      if (std::string_view(pi.name) == "clean_sg_gather") sg_gather = &pi;
+    if (!sg_gather) throw std::runtime_error("metamorphic: order relaxation needs the pattern clean_sg_gather");
     gather = prof;
     gather->blocks = {ProfileBlock{Block::sg, {sg_gather}, prof.find(Block::sg_ord)->params, prof.file}};
     gather->vstats.reset();
@@ -205,12 +181,12 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
     };
     Rng rng{seed ^ 0x6d657461ULL};  // "meta"
     bool bad = false;
-    // Rows of `got` vs the base's, for the blocks of `which` (by default, every block the base
-    // completed): got's eid e < rows is the base's eid base_of[e], or e without `base_of`.
+    // Rows of `got` vs the base's, for every block the base completed: got's eid e < rows is the
+    // base's eid base_of[e], or e without `base_of`.
     auto compare = [&](MetaTest test, const Mined& got, std::uint64_t rows,
-                       const std::vector<std::uint64_t>* base_of = nullptr, const Profile* which = nullptr) {
+                       const std::vector<std::uint64_t>* base_of = nullptr) {
       for (std::size_t t = 0; t < want.rows.size(); ++t)
-        for (const ProfileBlock& pb : (which ? which : &live)->blocks) {
+        for (const ProfileBlock& pb : live.blocks) {
           if (want.limited[int(pb.block)] || got.limited[int(pb.block)]) {
             limited[int(pb.block)] = true;
             continue;
@@ -226,7 +202,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
             }
           out.rows_compared[int(test)] += rows;
         }
-      if (!(which ? which : &live)->vstats) return;
+      if (!live.vstats) return;
       for (std::uint64_t e = 0; e < rows; ++e)
         if (std::memcmp(got.vs.data() + e * kVstatsCols, want.vs.data() + (base_of ? (*base_of)[e] : e) * kVstatsCols,
                         kVstatsCols * sizeof(double)) != 0) {
@@ -238,8 +214,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
 
     for (int cut = 0; cut < 2; ++cut) {
       std::uint64_t k = 1 + rng.below(m - 1);  // m >= 5
-      if (prof.visibility == Visibility::timestamp)
-        while (k < m && base.ts[k] == base.ts[k - 1]) ++k;
+      while (k < m && base.ts[k] == base.ts[k - 1]) ++k;
       Graph pre{{base.src.begin(), base.src.begin() + std::ptrdiff_t(k)},
                 {base.dst.begin(), base.dst.begin() + std::ptrdiff_t(k)},
                 {base.ts.begin(), base.ts.begin() + std::ptrdiff_t(k)},
@@ -263,9 +238,6 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
     for (auto& t : sh.ts) t += shift;
     compare(MetaTest::time_shift, mine(sh, live, block_bins), m);
 
-    if (flipped)
-      compare(MetaTest::visibility_invariance, mine(base, *flipped, block_bins), m, nullptr, &*flipped);
-
     if (gather) {
       // Per row, sg_ordered's instances (the sum over its bins) are at most sg_gather's: ordering
       // only removes sources and intermediates (SPEC v2 §3.4). Bins are not compared.
@@ -286,7 +258,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
       }
     }
 
-    if (meta_test_applies(MetaTest::tie_permutation, prof, be)) {
+    {
       // SPEC v3 R3a: a seeded shuffle of the edges inside each timestamp, each row moving with its
       // edge: the shuffled graph's eid e is the base's base_of[e].
       std::vector<std::uint64_t> base_of(m);
@@ -304,7 +276,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
       compare(MetaTest::tie_permutation, mine(tie, live, block_bins), m, &base_of);
     }
 
-    if (meta_test_applies(MetaTest::duplicate_uvt, prof, be)) {
+    {
       // SPEC v3 R3b: an edge whose (u, v, t) an earlier edge has gets that edge's row, in every block.
       std::map<std::tuple<std::uint32_t, std::uint32_t, std::int32_t>, std::uint64_t> first;
       std::vector<std::pair<std::uint64_t, std::uint64_t>> dups;  // (eid, the first eid with its (u, v, t))

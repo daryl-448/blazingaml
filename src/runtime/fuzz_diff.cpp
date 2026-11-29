@@ -14,7 +14,7 @@
 
 #include "graph/fuzz_gen.hpp"
 #include "graph/index.hpp"
-#include "oracle/profile_oracle.hpp"
+#include "oracle/clean_oracle.hpp"
 #include "runtime/block_sink.hpp"
 #include "runtime/chunk_driver.hpp"
 #include "runtime/clean_vstats.hpp"
@@ -115,7 +115,7 @@ std::array<std::vector<std::uint32_t>, kAllBlocks.size()> all_fuzz_bins(const Pr
                                                                         std::span<const std::uint32_t> bins) {
   std::array<std::vector<std::uint32_t>, kAllBlocks.size()> out;
   for (const ProfileBlock& pb : prof.blocks) try {
-      out[int(pb.block)] = fuzz_bins(prof, pb, bins);
+      out[int(pb.block)] = fuzz_bins(pb, bins);
     } catch (const std::invalid_argument& e) {
       throw std::invalid_argument(std::string("fuzz-diff: ") + e.what());
     }
@@ -151,12 +151,12 @@ const PatternInfo* sg_gather_of(const ProfileBlock& pb) {
 
 std::string threshold_text(std::uint32_t h) { return h == kAllLight ? "all" : std::to_string(h); }
 
-// The reference rows of one block: the profile's oracle's, or the CPU backend's (dynamic schedule,
-// no pruning) when `oracle` is null.
-void reference_rows(const ProfileOracle* oracle, const GraphIndex& index, const ProfileBlock& pb, const BlockParams& p,
+// The reference rows of one block: the clean oracle's, or the CPU backend's (dynamic schedule,
+// no filters) when `oracle` is null.
+void reference_rows(const CleanOracle* oracle, const GraphIndex& index, const ProfileBlock& pb, const BlockParams& p,
                     const Profile& prof, std::uint64_t m, std::uint32_t* out) {
   if (oracle) {
-    oracle->mine(pb.block, p, 0, m, out);
+    oracle->mine(pb.block, p, prof.k_max, 0, m, out);
     return;
   }
   TriggerSel all;
@@ -164,16 +164,16 @@ void reference_rows(const ProfileOracle* oracle, const GraphIndex& index, const 
   BlockParams q = p;
   q.slab_scc = false;
   q.sg_filter = false;
-  mine_cpu(index.view(), pb.patterns, q, prof.visibility, all, Schedule::dynamic, out);
+  mine_cpu(index.view(), pb.patterns, q, all, Schedule::dynamic, out);
 }
 
-// The reference's vstats rows of a graph (SPEC v3 R8): the profile's oracle's, or the CPU's.
-std::vector<double> reference_vstats(const ProfileOracle* oracle, const GraphIndex& index,
+// The reference's vstats rows of a graph (SPEC v3 R8): the clean oracle's, or the CPU's.
+std::vector<double> reference_vstats(const CleanOracle* oracle, const GraphIndex& index,
                                      std::span<const double> amount, std::int32_t window, std::uint64_t m) {
   std::vector<double> out(m * kVstatsCols);
   TriggerSel all;
   all.last = m;
-  if (oracle) oracle->vstats(window, all, out.data());
+  if (oracle) oracle->vstats(window, 0, m, out.data());
   else CleanVstats(index.view(), amount, window).rows(all, out.data());
   return out;
 }
@@ -198,7 +198,7 @@ struct Want {
   std::vector<std::uint32_t> sg_gather;
 };
 
-Want reference_want(const Run& run, const ProfileOracle* oracle, const GraphIndex& index, const DiffCase& c,
+Want reference_want(const Run& run, const CleanOracle* oracle, const GraphIndex& index, const DiffCase& c,
                     std::int32_t w, bool sg_gather) {
   const Profile& prof = run.prof;
   const std::uint64_t m = c.g.src.size();
@@ -450,9 +450,9 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
   const Profile& prof = run.prof;
   const std::uint64_t m = c.g.src.size();
   CaseResult r(c);
-  std::optional<ProfileOracle> oracle;
-  if (run.ref == Reference::oracle) oracle.emplace(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, prof, Quirks{}, c.amount);
-  const GraphIndex index(c.g.src, c.g.dst, c.g.ts, c.g.n, prof.self_loops());
+  std::optional<CleanOracle> oracle;
+  if (run.ref == Reference::oracle) oracle.emplace(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount);
+  const GraphIndex index(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
   TriggerSel all;
   all.last = m;
   for (const std::int32_t w : c.windows) {
@@ -486,7 +486,7 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
         std::vector<std::uint32_t> got(m * nb, 0);
         CpuBlockTiming tm;
         const std::uint64_t got_stop =
-            stop_eid([&] { tm = mine_cpu(index.view(), pb.patterns, q, prof.visibility, all, s, got.data()); });
+            stop_eid([&] { tm = mine_cpu(index.view(), pb.patterns, q, all, s, got.data()); });
         if (r.stops(b, path, w, got_stop, stop)) continue;
         r.rows(b, path, w, got, want, nb);
         if (sweep) {
@@ -509,7 +509,7 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
       if (const PatternInfo* g = sg_gather_of(pb); g && oracle) {
         std::vector<std::uint32_t> want_g(m * nb, 0), got_g(m * nb, 0);
         oracle->mine_sg_gather(p, 0, m, want_g.data());
-        mine_cpu(index.view(), std::span(&g, 1), p, prof.visibility, all, Schedule::dynamic, got_g.data());
+        mine_cpu(index.view(), std::span(&g, 1), p, all, Schedule::dynamic, got_g.data());
         r.rows(b, "cpu dynamic sg_gather alone", w, got_g, want_g, nb);
       }
     }
@@ -546,9 +546,9 @@ FuzzDiff fuzz_diff_cuda(const Profile& prof, const DiffSource& src, std::span<co
     // The index points into the case's edge arrays, which keep their buffers when the item moves.
     Item it{std::move(case_), nullptr, {}};
     const DiffCase& c = it.c;
-    std::optional<ProfileOracle> oracle;
-    if (ref == Reference::oracle) oracle.emplace(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, prof, Quirks{}, c.amount);
-    it.index = std::make_unique<GraphIndex>(c.g.src, c.g.dst, c.g.ts, c.g.n, prof.self_loops());
+    std::optional<CleanOracle> oracle;
+    if (ref == Reference::oracle) oracle.emplace(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount);
+    it.index = std::make_unique<GraphIndex>(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
     for (const std::int32_t w : c.windows)
       it.want.push_back(reference_want(run, oracle ? &*oracle : nullptr, *it.index, c, w, true));
     return it;
@@ -603,8 +603,7 @@ FuzzDiff fuzz_diff_cuda(const Profile& prof, const DiffSource& src, std::span<co
               outs.push_back(got[sl].data());
             }
             const std::string fused_path = run_text + " fused" + windows_text + pack_text;
-            const CudaMiner::FusedTiming t =
-                miner.mine_fused(dg, *unit.fusion, pp, prof.visibility, 0, m, h, outs, opts.pack);
+            const CudaMiner::FusedTiming t = miner.mine_fused(dg, *unit.fusion, pp, 0, m, h, outs, opts.pack);
             r.d.light_triggers += t.group.light;
             r.d.heavy_triggers += t.group.heavy;
             for (std::size_t sl = 0; sl < got.size(); ++sl)
@@ -617,7 +616,7 @@ FuzzDiff fuzz_diff_cuda(const Profile& prof, const DiffSource& src, std::span<co
           const ProfileBlock& pb = *unit.blocks.front();
           CudaBlockTiming t;
           const std::uint64_t got_stop = stop_eid(
-              [&] { t = miner.mine(dg, pb.patterns, params[0], prof.visibility, 0, m, h, got[0].data(), opts.pack); });
+              [&] { t = miner.mine(dg, pb.patterns, params[0], 0, m, h, got[0].data(), opts.pack); });
           if (!check(pb, path, wi, got[0], got_stop)) continue;
           packed(t);
           r.d.light_triggers += t.light;
@@ -628,7 +627,7 @@ FuzzDiff fuzz_diff_cuda(const Profile& prof, const DiffSource& src, std::span<co
           for (std::uint32_t h : thresholds) {
             const BlockParams p = run.params(pb.block, w);
             std::vector<std::uint32_t> got(x.sg_gather.size(), 0xdeadbeefu);
-            miner.mine(dg, std::span(&g, 1), p, prof.visibility, 0, m, h, got.data(), opts.pack);
+            miner.mine(dg, std::span(&g, 1), p, 0, m, h, got.data(), opts.pack);
             r.rows(pb.block, "cuda H=" + threshold_text(h) + " sg_gather alone", w, got, x.sg_gather, block_cols(p));
           }
       if (prof.vstats) {  // on the GPU
@@ -743,12 +742,11 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
     // R11: over every trigger the run stops where the reference does, before any stream finished. A
     // sub-selection of a case the reference stopped may or may not reach the limit: inconclusive.
     if (all || want_stop == UINT64_MAX) r.stops(Block::lcyc, path, w, got_stop, want_stop);
-    // A run that stops compares no rows of any block, so the case is not completed for them (R11).
-    // A legacy profile keeps D-39's stop, after the blocks mined before lcyc, so it may keep their
-    // rows; a clean one may not.
+    // A run that stops compares no rows of any block, so the case is not completed for them, and
+    // keeps no rows (R11).
     for (const ProfileBlock& pb : pw.blocks) r.limited[int(pb.block)] = true;
     r.vstats_limited = r.vstats_limited || pw.vstats.has_value();
-    if (pw.family == Family::clean && got_stop != UINT64_MAX && (!sink.mem.u32.empty() || !sink.mem.f64.empty())) {
+    if (got_stop != UINT64_MAX && (!sink.mem.u32.empty() || !sink.mem.f64.empty())) {
       const Block lcyc = Block::lcyc;
       r.note(&lcyc, path, w, got_stop,
              "an aborted run kept the rows of " + (sink.mem.u32.empty() ? "vstats" : sink.mem.u32.begin()->first));
@@ -881,9 +879,9 @@ FuzzDiff fuzz_diff_chunks(const Profile& prof, const DiffSource& src, std::span<
   // A case's whole check, the cases in parallel, on every backend: each case's drivers own their
   // device graph, miner and pinned buffers, so the GPU's calls from several host threads overlap.
   const auto prepare = [&](const DiffCase& c) {
-    std::optional<ProfileOracle> oracle;
-    if (ref == Reference::oracle) oracle.emplace(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, prof, Quirks{}, c.amount);
-    const GraphIndex index(c.g.src, c.g.dst, c.g.ts, c.g.n, prof.self_loops());
+    std::optional<CleanOracle> oracle;
+    if (ref == Reference::oracle) oracle.emplace(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount);
+    const GraphIndex index(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
     std::vector<Want> want;
     for (const std::int32_t w : c.windows) want.push_back(reference_want(run, oracle ? &*oracle : nullptr, index, c, w, false));
     return check(c, want);

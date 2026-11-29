@@ -3,15 +3,14 @@ import Blz.Scan
 /-!
 # gs: R7's sets through two distinct counts, a gate and a folded order test
 
-`clean_gs_trigger` (tests/snapshots/clean_gs.hpp) and `gs_trigger` (tests/snapshots/gs.hpp), for
-a trigger x → w at t. R7 (V2 S5, D-42): A = the distinct sources s ∉ {x, w} with s → x in the
-window and ts ≤ t (ties included, R4; legacy ts < t); B = fan_out's set, the distinct sinks of the
-window edges x → d; gs = min(|A|, |B|). The code takes three shortcuts:
+`clean_gs_trigger` (tests/snapshots/clean_gs.hpp), for a trigger x → w at t. R7 (V2 S5, D-42):
+A = the distinct sources s ∉ {x, w} with s → x in the window and ts ≤ t (ties included, R4);
+B = fan_out's set, the distinct sinks of the window edges x → d; gs = min(|A|, |B|). The code takes
+three shortcuts:
 
 - |A| and |B| are `count_distinct` over one range each (`countDistinct_eq`).
-- A's order test ts ≤ t is the range's upper bound `vis_t` (clean) or `min_ts(t - 1, vis_t)`
-  (legacy), and the clean code drops the s ≠ x and d ≠ x filters: the clean index has no
-  self-loops (R1).
+- A's order test ts ≤ t is the range's upper bound `vis_t`, and the code has no s ≠ x and d ≠ x
+  filters: the clean index has no self-loops (R1).
 - It returns before the sinks stage when a = 0 and emits min(a, b) only when b ≠ 0; the count row
   starts at 0 and takes at most one emit (E403, `one_instance`).
 -/
@@ -65,33 +64,6 @@ theorem clean_gs_row (Lin Lout : List Entry) (x w : Nat) (δ t : Int)
   · refine filter_range_keep fun e he => ?_
     have := hout e he
     simp only [inRange, Bool.and_eq_true, decide_eq_true_eq, true_and]
-    omega
-
-/-- **Legacy gs** (V2 S5, D-42; self-loops kept, so the code filters them). The theorem gives the
-size `gs_trigger` emits, 0 meaning no emit, not the row: the legacy block is a histogram, whose sink
-bins that size and drops one below the first bin (|A| = |B| = 1 adds nothing). The binning is L2's.
-Visible means
-ts ≤ vis_t and eid ≤ me (vis_t = t, me = kAnyEid under timestamp visibility; vis_t = kNoUpper,
-me = the trigger's eid under stream visibility). A's order test is ts < t, the range's bound
-min(t − 1, vis_t). Contracts: `range` and `distinct_first`. -/
-theorem legacy_gs_row (Lin Lout : List Entry) (x w : Nat) (δ t vis_t : Int) (me : Nat) :
-    (if x = w then 0 else
-      gsRow (countDistinct (fun s => !(s == x || s == w)) (Lin.filter (inRange (t - δ + 1) (min (t - 1) vis_t) me)))
-        (countDistinct (fun d => !(d == x)) (Lout.filter (inRange (t - δ + 1) vis_t me)))) =
-    (if x = w then 0 else
-      min (ndistinct (nbrsWhere Lin fun e =>
-            (e.ts ≤ vis_t ∧ e.eid ≤ me) ∧ t - δ < e.ts ∧ e.ts < t ∧ e.nbr ≠ x ∧ e.nbr ≠ w))
-        (ndistinct (nbrsWhere Lout fun e => (e.ts ≤ vis_t ∧ e.eid ≤ me) ∧ t - δ < e.ts ∧ e.nbr ≠ x))) := by
-  split
-  · rfl
-  rw [gsRow_eq, countDistinct_eq, countDistinct_eq]
-  congr 2
-  · refine filter_range_keep fun e _ => ?_
-    simp only [inRange, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', Bool.or_eq_false_iff,
-      beq_eq_false_iff_ne]
-    omega
-  · refine filter_range_keep fun e _ => ?_
-    simp only [inRange, Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true', beq_eq_false_iff_ne]
     omega
 
 end Blz

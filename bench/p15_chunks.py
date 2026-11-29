@@ -8,8 +8,7 @@ Runs `blz mine` on HI-Small for clean_default and clean_all on cpu, cuda and cud
 at chunk sizes {the whole stream, the default, 1,000,003, 65,537}, and checks every block's
 output_fnv1a (vstats and lcyc included) against the same backend's whole-stream run, and
 clean_default's and clean_all's against results/p13_a30.json (hi_small/<profile>/<backend>). Then
-v1_parity on cpu at 65,537 against AC-V3-0's six hashes (SPEC §2.3), and the oracle on
-clean_default at 1,000,003 against p13's. Prints PASS or FAIL per block and run, writes the table
+the oracle on clean_default at 1,000,003 against p13's. Prints PASS or FAIL per block and run, writes the table
 to --out, and exits 1 on any FAIL. Mined rows go to features/p15_chunks/ and are deleted after each
 run (features.json is kept). --quick runs clean_default on cpu only.
 """
@@ -22,8 +21,6 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-AC_V3_0_PARITY = {"fan_in": 231040277472725923, "fan_out": 6330076044337963426, "deg_in": 6366489652548864147,
-                  "deg_out": 10227089942834718195, "sg": 2140027548842065401, "tcyc": 3161311333401399936}
 BACKENDS = {"cpu": ["--backend", "cpu"], "cuda": ["--backend", "cuda"],
             "cuda_fuse_pack": ["--backend", "cuda", "--fuse", "--pack"]}
 
@@ -97,11 +94,6 @@ def main():
                     if b in rec:
                         check(run, b, v["output_fnv1a"], rec[b], f"p13_a30 {prof}")
     if not a.quick:
-        meta, secs = mine(a.blz, a.graph, "v1_parity", BACKENDS["cpu"], 65_537, "features/p15_chunks/v1_parity_cpu_65537")
-        run = "v1_parity cpu chunk=65537"
-        runs[run] = {"seconds": secs, "output_fnv1a": {b: v["output_fnv1a"] for b, v in meta["blocks"].items()}}
-        for b, want in AC_V3_0_PARITY.items():
-            check(run, b, meta["blocks"][b]["output_fnv1a"], want, "AC-V3-0 v1_parity")
         meta, secs = mine(a.blz, a.graph, "clean_default", ["--backend", "oracle"], 1_000_003,
                           "features/p15_chunks/clean_default_oracle_1000003")
         run = "clean_default oracle chunk=1000003"

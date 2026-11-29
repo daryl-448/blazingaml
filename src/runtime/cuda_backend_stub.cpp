@@ -29,16 +29,12 @@ double DeviceGraph::upload_seconds() const { no_cuda(); }
 struct CudaMiner::Impl {};
 CudaMiner::CudaMiner() { no_cuda(); }
 CudaMiner::~CudaMiner() = default;
-CudaBlockTiming CudaMiner::mine(const DeviceGraph&, Block, const BlockParams&, std::uint64_t, std::uint64_t,
-                                std::uint32_t, std::uint32_t*) {
-  no_cuda();
-}
 CudaBlockTiming CudaMiner::mine(const DeviceGraph&, std::span<const PatternInfo* const>, const BlockParams&,
-                                Visibility, std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t*, bool) {
+                                std::uint64_t, std::uint64_t, std::uint32_t, std::uint32_t*, bool) {
   no_cuda();
 }
 CudaMiner::FusedTiming CudaMiner::mine_fused(const DeviceGraph&, const FusionInfo&, std::span<const BlockParams* const>,
-                                             Visibility, std::uint64_t, std::uint64_t, std::uint32_t,
+                                             std::uint64_t, std::uint64_t, std::uint32_t,
                                              std::span<std::uint32_t* const>, bool) {
   no_cuda();
 }

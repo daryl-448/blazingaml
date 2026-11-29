@@ -121,7 +121,11 @@ TEST_CASE("slab_scc: planner enables it on clean_tcyc only") {
     INFO(other);
     CHECK_FALSE(ir::compile_file(src_path(std::string("patterns/clean/") + other + ".yaml")).plan.slab_scc);
   }
-  CHECK_FALSE(ir::compile_file(src_path("patterns/tcyc.yaml")).plan.slab_scc);
+  // The filter needs the clean rules (the loop-free index, R1-R3): the same spec without
+  // `family: clean` is not planned for it.
+  std::string legacy = ir::read_text_file(src_path("patterns/clean/clean_tcyc.yaml"));
+  legacy.erase(legacy.find("family: clean\n"), std::string("family: clean\n").size());
+  CHECK_FALSE(ir::compile_text(legacy, "tcyc_no_family.yaml").plan.slab_scc);
 }
 
 TEST_CASE("slab_scc: hand-checked clean tcyc rows match oracle with negative timestamps and dead-end branches") {
@@ -148,7 +152,7 @@ TEST_CASE("slab_scc: hand-checked clean tcyc rows match oracle with negative tim
       BlockParams p = bp;
       p.slab_scc = use_slab;
       std::vector<std::uint32_t> got(g.src.size() * bins.size(), 0);
-      const CpuBlockTiming tm = mine_cpu(idx.view(), std::span(&pat, 1), p, Visibility::timestamp, all, s, got.data());
+      const CpuBlockTiming tm = mine_cpu(idx.view(), std::span(&pat, 1), p, all, s, got.data());
       INFO("slab_scc=" << use_slab << " schedule=" << schedule_name(s));
       CHECK(got == want);
       if (use_slab) {
@@ -173,9 +177,9 @@ TEST_CASE("slab_scc: sparse-time fuzz graphs filter triggers and bindings with z
     TriggerSel all;
     all.last = m;
     std::vector<std::uint32_t> r_plain(m * bins.size(), 0), r_filt(m * bins.size(), 0);
-    mine_cpu(idx.view(), std::span(&pat, 1), plain, Visibility::timestamp, all, Schedule::dynamic, r_plain.data());
+    mine_cpu(idx.view(), std::span(&pat, 1), plain, all, Schedule::dynamic, r_plain.data());
     const CpuBlockTiming tm =
-        mine_cpu(idx.view(), std::span(&pat, 1), filt, Visibility::timestamp, all, Schedule::dynamic, r_filt.data());
+        mine_cpu(idx.view(), std::span(&pat, 1), filt, all, Schedule::dynamic, r_filt.data());
     REQUIRE(r_filt == r_plain);
     trig_filt += tm.slab_triggers_filtered;
     bind_filt += tm.slab_bindings_filtered;

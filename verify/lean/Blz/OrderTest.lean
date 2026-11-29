@@ -4,10 +4,9 @@ import Blz.LatestWitness
 /-!
 # sg_ord's order test: one earliest and one latest witness instead of every pair (R6b)
 
-`clean_sg_ord_trigger` (tests/snapshots/clean_sg_ord.hpp) and `sg_ordered_trigger`
-(tests/snapshots/sg_ordered.hpp) keep an intermediate y of the pair (s, w) when an edge s → y at
-t₂ and an edge y → w at t₃ in the window have t₂ ≤ t₃ (clean, R6b) or t₂ < t₃ (legacy). The code
-never compares pairs: it compares min(e2), the earliest s → y, with max(e3), the latest y → w.
+`clean_sg_ord_trigger` (tests/snapshots/clean_sg_ord.hpp) keeps an intermediate y of the pair
+(s, w) when an edge s → y at t₂ and an edge y → w at t₃ in the window have t₂ ≤ t₃ (R6b; a spec
+with a strict order, t₂ < t₃). The code never compares pairs: it compares min(e2), the earliest s → y, with max(e3), the latest y → w.
 It scans the side with the smaller window and probes the other, so the two values come from
 different primitives in the two branches:
 
@@ -22,7 +21,7 @@ branches compute `orderTest o ea la` with ea meeting `IsEarliest` for the s → 
 namespace Blz
 
 /-- The code's test: kept when both witnesses exist and min(e2) R max(e3) (`sw <= pw` or
-`pw <= sw`, `<` in the legacy code). -/
+`pw <= sw`, `<` under a strict order). -/
 def orderTest (o : Order) : Option Int → Option Int → Bool
   | some a, some c => decide (o.rel a c)
   | _, _ => false
@@ -61,14 +60,6 @@ theorem clean_sg_ord_order_test {A B : List Int} {δ t : Int} {ea la : Option In
   rw [order_test hA hB]
   constructor <;> rintro ⟨a, ha, c, hc, ⟨h1, h2⟩, ⟨h3, h4⟩, h5⟩ <;>
     exact ⟨a, ha, c, hc, ⟨by omega, h2⟩, ⟨by omega, h4⟩, h5⟩
-
-/-- **Legacy sg_ordered**: with the closed window t − δ ≤ t' ≤ vis_t (vis_t is t, or kNoUpper
-under stream visibility), the test keeps y iff such edges exist with t₂ < t₃. -/
-theorem legacy_sg_ord_order_test {A B : List Int} {δ t vis_t : Int} {ea la : Option Int}
-    (hA : IsEarliest A (t - δ) vis_t ea) (hB : IsLatest B (t - δ) vis_t la) :
-    orderTest .lt ea la = true ↔
-      ∃ t₂ ∈ A, ∃ t₃ ∈ B, (t - δ ≤ t₂ ∧ t₂ ≤ vis_t) ∧ (t - δ ≤ t₃ ∧ t₃ ≤ vis_t) ∧ t₂ < t₃ :=
-  order_test hA hB
 
 /-- Two s → y edges at 1 and 4 and one y → w edge at 3: some pair is in order (1 ≤ 3), so y is
 kept, though the latest s → y (4) is after it. -/

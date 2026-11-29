@@ -76,7 +76,7 @@ MineOptions options(Backend be) {
 
 TEST_CASE("chunk driver: any chunk size gives one chunk's rows, on every backend and selection") {
   const std::vector<Profile> profiles = {load_profile(kProfiles + "clean_all.yaml"),
-                                         load_profile(kProfiles + "v1_parity.yaml")};
+                                         load_profile(kProfiles + "clean_e16_q8.yaml")};  // fan and degree histograms
   std::uint64_t fused = 0, whole = 0, nonzero = 0;
   for (const Profile& base : profiles)
     for (const FuzzSetting setting : {FuzzSetting::dense, FuzzSetting::sparse})

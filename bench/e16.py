@@ -52,7 +52,6 @@ import numpy as np
 import xgboost as xgb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "dg2"))
-import e8 as E8  # noqa: E402
 import ladder as Lad  # noqa: E402
 import ledger as L  # noqa: E402
 
@@ -433,6 +432,17 @@ def xgb_fit(data, cols, weight=None):
     return bst, score, Lad.metrics(score, yv, threshold)
 
 
+def block_of(name):
+    """The block a fit column belongs to, for the gain shares: ids, raw, vstats or a pattern block."""
+    if name in ("src_id", "dst_id", "from_id", "to_id", "EdgeID", "eid"):
+        return "ids"
+    if name in Lad.RAW["S1"]:
+        return "raw"
+    if name.startswith("vs_"):
+        return "vstats"
+    return name.split("[")[0]
+
+
 def run_fit(data, name, cache):
     blocks = Blocks(data, name)
     key = fit_key(blocks)
@@ -447,7 +457,7 @@ def run_fit(data, name, cache):
     bst, score, met = xgb_fit(data, cols)
     gain = {}
     for k, v in bst.get_score(importance_type="total_gain").items():
-        b = E8.block_of(names[int(k[1:])])
+        b = block_of(names[int(k[1:])])
         gain[b] = gain.get(b, 0.0) + v
     tot = sum(gain.values()) or 1.0
     top = sorted(((v, names[int(k[1:])]) for k, v in bst.get_score(importance_type="gain").items()), reverse=True)[:10]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """E12 delta for S7 (SPEC v2 §8 S7): results/e12_s7_<host>.json -> results/e12_s7_<host>.md.
 
-Reads what bench/s7.sh wrote ("runs"/<profile>/<variant>: `blz bench --backend cuda` with
+Reads what bench/s7.sh (last runnable at 3f7b780) wrote ("runs"/<profile>/<variant>: `blz bench --backend cuda` with
 variant base, pack, fuse or fuse_pack) and reports, per profile:
 - the tuned H per variant (smallest summed kernel time, as E12) and, at it, the summed kernel,
   pack and D2H times, the D2H bytes, and T = graph upload (once) + kernels + pack + D2H, with the

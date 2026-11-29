@@ -12,7 +12,7 @@ using Sha256Digest = std::array<std::uint8_t, 32>;
 Sha256Digest sha256(const void* data, std::size_t len);
 std::string to_hex(const Sha256Digest& d);
 
-// The same, fed in pieces (blz vstats hashes its output as it writes it).
+// The same, fed in pieces (a CSV hashed as it is read).
 class Sha256 {
  public:
   void update(const void* data, std::size_t len);

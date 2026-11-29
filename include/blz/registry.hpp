@@ -136,11 +136,9 @@ struct ConstInfo {
 struct PatternInfo {
   const char* name;
   const char* block;
-  const char* block_loc;   // "<spec>:line:col" of its `block:` value, for E402
   const char* file;        // the spec it was generated from
   const char* spec_sha256; // hex SHA-256 of that spec's text; profile ids use it (SPEC v2 §3.1)
   const char* visibility;  // "stream" or "timestamp" if the spec pins it (§6.1 of v2), else ""
-  const char* visibility_loc;  // "<spec>:line:col" of its `visibility:` value, or ""
   const char* span_param;  // the window span parameter; its value is the block's window
   std::span<const ConstInfo> consts;  // compile-time consts, after any --const override
   CpuFn cpu;

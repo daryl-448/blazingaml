@@ -129,7 +129,7 @@ TEST_CASE("exhaustive fuzz-diff: every graph checked at every window, the first 
   const ExhaustiveGraphs gs(b);
   std::uint64_t edges = 0;
   for (std::uint64_t i = 0; i < gs.size(); ++i) edges += gs.edges(i);
-  const Profile prof = registry_profile();
+  const Profile prof = clean_registry_profile();
   const std::vector<std::uint32_t> bins = {2, 3, 4};
   for (const std::uint64_t batch : {1, 7, 1 << 14}) {
     INFO("batch edges " << batch);
@@ -144,7 +144,7 @@ TEST_CASE("exhaustive fuzz-diff: every graph checked at every window, the first 
   // counterexample is the first such graph in canonical order, whatever the batch size, re-run alone.
   Profile wrong = prof;
   for (ProfileBlock& pb : wrong.blocks)
-    if (pb.block == Block::fan_in) pb.patterns = patterns_for(Block::fan_out);
+    if (pb.block == Block::fan_in) pb.patterns = prof.find(Block::fan_out)->patterns;
   std::optional<std::uint64_t> first;
   for (const std::uint64_t batch : {1, 7, 1 << 14}) {
     INFO("batch edges " << batch);

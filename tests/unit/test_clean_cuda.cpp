@@ -56,7 +56,7 @@ TEST_CASE("cuda: count rows on a hand-checked graph, light, heavy, fused and pac
         INFO(name << " H=" << h << " pack " << pack);
         std::vector<std::uint32_t> got(m, 0xdeadbeefu);
         const PatternInfo* pi = pattern(name);
-        const CudaBlockTiming tm = miner.mine(dg, std::span(&pi, 1), p, Visibility::timestamp, 0, m, h, got.data(), pack);
+        const CudaBlockTiming tm = miner.mine(dg, std::span(&pi, 1), p, 0, m, h, got.data(), pack);
         CHECK(got == rows);
         CHECK(tm.saturated == 0);
         if (pack) CHECK(tm.d2h_width == 1);
@@ -68,7 +68,7 @@ TEST_CASE("cuda: count rows on a hand-checked graph, light, heavy, fused and pac
         std::vector<std::uint32_t> ga(m, 0xdeadbeefu), gb(m, 0xdeadbeefu);
         const BlockParams* ps[] = {&p, &p};
         std::uint32_t* outs[] = {ga.data(), gb.data()};
-        miner.mine_fused(dg, f, ps, Visibility::timestamp, 0, m, h, outs, pack);
+        miner.mine_fused(dg, f, ps, 0, m, h, outs, pack);
         // Slot order is the members' blocks in fusion order: fan, then degree.
         CHECK(ga == want[std::size_t(a)].second);
         CHECK(gb == want[std::size_t(b)].second);
@@ -121,7 +121,7 @@ TEST_CASE("cuda: the metamorphic tests on clean_all, every threshold") {
   CHECK(r.graphs == graphs);
   for (MetaTest t : kMetaTests) {
     INFO(meta_test_name(t));
-    CHECK((r.rows_compared[int(t)] > 0) == meta_test_applies(t, all, b));
+    CHECK((r.rows_compared[int(t)] > 0) == meta_test_applies(t, all));
     for (std::uint64_t n : r.mismatched_rows[int(t)]) CHECK(n == 0);
     CHECK(r.vstats_mismatched_rows[int(t)] == 0);
   }
@@ -132,7 +132,7 @@ TEST_CASE("cuda: the metamorphic tests on clean_all, every threshold") {
   const MetamorphicResult sp = metamorphic(all, b, 0, 150, {}, kThresholds, kDefaultWorkLimit, FuzzSetting::sparse);
   for (MetaTest t : kMetaTests) {
     INFO(meta_test_name(t));
-    CHECK((sp.rows_compared[int(t)] > 0) == meta_test_applies(t, all, b));
+    CHECK((sp.rows_compared[int(t)] > 0) == meta_test_applies(t, all));
     for (std::uint64_t n : sp.mismatched_rows[int(t)]) CHECK(n == 0);
     CHECK(sp.vstats_mismatched_rows[int(t)] == 0);
   }

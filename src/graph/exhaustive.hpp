@@ -26,14 +26,13 @@ struct EdgeList {
 };
 
 // The canonical graphs of a bound:
-//   - ts[0] = 0. Rows depend on timestamps only through t - t' (R2, R4, R8; the legacy windows and
-//     orders too), so shifting every timestamp changes nothing.
+//   - ts[0] = 0. Rows depend on timestamps only through t - t' (R2, R4, R8), so shifting every
+//     timestamp changes nothing.
 //   - Node ids in first-appearance order over src0, dst0, src1, dst1, ...: the node string is a
 //     restricted-growth string, which lists each node-relabelling orbit of the edge list exactly
 //     once. A graph's n is the number of distinct nodes in it.
-//   - Self-loops, parallel edges and every order of tied edges are kept: eids matter (stream
-//     visibility, the trigger), so two tie orders are two graphs unless a relabelling maps one to
-//     the other.
+//   - Self-loops, parallel edges and every order of tied edges are kept: eids matter (a row is its
+//     trigger's), so two tie orders are two graphs unless a relabelling maps one to the other.
 // Order and index: m ascending, so the first failure found has the fewest edges; within m, the node
 // string in lexicographic order, then the ts sequence in lexicographic order. graph(i) is the i-th.
 class ExhaustiveGraphs {
@@ -60,14 +59,13 @@ class ExhaustiveGraphs {
 //
 // Why a union checks each member (the locality argument): every pattern row and every
 // vertex-statistics row of a trigger e = (u -> v, t) is a function of the edges that are reachable
-// from u or v through edges (R1-R10 and the legacy definitions bind only neighbours of bound nodes;
+// from u or v through edges (R1-R10 bind only neighbours of bound nodes;
 // R8 reads only u's and v's own edges), i.e. of e's weakly connected component, which lies inside
 // e's member. The rest is the same in the union as in the member alone:
 //   - the window bounds and orders use only t and t' (one window for the whole batch);
 //   - timestamp visibility (t' <= t) selects, inside the member, the same edges as alone;
-//   - stream visibility (eid' <= e) does too, because the merge keeps each member's relative eid
-//     order: the member's edges are sorted by (ts, local eid), so (ts, member, local eid) orders
-//     them as alone. disjoint_union checks this. The offset keeps the order of node ids inside a
+//   - the merge keeps each member's relative eid order: the member's edges are sorted by (ts, local
+//     eid), so (ts, member, local eid) orders them as alone. disjoint_union checks this. The offset keeps the order of node ids inside a
 //     member, which orders P-CSR neighbours and ties in the drivers;
 //   - the amounts of the vertex statistics are a function of (member, local eid), not of the batch.
 // So the union's row of e is the member's row of local[e]. That fixes the right answer for a union; it

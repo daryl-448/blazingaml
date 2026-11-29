@@ -26,9 +26,12 @@
 
 #include "blz/primitives.hpp"
 #include "runtime/triggers.hpp"
-#include "runtime/vstats.hpp"
 
 namespace blz {
+
+// Per side: fan, deg, ratio, then for the age and the amount: mean, sum, var, skew, kurt (F7).
+inline constexpr int kVstatsPerSide = 13;
+inline constexpr int kVstatsCols = 4 * kVstatsPerSide;  // u_out, u_in, v_out, v_in
 
 // One direction's amounts in R8's order: within each W-run of each list, pos holds the run's list
 // positions by ascending amount (ties by position) and amount their amounts. Both are off[n] long.

@@ -12,7 +12,7 @@
 #include <vector>
 
 #include "graph/index.hpp"
-#include "oracle/profile_oracle.hpp"
+#include "oracle/clean_oracle.hpp"
 #include "runtime/cpu_backend.hpp"
 #include "runtime/cuda_backend.hpp"
 #include "runtime/fusion.hpp"
@@ -32,7 +32,7 @@ struct MineOptions {
   std::uint32_t heavy_threshold = kDefaultHeavyThreshold;  // cuda: the light/heavy split
   bool fuse = false, pack = false;                         // cuda (SPEC v2 §8 S7)
   std::uint64_t work_limit = kDefaultWorkLimit;            // every block's (R11)
-  Quirks quirks;                                           // oracle, clean profile (E16)
+  Quirks quirks;                                           // oracle (E16)
   std::uint64_t chunk_rows = kDefaultChunkRows;            // triggers per chunk, > 0
 };
 
@@ -40,7 +40,7 @@ struct MineOptions {
 struct BlockRun {
   std::string name;                     // the block's name, or "vstats"
   const ProfileBlock* block = nullptr;  // null for vstats
-  BlockParams params;                   // as mined: the profile's, with the run's work limit and pruning
+  BlockParams params;                   // as mined: the profile's, with the run's work limit
   StreamTally out;
   // The backend's calls, summed over the chunks: a fused unit's time, shared by its blocks; vstats'
   // includes its amount order. sink_seconds: the stream's (hash, tally, the sink's bytes).
@@ -58,7 +58,7 @@ struct BlockRun {
 
 class ChunkDriver {
  public:
-  // Builds what o.backend mines from: the profile's oracle, or its index (Profile::self_loops), and
+  // Builds what o.backend mines from: the clean oracle, or the loop-free index (SPEC v3 R1), and
   // for cuda the index's device mirror and a miner. `s`, `amount` (Amount Received by
   // eid, read by vstats only) and `prof` must outlive the driver. Throws when an option does not
   // apply to the backend, or the profile cannot run on it (E404).
@@ -68,8 +68,8 @@ class ChunkDriver {
   ChunkDriver& operator=(const ChunkDriver&) = delete;
 
   // Mines `blocks` (blocks of the profile; cuda --fuse joins a compiled fusion's blocks into one
-  // unit), then R8's vstats if `vstats`, for `sel`, each into its own stream of `sink`. A clean
-  // profile's lcyc runs first, so a work-limit abort (R11) comes before any other stream opens; the
+  // unit), then R8's vstats if `vstats`, for `sel`, each into its own stream of `sink`. lcyc runs
+  // first, so a work-limit abort (R11) comes before any other stream opens; the
   // exception leaves the open streams unfinished, which discards their rows. on_block runs after each
   // block's stream finished. cuda takes an eid range, not a sample.
   std::vector<BlockRun> run(std::span<const ProfileBlock* const> blocks, bool vstats, const TriggerSel& sel,
@@ -98,7 +98,7 @@ class ChunkDriver {
   std::span<const double> amount_;
   bool gpu_ = false;  // cuda
   double build_s_ = 0;
-  std::optional<ProfileOracle> oracle_;
+  std::optional<CleanOracle> oracle_;
   std::optional<GraphIndex> index_;
   std::optional<DeviceGraph> dev_;
   std::optional<CudaMiner> miner_;

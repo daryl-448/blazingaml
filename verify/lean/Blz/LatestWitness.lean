@@ -1,23 +1,22 @@
 import Blz.Hops
 
 /-!
-# Latest witness: tchain's backward greedy (R4, and the legacy Q5)
+# Latest witness: tchain's backward greedy (R4)
 
-`clean_tchain_trigger` (tests/snapshots/clean_tchain.hpp) and `tchain_trigger`
-(tests/snapshots/tchain.hpp) walk a chain c_0 → … → c_k = U → V from the trigger backwards. Hop 1 is
-the edge into U, from a distinct-first scan of `range(U.in, lo, cap, vis_e)` with cap = `vis_t` = t
-(clean) or `min_ts(t - 1, vis_t)` (legacy); its time is `pair_latest` over the same bounds. Each
-earlier hop takes the same from cap `min_ts(h, vis_t)` (clean) or `min_ts(h - 1, vis_t)` (legacy),
-where h is the time just bound.
+`clean_tchain_trigger` (tests/snapshots/clean_tchain.hpp) walks a chain c_0 → … → c_k = U → V from
+the trigger backwards. Hop 1 is the edge into U, from a distinct-first scan of
+`range(U.in, lo, cap, vis_e)` with cap = `vis_t` = t; its time is `pair_latest` over the same
+bounds. Each earlier hop takes the same from cap `min_ts(h, vis_t)` (R4's ≤; under a strict order,
+`min_ts(h - 1, vis_t)`), where h is the time just bound.
 
-The theorem: an assignment R4 (or Q5) accepts exists exactly when every hop of this backward greedy
+The theorem: for either order, an assignment exists exactly when every hop of this backward greedy
 finds a timestamp. The spec is the same `Witness` as the forward greedy's, over the hops in chain
 order; the code visits them reversed. It assumes only each hop's answer contract, `IsLatest`.
 -/
 namespace Blz
 
-/-- The upper bound the code puts on the hop before one at time y: y (clean, `min_ts(ts_h,
-vis_t)`) or y − 1 (legacy, `min_ts(ts_h - 1, vis_t)`). -/
+/-- The upper bound the code puts on the hop before one at time y: y under ≤ (clean,
+`min_ts(ts_h, vis_t)`) or y − 1 under < (`min_ts(ts_h - 1, vis_t)`). -/
 def Order.prev : Order → Int → Int
   | .le, y => y
   | .lt, y => y - 1
@@ -153,19 +152,6 @@ theorem clean_tchain_latest_witness {last : List Int → Int → Int → Option 
   constructor <;> rintro ⟨ts, hp, hlo, hc⟩ <;>
     exact ⟨ts, hp, fun x hx => by have := hlo x hx; omega, hc⟩
 
-/-- **Q5, legacy tchain** (`tchain_trigger`, tests/snapshots/tchain.hpp). Window edges at
-t − δ ≤ t_1 < … < t_k < t exist iff the loop nest binds every hop backwards, hop 1 at most
-min(t − 1, vis_t) and each earlier one at most min(h − 1, vis_t), all from t − δ; vis_t is t
-(timestamp visibility) or kNoUpper (stream visibility). -/
-theorem legacy_tchain_latest_witness {last : List Int → Int → Int → Option Int}
-    (hlast : ∀ L lo c, IsLatest L lo c (last L lo c)) (δ t vis_t : Int) (hvis : t - 1 ≤ vis_t)
-    (hops : List (List Int)) :
-    (∃ ts, Picks ts hops ∧ (∀ t₁ ∈ ts.head?, t - δ ≤ t₁) ∧ Chain (· < ·) ts t) ↔
-      (latestGreedy .lt last (t - δ) vis_t (min (t - 1) vis_t) hops.reverse).isSome := by
-  rw [← latest_witness (o := .lt) (lo := t - δ) (vis := vis_t) (t := t) (c := min (t - 1) vis_t)
-    hlast (fun x => by show x < t ↔ _; omega) (by omega) hops]
-  rfl
-
 /-! ### A reference answer that meets the contract, and two spot checks -/
 
 /-- The latest timestamp of L in [lo, c], by a plain scan: shows `IsLatest` can be met. -/
@@ -218,7 +204,7 @@ theorem IsLatest.unique {L : List Int} {lo c : Int} :
     have := hm _ hy' hl' hc'; have := hm' _ hy hl hc; congr 1; omega
 
 /-- A 3-edge chain c_0 → c_1 → U → V whose hops are both in the trigger's minute t = 5: R4 counts
-it, the legacy strict order does not. Hops are listed from the trigger backwards. -/
+it, a strict order does not. Hops are listed from the trigger backwards. -/
 example : (latestGreedy .le latestIn 1 5 5 [[5], [5]]).isSome = true := by decide
 example : (latestGreedy .lt latestIn 0 5 4 [[5], [5]]).isSome = false := by decide
 

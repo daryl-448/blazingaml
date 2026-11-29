@@ -13,8 +13,8 @@ other typologies (GATHER-SCATTER included) set no window, as in V2 D-25. A group
 fit attempt keeps clean_default's window.
 
 Without --check it writes LI-Small's and HI-Medium's profiles: clean_wc_hi_small.yaml with the
-dataset's windows, name and header. HI-Small's clean_wc_hi_small.yaml is hand-written (V2's
-dg2_wc windows) and only checked. TransXion has no attempt file and borrows HI-Small's profile
+dataset's windows, name and header. HI-Small's clean_wc_hi_small.yaml is hand-written (V2 D-25's
+W-C windows) and only checked. TransXion has no attempt file and borrows HI-Small's profile
 (SPEC v3 §3.3). --check writes nothing and exits 1 when any profile's windows differ from its
 join's, or a written profile's text differs from what this tool would write.
 """

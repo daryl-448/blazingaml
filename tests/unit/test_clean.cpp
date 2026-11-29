@@ -30,19 +30,19 @@ struct Edges {
 
 // One block's rows over every trigger, added into `rows` (sized by the caller).
 CpuBlockTiming mine(const Edges& g, SelfLoops loops, const std::vector<std::string>& names, const BlockParams& p,
-                    Visibility vis, Schedule s, std::vector<std::uint32_t>& rows) {
+                    Schedule s, std::vector<std::uint32_t>& rows) {
   const GraphIndex index(g.src, g.dst, g.ts, g.n, loops);
   std::vector<const PatternInfo*> pats;
   for (const std::string& n : names) pats.push_back(pattern(n));
   TriggerSel all;
   all.last = g.src.size();
-  return mine_cpu(index.view(), pats, p, vis, all, s, rows.data());
+  return mine_cpu(index.view(), pats, p, all, s, rows.data());
 }
 
 std::vector<std::uint32_t> count_rows(const Edges& g, const std::string& name, Schedule s = Schedule::dynamic,
                                       SelfLoops loops = SelfLoops::drop) {
   std::vector<std::uint32_t> rows(g.src.size(), 0);
-  mine(g, loops, {name}, {100, {}}, Visibility::timestamp, s, rows);
+  mine(g, loops, {name}, {100, {}}, s, rows);
   return rows;
 }
 
@@ -105,7 +105,7 @@ TEST_CASE("count blocks on a hand-checked graph: 0, 1 and 2+, ties seen (R3), a 
                            "clean_tchain"}) {
     INFO(name);
     std::vector<std::uint32_t> rows(kG1.src.size() * 2, 0);
-    mine(kG1, SelfLoops::drop, {name}, {100, {2, 3}}, Visibility::timestamp, Schedule::dynamic, rows);
+    mine(kG1, SelfLoops::drop, {name}, {100, {2, 3}}, Schedule::dynamic, rows);
     CHECK(rows[3 * 2] == 0);
     CHECK(rows[3 * 2 + 1] == 0);
   }
@@ -116,7 +116,7 @@ TEST_CASE("count blocks saturate at UINT32_MAX, one lost emit per clamped row") 
     for (const Schedule s : {Schedule::dynamic, Schedule::sorted}) {
       INFO(name << " " << schedule_name(s));
       std::vector<std::uint32_t> rows(kG1.src.size(), UINT32_MAX - 1);  // the drivers add into the rows
-      const CpuBlockTiming tm = mine(kG1, SelfLoops::drop, {name}, {100, {}}, Visibility::timestamp, s, rows);
+      const CpuBlockTiming tm = mine(kG1, SelfLoops::drop, {name}, {100, {}}, s, rows);
       const std::uint32_t M = UINT32_MAX;
       if (std::string(name) == "clean_fan_in") {
         CHECK(rows == std::vector<std::uint32_t>{M, M, M, M - 1, M, M});  // + 2, 2, 2, 0, 1, 1
@@ -132,21 +132,17 @@ TEST_CASE("count blocks saturate at UINT32_MAX, one lost emit per clamped row") 
 TEST_CASE("the loop-free index: sg no longer counts an endpoint through its self-loop (R1, R6a)") {
   // s = 1 has a self-loop and pays 3, 2 and 4; 4 and the trigger e5 = 2 -> 3 pay w = 3.
   const Edges g = {{1, 1, 1, 1, 4, 2}, {1, 3, 2, 4, 3, 3}, {1, 2, 3, 4, 5, 6}, 5};
-  const auto sg_rows = [&](SelfLoops loops, const std::vector<std::string>& pats, Visibility vis) {
+  const auto sg_rows = [&](SelfLoops loops) {
     std::vector<std::uint32_t> rows(g.src.size() * 2, 0);
-    mine(g, loops, pats, {100, {2, 3}}, vis, Schedule::dynamic, rows);
+    mine(g, loops, {"clean_sg_gather", "clean_sg_scatter"}, {100, {2, 3}}, Schedule::dynamic, rows);
     return rows;
   };
   // Clean: e5's I(1, 3) = N_out(1) ∩ N_in(3) = {2, 4}, one instance of size 2; e4 = 4 -> 3 has
   // I(1, 3) = {4} only, no instance.
-  CHECK(sg_rows(SelfLoops::drop, {"clean_sg_gather", "clean_sg_scatter"}, Visibility::timestamp) ==
-        std::vector<std::uint32_t>{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0});
+  CHECK(sg_rows(SelfLoops::drop) == std::vector<std::uint32_t>{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0});
   // The clean spec has no filter for it: on an index with 1 -> 1, s itself joins I, so e4 gets
   // {1, 4} and e5 {1, 2, 4}.
-  const std::vector<std::uint32_t> with_s = {0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1};
-  CHECK(sg_rows(SelfLoops::keep, {"clean_sg_gather", "clean_sg_scatter"}, Visibility::timestamp) == with_s);
-  // v1's gather role (Q1) counts s through its self-loop the same way.
-  CHECK(sg_rows(SelfLoops::keep, {"sg_gather", "sg_scatter"}, Visibility::stream) == with_s);
+  CHECK(sg_rows(SelfLoops::keep) == std::vector<std::uint32_t>{0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1});
 }
 
 // AC-V3-1's fast share (the gate is `blz fuzz-diff --profile configs/profiles/clean_all.yaml`): both
@@ -203,8 +199,7 @@ TEST_CASE("clean profiles: clean_default, clean_wc_hi_small and clean_all (SPEC 
   const Profile a = load_profile(dir + "clean_all.yaml");
   for (const Profile* p : {&d, &w, &a}) {
     INFO(p->name);
-    CHECK(p->family == Family::clean);
-    CHECK(p->visibility == Visibility::timestamp);
+    CHECK(p->resolved()["family"] == "clean");
     CHECK(p->k_max == 10);
     for (Block b : {Block::fan_in, Block::fan_out, Block::deg_in, Block::deg_out})
       CHECK(p->find(b)->params.bins.empty());

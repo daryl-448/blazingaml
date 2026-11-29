@@ -1,23 +1,22 @@
 import Blz.Hops
 
 /-!
-# Earliest witness: tcyc's forward greedy (R4, and the legacy Q5)
+# Earliest witness: tcyc's forward greedy (R4)
 
-`clean_tcyc_trigger` (tests/snapshots/clean_tcyc.hpp) and `tcyc_trigger` (tests/snapshots/tcyc.hpp)
-bind each hop of a node sequence once, at its earliest timestamp in range, instead of trying every
-assignment. Hop 1 is a distinct-first scan of `range(V, lo, hi, vis_e)`; hop i + 1 scans from
-`max_ts(lo, h_i)` (clean) or `max_ts(lo, h_i + 1)` (legacy); the closing hop into U is
-`pair_exists` with the same bounds. Every hop's upper bound is `vis_t` = t (clean; the clean
-profiles pin timestamp visibility, E403) or `min_ts(t - 1, vis_t)` (legacy).
+`clean_tcyc_trigger` (tests/snapshots/clean_tcyc.hpp) binds each hop of a node sequence once, at
+its earliest timestamp in range, instead of trying every assignment. Hop 1 is a distinct-first
+scan of `range(V, lo, hi, vis_e)`; hop i + 1 scans from `max_ts(lo, h_i)` (R4's ≤; under a strict
+order, `max_ts(lo, h_i + 1)`); the closing hop into U is `pair_exists` with the same bounds. Every
+hop's upper bound is `vis_t` = t (the clean profiles pin timestamp visibility, E403).
 
-The theorem: for any node sequence, an assignment that R4 (or Q5) accepts exists exactly when every
-hop of this greedy finds a timestamp. It assumes only each hop's answer contract, `IsEarliest`;
-the hop lists may be in any order.
+The theorem: for any node sequence and either order, an assignment exists exactly when every hop
+of this greedy finds a timestamp. It assumes only each hop's answer contract, `IsEarliest`; the
+hop lists may be in any order.
 -/
 namespace Blz
 
-/-- The lower bound the code puts on the hop after one at time x: x (clean, `max_ts(t - delta + 1,
-ts_h)`) or x + 1 (legacy, `max_ts(t - delta, ts_h + 1)`). -/
+/-- The lower bound the code puts on the hop after one at time x: x under ≤ (clean,
+`max_ts(t - delta + 1, ts_h)`) or x + 1 under < (`max_ts(lo, ts_h + 1)`). -/
 def Order.next : Order → Int → Int
   | .le, x => x
   | .lt, x => x + 1
@@ -159,19 +158,6 @@ theorem clean_tcyc_earliest_witness {first : List Int → Int → Int → Option
   constructor <;> rintro ⟨ts, hp, hlo, hc⟩ <;>
     exact ⟨ts, hp, fun x hx => by have := hlo x hx; omega, hc⟩
 
-/-- **Q5, legacy tcyc** (`tcyc_trigger`, tests/snapshots/tcyc.hpp). Window edges at
-t − δ ≤ t_1 < t_2 < … < t_k < t exist iff the loop nest binds every hop, hop 1 from t − δ and each
-later one from max(t − δ, h + 1), all at most min(t − 1, vis_t), where vis_t is t (timestamp
-visibility) or kNoUpper (stream visibility). -/
-theorem legacy_tcyc_earliest_witness {first : List Int → Int → Int → Option Int}
-    (hfirst : ∀ L b hi, IsEarliest L b hi (first L b hi)) (δ t vis_t : Int) (hvis : t - 1 ≤ vis_t)
-    (hops : List (List Int)) :
-    (∃ ts, Picks ts hops ∧ (∀ t₁ ∈ ts.head?, t - δ ≤ t₁) ∧ Chain (· < ·) ts t) ↔
-      (greedy .lt first (t - δ) (min (t - 1) vis_t) (t - δ) hops).isSome := by
-  rw [← earliest_witness (o := .lt) (lo := t - δ) (hi := min (t - 1) vis_t) (t := t) hfirst
-    (fun x => by show x < t ↔ _; omega) hops]
-  rfl
-
 /-! ### A reference answer that meets the contract, and two spot checks -/
 
 /-- The earliest timestamp of L in [b, hi], by a plain scan: shows `IsEarliest` can be met. -/
@@ -225,7 +211,7 @@ theorem IsEarliest.unique {L : List Int} {b hi : Int} :
     have := hm _ hy' hb' hh'; have := hm' _ hy hb hh; congr 1; omega
 
 /-- A 3-cycle whose two hops share the trigger's minute t = 5, window (0, 5]: R4 counts it, and
-the legacy strict order drops it (A19, Q5). -/
+a strict order drops it (A19). -/
 example : (greedy .le earliestIn 1 5 1 [[5], [5]]).isSome = true := by decide
 example : (greedy .lt earliestIn 0 4 0 [[5], [5]]).isSome = false := by decide
 

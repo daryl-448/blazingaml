@@ -5,7 +5,7 @@
 
 #include "graph/fuzz_gen.hpp"
 #include "graph/index.hpp"
-#include "oracle/oracle.hpp"
+#include "oracle/clean_oracle.hpp"
 #include "runtime/cpu_backend.hpp"
 #include "runtime/profile.hpp"
 #include "runtime/triggers.hpp"
@@ -73,12 +73,13 @@ TEST_CASE("triggers: a sample is reproducible, independent of m, and near its pe
 }
 
 TEST_CASE("triggers: sampled rows equal the full run's rows at those eids (oracle, cpu)") {
-  const Profile prof = registry_profile();
+  Profile prof = clean_registry_profile();
+  std::erase_if(prof.blocks, [](const ProfileBlock& pb) { return pb.block == Block::lcyc; });
   for (std::uint64_t seed = 0; seed < 60; ++seed) {
     const FuzzGraph fg = fuzz_graph(seed);
     const std::uint64_t m = fg.src.size();
-    const Oracle oracle({fg.src, fg.dst, fg.ts, fg.n});
-    const GraphIndex index(fg.src, fg.dst, fg.ts, fg.n);
+    const CleanOracle oracle({fg.src, fg.dst, fg.ts, fg.n});
+    const GraphIndex index(fg.src, fg.dst, fg.ts, fg.n, SelfLoops::drop);
     const TriggerSel sel = select_triggers("sample:30:" + std::to_string(seed), m, {});
     TriggerSel all;
     all.last = m;
@@ -88,7 +89,7 @@ TEST_CASE("triggers: sampled rows equal the full run's rows at those eids (oracl
       std::vector<std::uint32_t> full(m * nb, 0), o(sel.rows() * nb, 0), c(sel.rows() * nb, 0);
       oracle.mine(pb.block, p, prof.k_max, 0, m, full.data());
       oracle.mine(pb.block, p, prof.k_max, sel.eids, o.data());
-      mine_cpu(index.view(), pb.patterns, p, Visibility::stream, sel, Schedule::dynamic, c.data());
+      mine_cpu(index.view(), pb.patterns, p, sel, Schedule::dynamic, c.data());
       std::vector<std::uint32_t> want;
       for (std::uint32_t e : sel.eids) want.insert(want.end(), full.begin() + e * nb, full.begin() + (e + 1) * nb);
       INFO("seed " << seed << " block " << block_name(pb.block));

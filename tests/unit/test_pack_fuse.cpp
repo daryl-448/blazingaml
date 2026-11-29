@@ -1,6 +1,6 @@
 // SPEC v2 §8 S7 on the GPU: packed D2H is lossless at every width and size, and fused runs (one
 // scan for several patterns, D-46) write the rows the unfused ones do, for any windows, bins, trigger
-// range and threshold. The slow share is fuzz_diff_cuda_s7_10k (tests/CMakeLists.txt). CUDA builds only.
+// range and threshold. clean_all's fused and packed fuzz runs are test_clean_cuda.cpp's. CUDA builds only.
 #include <catch2/catch_test_macros.hpp>
 #include <cstring>
 #include <string>
@@ -11,7 +11,6 @@
 #include "runtime/cpu_backend.hpp"
 #include "runtime/cuda_backend.hpp"
 #include "runtime/fusion.hpp"
-#include "runtime/fuzz_diff.hpp"
 #include "runtime/profile.hpp"
 
 using namespace blz;
@@ -25,6 +24,15 @@ const FusionInfo& fusion(const char* name) {
     if (std::string(name) == f.name) return f;
   FAIL("no fusion " << name);
   throw 0;
+}
+
+// Block b's rows on the CPU with every registered pattern of the block: m rows, overwritten.
+void cpu_rows(const GraphIndex& idx, Block b, const BlockParams& p, std::uint32_t* out) {
+  static const Profile reg = clean_registry_profile();
+  TriggerSel all;
+  all.last = idx.view().m;
+  std::fill(out, out + all.last * block_cols(p), 0u);
+  mine_cpu(idx.view(), reg.find(b)->patterns, p, all, Schedule::dynamic, out);
 }
 
 }  // namespace
@@ -70,31 +78,6 @@ TEST_CASE("pack: the copy is lossless, as narrow as the block's largest cell all
   CHECK(none == 0xdeadbeefu);
 }
 
-TEST_CASE("fuse, pack: rows equal the oracle's on 300 fuzz graphs, every threshold, both visibilities") {
-  REQUIRE(!registered_fusions().empty());
-  for (const Visibility vis : {Visibility::stream, Visibility::timestamp}) {
-    Profile prof = registry_profile();
-    prof.visibility = vis;
-    std::vector<const ProfileBlock*> blocks;
-    for (const ProfileBlock& b : prof.blocks) blocks.push_back(&b);
-    std::size_t fused = 0, legacy = 0;
-    for (const CudaUnit& u : cuda_units(blocks, true)) fused += u.fusion != nullptr;
-    for (const FusionInfo& f : registered_fusions()) legacy += !is_clean(*f.members[0]);
-    CHECK(fused == legacy);  // every legacy fusion's blocks are in the profile
-    const std::vector<std::uint32_t> bins = {2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 20};
-    for (const CudaOptions opts : {CudaOptions{true, true}, CudaOptions{true, false}, CudaOptions{false, true}}) {
-      INFO("visibility " << int(vis) << " fuse " << opts.fuse << " pack " << opts.pack);
-      const FuzzDiff d = fuzz_diff_cuda(prof, DiffSource::fuzz(0, 300), bins, kThresholds, kDefaultWorkLimit, opts);
-      CHECK(d.graphs == 300);
-      for (const ProfileBlock& pb : prof.blocks) {
-        INFO(block_name(pb.block));
-        CHECK(d.mismatched_rows[int(pb.block)] == 0);
-      }
-      CHECK(d.bad_seeds.empty());
-    }
-  }
-}
-
 // The fuzz profiles give every block one window; here each slot has its own window and bins.
 TEST_CASE("fuse: each member counts over its own block's window and bins, for any trigger range") {
   CudaMiner miner;
@@ -102,12 +85,12 @@ TEST_CASE("fuse: each member counts over its own block's window and bins, for an
     const char* fusion;
     std::vector<Block> blocks;
   };
-  const std::vector<Group> groups = {{"fan_in+deg_in", {Block::fan_in, Block::deg_in}},
-                                     {"fan_out+deg_out", {Block::fan_out, Block::deg_out}}};
+  const std::vector<Group> groups = {{"clean_fan_in+clean_deg_in", {Block::fan_in, Block::deg_in}},
+                                     {"clean_fan_out+clean_deg_out", {Block::fan_out, Block::deg_out}}};
   std::uint64_t compared = 0;
   for (std::uint64_t seed = 100; seed < 140; ++seed) {
     const FuzzGraph fg = fuzz_graph(seed);
-    const GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n);
+    const GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n, SelfLoops::drop);
     const DeviceGraph dg(idx.view());
     const std::uint64_t m = fg.src.size(), mid = m / 3;
     const std::vector<BlockParams> params = {{fg.window, {2, 3, 4, 6}}, {std::max(1, fg.window / 3), {2, 5, 8, 12, 30}}};
@@ -115,8 +98,8 @@ TEST_CASE("fuse: each member counts over its own block's window and bins, for an
       const FusionInfo& f = fusion(g.fusion);
       std::vector<std::vector<std::uint32_t>> want(g.blocks.size());
       for (std::size_t s = 0; s < g.blocks.size(); ++s) {
-        want[s].assign(m * params[s].bins.size(), 0);
-        mine_cpu(idx.view(), g.blocks[s], params[s], 0, m, Schedule::dynamic, want[s].data());
+        want[s].resize(m * params[s].bins.size());
+        cpu_rows(idx, g.blocks[s], params[s], want[s].data());
       }
       std::vector<const BlockParams*> ps;
       for (std::size_t s = 0; s < g.blocks.size(); ++s) ps.push_back(&params[s]);
@@ -130,7 +113,7 @@ TEST_CASE("fuse: each member counts over its own block's window and bins, for an
               got[s].assign((m - first) * params[s].bins.size(), 0xdeadbeefu);
               outs.push_back(got[s].data());
             }
-            const CudaMiner::FusedTiming tm = miner.mine_fused(dg, f, ps, Visibility::stream, first, m, h, outs, pack);
+            const CudaMiner::FusedTiming tm = miner.mine_fused(dg, f, ps, first, m, h, outs, pack);
             CHECK(tm.group.light + tm.group.heavy == m - first);
             for (std::size_t s = 0; s < g.blocks.size(); ++s) {
               const auto at = want[s].begin() + std::ptrdiff_t(first * params[s].bins.size());
@@ -146,26 +129,26 @@ TEST_CASE("fuse: each member counts over its own block's window and bins, for an
 TEST_CASE("fuse: mine_fused takes one block per slot, each with as many bins as it takes alone") {
   CudaMiner miner;
   const FuzzGraph fg = fuzz_graph(7);
-  const GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n);
+  const GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n, SelfLoops::drop);
   const DeviceGraph dg(idx.view());
   const std::uint64_t m = fg.src.size();
-  const FusionInfo& f = fusion("fan_in+deg_in");
+  const FusionInfo& f = fusion("clean_fan_in+clean_deg_in");
   const BlockParams p{fg.window, {2, 3}};
   std::vector<std::uint32_t> a(m * 2);
   std::vector<const BlockParams*> one = {&p};
   std::vector<std::uint32_t*> one_out = {a.data()};
-  CHECK_THROWS_AS(miner.mine_fused(dg, f, one, Visibility::stream, 0, m, 0, one_out), std::invalid_argument);
+  CHECK_THROWS_AS(miner.mine_fused(dg, f, one, 0, m, 0, one_out), std::invalid_argument);
   // Two blocks of 400 bins (each within mine()'s limit), every trigger on the heavy kernel.
   BlockParams wide{fg.window, {}};
   for (std::uint32_t b = 2; b < 402; ++b) wide.bins.push_back(b);
   std::vector<std::uint32_t> want_in(m * 400), want_deg(m * 400), got_in(m * 400, 0xdeadbeefu), got_deg(m * 400, 0xdeadbeefu);
-  mine_cpu(idx.view(), Block::fan_in, wide, 0, m, Schedule::dynamic, want_in.data());
-  mine_cpu(idx.view(), Block::deg_in, wide, 0, m, Schedule::dynamic, want_deg.data());
+  cpu_rows(idx, Block::fan_in, wide, want_in.data());
+  cpu_rows(idx, Block::deg_in, wide, want_deg.data());
   std::vector<const BlockParams*> two = {&wide, &wide};
   std::vector<std::uint32_t*> two_out = {got_in.data(), got_deg.data()};
   for (const std::uint32_t h : kThresholds) {
     INFO("H=" << h);
-    miner.mine_fused(dg, f, two, Visibility::stream, 0, m, h, two_out);
+    miner.mine_fused(dg, f, two, 0, m, h, two_out);
     CHECK(got_in == want_in);
     CHECK(got_deg == want_deg);
   }

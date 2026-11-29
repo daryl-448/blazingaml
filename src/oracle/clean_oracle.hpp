@@ -6,11 +6,17 @@
 #include <string_view>
 #include <vector>
 
-#include "oracle/oracle.hpp"
+#include "runtime/clean_vstats.hpp"
 #include "runtime/features.hpp"
-#include "runtime/vstats.hpp"
 
 namespace blz {
+
+// An edge stream in stream order (eid = index, ts non-decreasing; SPEC §3.3).
+struct EdgeStream {
+  std::span<const std::uint32_t> src, dst;
+  std::span<const std::int32_t> ts;
+  std::uint64_t n = 0;  // node ids are < n
+};
 
 // The GFP / v2 behaviours of SPEC v3 §3.1 that the clean rules replace, each one switchable for
 // E16 (§3.6). Clean = all false. Q7 (the sg_ord block) and Q8 (count vs histogram) are profile
@@ -26,6 +32,10 @@ struct Quirks {
   bool q10_vstats_gfp_arith = false;  // absolute ts, eid-order accumulation, the 1e-5 guard (A44)
 };
 
+// GFP's cancellation guard (A44, Q10): a variance below 1e-5 * mean^2 is reported as 0, with its
+// skew and kurtosis.
+inline constexpr double kVstatsVarGuard = 1e-5;
+
 // "" (clean), a comma-separated list of ledger ids ("Q1,Q3") or "all". Throws std::invalid_argument
 // on any other name.
 Quirks parse_quirks(std::string_view list);
@@ -35,8 +45,8 @@ std::vector<std::string> quirk_ids(const Quirks& q);
 // The clean reference (SPEC v3 §3.2): each rule R1-R11 computed literally, per trigger, from its own
 // per-node edge-id lists and std::set/std::map. It shares no index structure with the generated
 // backends, and its ordered searches (tcyc, tchain, sg_ord) enumerate every parallel edge instead of
-// relying on the earliest- or latest-witness rule. With every quirk on it is the legacy Oracle at
-// stream visibility, and its vertex statistics are vstats_cpu's.
+// relying on the earliest- or latest-witness rule. With every quirk on it computes the v2 semantics
+// at stream visibility (SPEC v3 §3.1).
 class CleanOracle {
  public:
   // `amount` (Amount Received by eid) is read by the vertex statistics only.

@@ -19,31 +19,14 @@ enum class Block { fan_in, fan_out, deg_in, deg_out, sg, tcyc, sg_ord, lcyc, fan
 inline constexpr std::array<Block, 12> kAllBlocks = {
     Block::fan_in, Block::fan_out, Block::deg_in, Block::deg_out,         Block::sg,        Block::tcyc,
     Block::sg_ord, Block::lcyc,    Block::fan_oneway_out, Block::fan_total, Block::tchain, Block::gs};
-// The v1 blocks: what a v1 feature config covers (E402) and what GFP computes.
-inline constexpr std::array<Block, 6> kV1Blocks = {Block::fan_in,  Block::fan_out, Block::deg_in,
-                                                   Block::deg_out, Block::sg,      Block::tcyc};
-inline bool is_v1_block(Block b) { return int(b) <= int(Block::tcyc); }
-
 std::string_view block_name(Block b);
 std::optional<Block> parse_block(std::string_view name);
 
-// Window lower bound (SPEC §4.1): fan and degree (and S4's fan_oneway_out and fan_total, and S5's
-// gs) are open (t' > t - delta), SG, tcyc, sg_ord, lcyc and S5's tchain closed (t' >= t - delta).
-// Fixed by the semantics, not by the config.
+// The blocks whose v1/v2 window was closed (t' >= t - delta): SG, tcyc, sg_ord, lcyc and tchain.
+// The clean rules open every window (SPEC v3 R2); E16's quirk Q3 closes these again.
 inline bool closed_lower_bound(Block b) {
   return b == Block::sg || b == Block::tcyc || b == Block::sg_ord || b == Block::lcyc || b == Block::tchain;
 }
-
-// Which edges a trigger e = (u -> v, t) may see (SPEC §4.1 of v1, §6.1 of v2): stream = eid' <=
-// eid (the default, GFP stream mode); timestamp = t' <= t, so later edges of the same timestamp
-// too. The window lower bound, the self-loop rule and min size 2 do not depend on it.
-enum class Visibility { stream, timestamp };
-const char* visibility_name(Visibility v);  // defined in runtime/profile.cpp
-
-// The semantics family of a pattern or profile (SPEC v3 §3.2): legacy (v1/v2, with their quirks)
-// or clean (R1–R11). A profile never mixes them (E403).
-enum class Family { legacy, clean };
-const char* family_name(Family f);  // defined in runtime/profile.cpp
 
 // The per-trigger work limit of lcyc (SPEC v2 §8 S3): bindings one trigger may make before the
 // run stops with that trigger's eid. Every backend counts the same bindings, so they all stop on
@@ -80,19 +63,6 @@ struct WorkLimitExceeded : std::runtime_error {
   WorkLimitExceeded(const std::string& where, std::uint64_t eid, std::uint64_t limit);
   std::uint64_t eid, limit;
 };
-
-// A feature config (configs/features_*.yaml, SPEC §4.8).
-struct FeatureConfig {
-  int k_max = 10;  // tcyc length cap (D-7)
-  std::array<std::optional<BlockParams>, kAllBlocks.size()> blocks;
-
-  const std::optional<BlockParams>& operator[](Block b) const { return blocks[int(b)]; }
-  std::optional<BlockParams>& operator[](Block b) { return blocks[int(b)]; }
-};
-
-// Throws std::runtime_error with the file name on any schema error.
-FeatureConfig load_feature_config(const std::string& path);
-FeatureConfig parse_feature_config(std::string_view yaml_text, const std::string& name);
 
 // Minimum instance size of every pattern (SPEC §4.2).
 inline constexpr std::uint64_t kMinInstanceSize = 2;

@@ -1,5 +1,5 @@
-// The registry emitter (SPEC §7.6): registry.cpp, the table blz checks against the feature config
-// at start-up (E402) and dispatches through.
+// The registry emitter (SPEC §7.6): registry.cpp, the table a profile's patterns are checked
+// against (E403) and blz dispatches through.
 #include <map>
 #include <stdexcept>
 
@@ -72,9 +72,8 @@ GeneratedFile emit_registry(const std::vector<ir::Pattern>& patterns, const std:
     const std::string consts = p.consts.empty() ? "{}" : "kConsts_" + p.name;
     const bool pinned = p.visibility_loc.line > 0;
     const std::string vis = !pinned ? "" : p.visibility == dsl::Visibility::stream ? "stream" : "timestamp";
-    w.line("{" + quoted(p.name) + ", " + quoted(p.block) + ", " + quoted(dsl::format_loc(p.block_loc)) + ", " +
-           quoted(p.file) + ", " + quoted(p.spec_sha256) + ", " + quoted(vis) + ", " +
-           quoted(pinned ? dsl::format_loc(p.visibility_loc) : "") + ", " + quoted(p.span_param) + ", " + consts +
+    w.line("{" + quoted(p.name) + ", " + quoted(p.block) + ", " + quoted(p.file) + ", " + quoted(p.spec_sha256) +
+           ", " + quoted(vis) + ", " + quoted(p.span_param) + ", " + consts +
            ", &gen::" + p.name + "_cpu, &gen::" +
            p.name + "_work, BLZ_CUDA_FN(gen::" + p.name + "_cuda_bucket), BLZ_CUDA_FN(gen::" + p.name + "_cuda), " +
            (p.plan.sweep ? "true" : "false") + ", " +

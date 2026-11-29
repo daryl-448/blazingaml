@@ -5,8 +5,7 @@
 #
 #   verify/codegen.sh [--smoke] [--only=GLOB] [rel] [rel-cuda] [dev] [rel-noopt]   (default: every build present)
 #
-# The checks (profiles: clean_all, which enables every clean pattern and vstats, and
-# tests/profiles/l2_legacy_{stream,tsvis}.yaml, every legacy pattern under each visibility):
+# The checks (profile: clean_all, which enables every clean pattern and vstats):
 #   rel       cpu (both schedules) at bounds A and B; cpu with each
 #             graph alone and a work limit of 1 binding (R11: lcyc's stop eid, SPEC v3 §3.2) at bound
 #             A; T4 at bound T4; cpu through the chunk driver (blz fuzz-diff --chunk-rows, SPEC v3 H7)
@@ -16,7 +15,7 @@
 #             alone and a work limit of 1 binding at bound LIMIT_GPU (a graph alone costs cuda about
 #             6 ms, so not at A); through the chunk driver, cuda and cuda --fuse --pack at H = 4 in
 #             chunks of 1, 2 and 3 triggers at bound CHUNKS_GPU on clean_all (a put costs the GPU about
-#             25 us; --smoke: H = 2), and in chunks of 1000 at bound A on every profile (D-83)
+#             25 us; --smoke: H = 2), and in chunks of 1000 at bound A (D-83)
 #   dev       ASan + UBSan: cpu with each graph alone (no batch), and T4, at bound DEV
 #   rel-noopt the generated code with every blzc --disable optimisation (the rel-noopt preset,
 #             BLZ_DISABLE_OPTS): cpu and cpu with each graph alone at a work limit of 1, as rel, at
@@ -76,10 +75,8 @@ log=$out/codegen.log
 rm -f "$report" "$status"
 : > "$log"
 
-clean=$root/configs/profiles/clean_all.yaml
-stream=$root/tests/profiles/l2_legacy_stream.yaml
-tsvis=$root/tests/profiles/l2_legacy_tsvis.yaml
-profiles=("$clean" "$stream" "$tsvis")
+p=$root/configs/profiles/clean_all.yaml
+pn=clean_all
 
 # run <name> <build> <blz args...>: one check; its report goes under <name>, its exit code to $status.
 run() {
@@ -96,45 +93,33 @@ for build in "${builds[@]}"; do
   [ -x "$root/build/$build/blz" ] || { echo "no build/$build/blz" | tee -a "$log"; printf 'missing\t%s\t127\n' "$build" >> "$status"; continue; }
   case $build in
     rel)
-      for p in "${profiles[@]}"; do
-        pn=$(basename "$p" .yaml)
-        for bound in $A $B; do run "$build/cpu/$pn/$bound" "$build" fuzz-diff --bound "$bound" --profile "$p"; done
-        run "$build/cpu-limit1/$pn/$A" "$build" fuzz-diff --bound "$A" --batch-edges 1 --work-limit 1 --profile "$p"
-        run "$build/cpu-chunks/$pn/$SMOKE" "$build" fuzz-diff --bound "$SMOKE" --chunk-rows 1,2,3 --profile "$p"
-        [ "$A" = "$SMOKE" ] || run "$build/cpu-chunks/$pn/$A" "$build" fuzz-diff --bound "$A" --chunk-rows 3,1000 --profile "$p"
-      done
+      for bound in $A $B; do run "$build/cpu/$pn/$bound" "$build" fuzz-diff --bound "$bound" --profile "$p"; done
+      run "$build/cpu-limit1/$pn/$A" "$build" fuzz-diff --bound "$A" --batch-edges 1 --work-limit 1 --profile "$p"
+      run "$build/cpu-chunks/$pn/$SMOKE" "$build" fuzz-diff --bound "$SMOKE" --chunk-rows 1,2,3 --profile "$p"
+      [ "$A" = "$SMOKE" ] || run "$build/cpu-chunks/$pn/$A" "$build" fuzz-diff --bound "$A" --chunk-rows 3,1000 --profile "$p"
       run "$build/index-contracts/$T4" "$build" index-contracts --bound "$T4"
       ;;
     rel-cuda)
-      for p in "${profiles[@]}"; do
-        pn=$(basename "$p" .yaml)
-        run "$build/cuda/$pn/$A" "$build" fuzz-diff --backend cuda --bound "$A" --profile "$p"
-        run "$build/cuda-fuse-pack/$pn/$A" "$build" fuzz-diff --backend cuda --fuse --pack --bound "$A" --profile "$p"
-        run "$build/cuda-limit1/$pn/$LIMIT_GPU" "$build" fuzz-diff --backend cuda --bound "$LIMIT_GPU" --batch-edges 1 \
-          --work-limit 1 --profile "$p"
-        if [ "$A" != "$SMOKE" ]; then  # chunks of 1000 in 16,384-edge unions (D-83)
-          run "$build/cuda-chunks/$pn/$A" "$build" fuzz-diff --backend cuda --heavy 4 --bound "$A" --chunk-rows 1000 --profile "$p"
-          run "$build/cuda-fuse-pack-chunks/$pn/$A" "$build" fuzz-diff --backend cuda --fuse --pack --heavy 4 --bound "$A" \
-            --chunk-rows 1000 --profile "$p"
-        fi
-      done
-      chunked=(--bound "$CHUNKS_GPU" --batch-edges "$chunks_batch" --heavy "$chunks_h" --chunk-rows 1,2,3 --profile "$clean")
-      run "$build/cuda-chunks/clean_all/$CHUNKS_GPU" "$build" fuzz-diff --backend cuda "${chunked[@]}"
-      run "$build/cuda-fuse-pack-chunks/clean_all/$CHUNKS_GPU" "$build" fuzz-diff --backend cuda --fuse --pack "${chunked[@]}"
+      run "$build/cuda/$pn/$A" "$build" fuzz-diff --backend cuda --bound "$A" --profile "$p"
+      run "$build/cuda-fuse-pack/$pn/$A" "$build" fuzz-diff --backend cuda --fuse --pack --bound "$A" --profile "$p"
+      run "$build/cuda-limit1/$pn/$LIMIT_GPU" "$build" fuzz-diff --backend cuda --bound "$LIMIT_GPU" --batch-edges 1 \
+        --work-limit 1 --profile "$p"
+      if [ "$A" != "$SMOKE" ]; then  # chunks of 1000 in 16,384-edge unions (D-83)
+        run "$build/cuda-chunks/$pn/$A" "$build" fuzz-diff --backend cuda --heavy 4 --bound "$A" --chunk-rows 1000 --profile "$p"
+        run "$build/cuda-fuse-pack-chunks/$pn/$A" "$build" fuzz-diff --backend cuda --fuse --pack --heavy 4 --bound "$A" \
+          --chunk-rows 1000 --profile "$p"
+      fi
+      chunked=(--bound "$CHUNKS_GPU" --batch-edges "$chunks_batch" --heavy "$chunks_h" --chunk-rows 1,2,3 --profile "$p")
+      run "$build/cuda-chunks/$pn/$CHUNKS_GPU" "$build" fuzz-diff --backend cuda "${chunked[@]}"
+      run "$build/cuda-fuse-pack-chunks/$pn/$CHUNKS_GPU" "$build" fuzz-diff --backend cuda --fuse --pack "${chunked[@]}"
       ;;
     dev)
-      for p in "${profiles[@]}"; do
-        pn=$(basename "$p" .yaml)
-        run "$build/cpu-alone/$pn/$DEV" "$build" fuzz-diff --bound "$DEV" --batch-edges 1 --profile "$p"
-      done
+      run "$build/cpu-alone/$pn/$DEV" "$build" fuzz-diff --bound "$DEV" --batch-edges 1 --profile "$p"
       run "$build/index-contracts/$DEV" "$build" index-contracts --bound "$DEV"
       ;;
     rel-noopt)
-      for p in "${profiles[@]}"; do
-        pn=$(basename "$p" .yaml)
-        run "$build/cpu/$pn/$A" "$build" fuzz-diff --bound "$A" --profile "$p"
-        run "$build/cpu-limit1/$pn/$A" "$build" fuzz-diff --bound "$A" --batch-edges 1 --work-limit 1 --profile "$p"
-      done
+      run "$build/cpu/$pn/$A" "$build" fuzz-diff --bound "$A" --profile "$p"
+      run "$build/cpu-limit1/$pn/$A" "$build" fuzz-diff --bound "$A" --batch-edges 1 --work-limit 1 --profile "$p"
       ;;
   esac
 done
@@ -148,7 +133,7 @@ def at(path):
         node = node.get(k) if isinstance(node, dict) else None
         if node is None: return None
     return node
-# Every profile enables every block (clean_all also vstats); T4 checks every contract.
+# clean_all enables every block and vstats; T4 checks every contract.
 BLOCKS = {"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc", "lcyc", "tchain", "gs", "fan_oneway_out",
           "fan_total"}
 CONTRACTS = {"list", "prev_same", "range", "head_range", "distinct_first", "distinct_first_ts", "pair_exists",
@@ -163,9 +148,9 @@ def missing(name, build, r):
             idle.append("slab_scc filtering a trigger")
         return "no checks of " + ", ".join(idle) if idle else None
     parts = name.split("/")
-    check, legacy = parts[1], parts[2].startswith("l2_legacy")
+    check = parts[1]
     blocks, rows, stops = r["mismatched_rows_by_block"], r["compared_rows_by_block"], r["compared_stops_by_block"]
-    idle = sorted(b for b in BLOCKS | ({"vstats"} if not legacy else set()) if b not in blocks)
+    idle = sorted(b for b in BLOCKS | {"vstats"} if b not in blocks)
     idle += [b for b in blocks if b != "vstats" and not rows[b] and not stops[b]]
     if "vstats" in blocks and not r["completed_batches_by_block"]["vstats"]:
         idle.append("vstats")
@@ -176,14 +161,14 @@ def missing(name, build, r):
     op = r["path_hits"]["optimised_paths"]
     need = {"cuda": ["light_kernel_triggers", "heavy_kernel_triggers"],
             "cuda-fuse-pack": ["light_kernel_triggers", "heavy_kernel_triggers", "fused_rows"]}
-    slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"] * (not legacy)
-    sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered"] * (not legacy and build != "rel-noopt")
-    sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (not legacy and build != "rel-noopt")
-    sw_direct = ["sweep_direct_writes"] * (not legacy and build != "rel-noopt")
+    slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"]
+    sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered"] * (build != "rel-noopt")
+    sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (build != "rel-noopt")
+    sw_direct = ["sweep_direct_writes"] * (build != "rel-noopt")
     need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + slab + sg
     need["cpu-alone"] = ["sweep_rows"] + sw_clean + slab + sg
-    # Through the chunk driver (SPEC v3 H7): cpu runs dynamic without pruning; a sweep block on cpu
-    # is mined once and put in chunks (sweep_rows).
+    # Through the chunk driver (SPEC v3 H7): cpu runs dynamic; a sweep block on cpu is mined once
+    # and put in chunks (sweep_rows).
     need["cpu-chunks"] = ["sweep_rows"] + sw_clean + sw_direct + slab + sg
     need["cuda-chunks"] = need["cuda"]
     need["cuda-fuse-pack-chunks"] = need["cuda-fuse-pack"]

@@ -1,5 +1,5 @@
-// blz — BlazingAML runtime CLI (SPEC §14). Commands so far: prepare, export-edges, stats (P0);
-// mine (oracle backend), compare, fuzz (P1); train (P2); mine --backend cpu, bench, fuzz-diff (P4);
+// blz — BlazingAML runtime CLI (SPEC §14). Commands so far: prepare, stats (P0); mine (oracle
+// backend), compare (P1); train (P2); mine --backend cpu, bench, fuzz-diff (P4);
 // the cuda backend of mine, bench and fuzz-diff (P5); profiles, manifests, trigger samples,
 // metamorphic and gt-join (SPEC v2 P7); coverage (SPEC v2 P9).
 #include <algorithm>
@@ -41,9 +41,6 @@
 #if BLZ_WITH_XGBOOST
 #include "ml/xgb.hpp"
 #endif
-#include "oracle/oracle.hpp"
-#include "oracle/profile_oracle.hpp"
-#include "runtime/vstats.hpp"
 #include "runtime/chunk_driver.hpp"
 #include "runtime/clean_vstats.hpp"
 #include "runtime/coverage.hpp"
@@ -153,29 +150,13 @@ int prepare(const std::string& dataset, const std::string& out) {
   return 0;
 }
 
-int export_edges(const std::string& graph, const std::string& out) {
-  blz::BlzgView g(graph);
-  std::vector<std::int64_t> rows(g.m() * 4);
-  for (std::uint64_t e = 0; e < g.m(); ++e) {
-    rows[4 * e] = std::int64_t(e);
-    rows[4 * e + 1] = g.src[e];
-    rows[4 * e + 2] = g.dst[e];
-    rows[4 * e + 3] = g.ts[e];
-  }
-  ensure_parent(out);
-  blz::write_npy_i64(out, rows, g.m(), 4);
-  std::fprintf(stderr, "wrote %s: int64[%llu, 4] (eid, src, dst, ts)\n", out.c_str(),
-               (unsigned long long)g.m());
-  return 0;
-}
-
 int stats(const std::string& graph, const std::string& out) {
   auto t0 = Clock::now();
   blz::BlzgView g(graph);
   nlohmann::json profile = blz::profile_stream({g.src, g.dst, g.ts, g.label, g.n(), g.splits()});
   profile["source"] = {{"graph", graph}, {"csv_sha256", blz::to_hex(g.csv_sha256())}};
 
-  // Keep sections other tools merged in (e.g. gfp_tcyc from tools/gfp/e0_tcyc.py).
+  // Keep sections other tools merged in.
   nlohmann::json doc = nlohmann::json::object();
   if (std::filesystem::exists(out)) doc = nlohmann::json::parse(std::ifstream(out));
   doc.update(profile);
@@ -235,11 +216,9 @@ nlohmann::json git_info() {
   return {{"sha", sha}, {"dirty", !run(git + "status --porcelain 2>/dev/null").empty()}};
 }
 
-// Every clean window is (t - delta, t] (SPEC v3 R2); a legacy block's lower bound is its block's.
-nlohmann::json block_params_json(const blz::BlockParams& p, blz::Block b, blz::Family f) {
-  return {{"window", p.window},
-          {"lower", f == blz::Family::legacy && blz::closed_lower_bound(b) ? "closed" : "open"},
-          {"bins", p.bins}};
+// Every window is (t - delta, t] (SPEC v3 R2).
+nlohmann::json block_params_json(const blz::BlockParams& p) {
+  return {{"window", p.window}, {"lower", "open"}, {"bins", p.bins}};
 }
 
 // --blocks: a comma-separated list (in that order), or every block of the profile. `vstats` (a
@@ -288,14 +267,16 @@ std::string file_sha256(const std::string& path) {
   return blz::to_hex(sha.finish());
 }
 
-// The profile part of a manifest (SPEC v2 §3.2).
+// The profile part of a manifest (SPEC v2 §3.2). Every profile is clean, so a row sees the edges
+// with ts <= its own (SPEC v3 R3): not causal.
 nlohmann::json profile_json(const blz::Profile& prof) {
   return {{"name", prof.name},
           {"file", prof.file},
-          {"format", prof.format == 1 ? "v1 feature config" : "profile"},
+          {"format", "profile"},
           {"id", prof.id()},
-          {"causal", prof.causal()},
-          {"row_sees", prof.row_sees()},
+          {"causal", false},
+          {"row_sees", "the edges with ts <= the row's ts, including later edges of the same timestamp (timestamp "
+                       "visibility)"},
           {"resolved", prof.resolved()}};
 }
 
@@ -393,7 +374,7 @@ nlohmann::json block_json(const blz::BlockRun& r, const blz::Profile& prof, cons
       // The kernel times and trigger counts are the fusion's, shared by its blocks.
       if (r.fusion) j["cuda"]["fused"] = r.fusion->name;
     }
-    j.update(block_params_json(r.params, b, prof.family));
+    j.update(block_params_json(r.params));
     if (b == blz::Block::lcyc) j["work_limit"] = r.params.work_limit;  // bindings per trigger; no row reached it
     j["file"] = r.name + ".npy";
     j["columns"] = blz::column_names(b, r.params.bins);
@@ -483,7 +464,7 @@ int mine(const std::string& graph, const std::string& profile_path, const blz::M
     jbe["fuse"] = o.fuse;
     jbe["pack"] = o.pack;
   }
-  if (o.backend == blz::Backend::oracle && prof.family == blz::Family::clean) jbe["quirks"] = quirk_ids;
+  if (o.backend == blz::Backend::oracle) jbe["quirks"] = quirk_ids;
   meta["backend"] = jbe;
   meta["triggers"] = sel.json();
   meta["chunk_rows"] = o.chunk_rows;  // SPEC v3 H7: rows reach the files in chunks of this many triggers
@@ -523,93 +504,6 @@ int mine(const std::string& graph, const std::string& profile_path, const blz::M
     std::ofstream(meta_path) << meta.dump(1) << '\n';
   });
   if (total_saturated > 0) std::fprintf(stderr, "warning: %llu saturated counts\n", (unsigned long long)total_saturated);
-  return 0;
-}
-
-// Vertex statistics (SPEC v2 §8 S2) -> <out>/vstats.npy (float64[rows, 52], GFP's columns) +
-// features.json. Rows are computed and written in chunks, so the output never sits in memory.
-int vstats(const std::string& graph, std::int32_t window, const std::string& backend, int threads,
-           const std::string& triggers, const std::string& out) {
-  const bool gpu = backend == "cuda";
-  if (backend != "cpu" && !gpu) throw std::runtime_error("vstats: --backend is cpu or cuda");
-  if (window <= 0) throw std::runtime_error("vstats: --window must be > 0");
-  if (threads > 0) omp_set_num_threads(threads);
-  auto t0 = Clock::now();
-  blz::BlzgView g(graph);
-  const blz::TriggerSel sel = blz::select_triggers(triggers, g.m(), g.splits());
-  if (gpu && sel.sampled) throw std::runtime_error("vstats --backend cuda takes an eid range, not a sample");
-  const blz::GraphIndex index(g.src, g.dst, g.ts, g.n());
-  std::optional<blz::DeviceGraph> dgraph;
-  if (gpu) dgraph.emplace(index.view());
-  const double build_s = secs(t0);
-  const blz::VstatsParams p{window};
-  std::filesystem::create_directories(out);
-  const std::string path = out + "/vstats.npy", tmp = path + ".tmp";
-  std::ofstream f(tmp, std::ios::binary);
-  if (!f) throw std::runtime_error("cannot write " + tmp);
-  const std::uint64_t rows = sel.rows();
-  const std::string header = blz::npy_header("<f8", rows, blz::kVstatsCols);
-  f.write(header.data(), std::streamsize(header.size()));
-  blz::Sha256 sha;  // of the data bytes, without the header (as dg2_features.py's output_sha256)
-  constexpr std::uint64_t kChunk = 1u << 18;
-  std::vector<double> buf;
-  auto t1 = Clock::now();
-  double compute_s = 0;  // the statistics alone, without the write and the hash
-  for (std::uint64_t a = 0; a < rows; a += kChunk) {
-    const std::uint64_t b = std::min(rows, a + kChunk);
-    buf.assign((b - a) * blz::kVstatsCols, 0.0);
-    blz::TriggerSel part;
-    if (sel.sampled) {
-      part.sampled = true;
-      part.eids.assign(sel.eids.begin() + std::ptrdiff_t(a), sel.eids.begin() + std::ptrdiff_t(b));
-      part.first = part.eids.front();
-      part.last = std::uint64_t(part.eids.back()) + 1;
-    } else {
-      part.first = sel.first + a;
-      part.last = sel.first + b;
-    }
-    const auto tc = Clock::now();
-    if (gpu) blz::vstats_cuda(*dgraph, g.amount_received, p, part.first, part.last, buf.data());
-    else blz::vstats_cpu(index.view(), g.amount_received, p, part, buf.data());
-    compute_s += secs(tc);
-    const auto* bytes = reinterpret_cast<const char*>(buf.data());
-    f.write(bytes, std::streamsize(buf.size() * sizeof(double)));
-    sha.update(bytes, buf.size() * sizeof(double));
-  }
-  f.close();
-  if (!f) throw std::runtime_error("write failed: " + tmp);
-  std::filesystem::rename(tmp, path);
-  const double vs_s = secs(t1);
-  const std::string data_sha = blz::to_hex(sha.finish());
-  if (sel.sampled) blz::write_npy_u32(out + "/triggers.npy", sel.eids, sel.eids.size(), 1);
-  nlohmann::json meta = {
-      {"manifest_version", 2},
-      {"producer", "blz vstats"},
-      {"graph", graph},
-      {"blzg_sha256", file_sha256(graph)},
-      {"csv_sha256", blz::to_hex(g.csv_sha256())},
-      {"triggers", sel.json()},
-      {"backend", {{"name", backend}, {"threads", omp_get_max_threads()}}},
-      {"index_build_seconds", build_s},
-      {"blocks",
-       {{"vstats",
-         {{"file", "vstats.npy"},
-          {"dtype", "float64"},
-          {"columns", blz::vstats_column_names()},
-          {"columns_of_input", {"ts", "amount_received"}},
-          {"window", window},
-          {"rule", "GFP stream-mode vertex statistics (SPEC v2 §8 S2): per side, the node's edges with eid <= e "
-                   "and ts >= ts[e - 1] - window; two-pass population moments in eid order; variance < 1e-5 * "
-                   "mean^2 is reported as 0 with its skew and kurtosis"},
-          {"output_sha256", data_sha},
-          {"mine_seconds", compute_s},
-          {"write_seconds", vs_s - compute_s}}}}},
-      {"peak_rss_mb", peak_rss_mb()},
-      {"git", git_info()}};
-  if (gpu) meta["cuda"] = {{"env", cuda_json()}};
-  std::ofstream(out + "/features.json") << meta.dump(1) << '\n';
-  std::fprintf(stderr, "vstats %s: %llu rows in %.1f s (index %.1f s, write and hash %.1f s), sha256 %s\n",
-               backend.c_str(), (unsigned long long)rows, compute_s, build_s, vs_s - compute_s, data_sha.c_str());
   return 0;
 }
 
@@ -697,75 +591,6 @@ int compare(const std::string& a_path, const std::string& b_path, const std::str
     std::ofstream(report) << doc.dump(1) << '\n';
   }
   return bad_rows.empty() ? 0 : 2;
-}
-
-// Fuzz graphs (SPEC §13.3) plus their oracle features, for tools/gfp/fuzz_vs_gfp.py. Writes
-// graphs.npy (int64[total, 6]: seed, eid, src, dst, ts, window) and <block>.npy (uint32 rows
-// aligned with graphs.npy) for every v1 block, with the graph's window for every block. With
-// lcyc (SPEC v2 §8 S3), also lcyc.npy: the oracle's lcyc rows, length <= the compiled K_MAX, at
-// `work_limit`; every row of a graph that reaches the limit is UINT32_MAX (tools/gfp/lcyc_vs_gfp.py
-// skips those graphs).
-int fuzz(const std::string& seeds, const std::string& bins_opt, int k_max, bool vstats, bool lcyc,
-         std::uint64_t work_limit, const std::string& setting_opt, const std::string& out) {
-  const auto [s0, s1] = parse_range(seeds);
-  const blz::FuzzSetting setting = blz::parse_fuzz_setting(setting_opt);
-  const auto bins = parse_bins(bins_opt);
-  std::vector<std::int64_t> rows;
-  std::map<blz::Block, std::vector<std::uint32_t>> feats;
-  std::vector<double> amounts, vs;  // --vstats (SPEC v2 §8 S2)
-  std::uint64_t limited = 0;        // --lcyc: graphs that reached the work limit
-  for (std::uint64_t seed = s0; seed < s1; ++seed) {
-    const blz::FuzzGraph fg = blz::fuzz_graph(seed, setting);
-    const std::uint64_t m = fg.src.size();
-    if (vstats) {
-      const std::vector<double> a = blz::fuzz_amounts(seed, m);
-      const blz::GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n);
-      blz::TriggerSel all;
-      all.last = m;
-      const std::size_t at = vs.size();
-      vs.resize(at + m * blz::kVstatsCols);
-      blz::vstats_cpu(idx.view(), a, {fg.window}, all, vs.data() + at);
-      amounts.insert(amounts.end(), a.begin(), a.end());
-    }
-    for (std::uint64_t e = 0; e < m; ++e)
-      rows.insert(rows.end(), {std::int64_t(seed), std::int64_t(e), fg.src[e], fg.dst[e],
-                               fg.ts[e], fg.window});
-    const blz::Oracle oracle({fg.src, fg.dst, fg.ts, fg.n});
-    for (blz::Block b : blz::kV1Blocks) {  // GFP's blocks: sg_ord has no GFP counterpart
-      auto& f = feats[b];
-      const std::size_t at = f.size();
-      f.resize(at + m * bins.size(), 0);
-      oracle.mine(b, {fg.window, bins}, k_max, 0, m, f.data() + at);
-    }
-    if (lcyc) {
-      auto& f = feats[blz::Block::lcyc];
-      const std::size_t at = f.size();
-      f.resize(at + m * bins.size(), 0);
-      blz::BlockParams p{fg.window, bins};
-      p.work_limit = work_limit;
-      try {
-        oracle.mine(blz::Block::lcyc, p, blz::compiled_k_max(), 0, m, f.data() + at);
-      } catch (const blz::WorkLimitExceeded&) {
-        std::fill(f.begin() + std::ptrdiff_t(at), f.end(), UINT32_MAX);
-        ++limited;
-      }
-    }
-  }
-  std::filesystem::create_directories(out);
-  const std::uint64_t total = rows.size() / 6;
-  blz::write_npy_i64(out + "/graphs.npy", rows, total, 6);
-  for (auto& [b, f] : feats)
-    blz::write_npy_u32(out + "/" + std::string(blz::block_name(b)) + ".npy", f, total, bins.size());
-  if (vstats) {
-    blz::write_npy_f64(out + "/amounts.npy", amounts, total, 1);
-    blz::write_npy_f64(out + "/vstats.npy", vs, total, blz::kVstatsCols);
-  }
-  std::fprintf(stderr, "seeds %s (%s): %llu edges -> %s\n", seeds.c_str(), blz::fuzz_setting_name(setting),
-               (unsigned long long)total, out.c_str());
-  if (lcyc)
-    std::fprintf(stderr, "lcyc: %llu graphs reached the work limit of %llu bindings (rows UINT32_MAX)\n",
-                 (unsigned long long)limited, (unsigned long long)work_limit);
-  return 0;
 }
 
 #if BLZ_WITH_XGBOOST
@@ -993,7 +818,7 @@ int bench(const std::string& graph, const std::string& config, const std::string
 
   blz::BlzgView g(graph);
   auto t0 = Clock::now();
-  const blz::GraphIndex index(g.src, g.dst, g.ts, g.n(), prof.self_loops());
+  const blz::GraphIndex index(g.src, g.dst, g.ts, g.n(), blz::SelfLoops::drop);
   res["index_build_seconds"] = secs(t0);
   res["index_bytes"] = index.bytes();
   res["csv_sha256"] = blz::to_hex(g.csv_sha256());
@@ -1018,7 +843,7 @@ int bench(const std::string& graph, const std::string& config, const std::string
         for (int r = 0; r <= reps; ++r) {  // r == 0 is the warm-up
           std::fill(feats.begin(), feats.end(), 0u);
           const blz::CpuBlockTiming tm =
-              blz::mine_cpu(index.view(), pb->patterns, p, prof.visibility, all, sched, feats.data());
+              blz::mine_cpu(index.view(), pb->patterns, p, all, sched, feats.data());
           if (ref.empty()) {
             ref = feats;
             jb["output_fnv1a"] = blz::fnv1a(ref);
@@ -1096,7 +921,7 @@ int bench_cuda(const std::string& graph, const std::string& config, int reps, co
 
   blz::BlzgView g(graph);
   auto t0 = Clock::now();
-  const blz::GraphIndex index(g.src, g.dst, g.ts, g.n(), prof.self_loops());
+  const blz::GraphIndex index(g.src, g.dst, g.ts, g.n(), blz::SelfLoops::drop);
   res["index_build_seconds"] = secs(t0);
   res["index_bytes"] = index.bytes();
   res["csv_sha256"] = blz::to_hex(g.csv_sha256());
@@ -1142,11 +967,11 @@ int bench_cuda(const std::string& graph, const std::string& config, int reps, co
       for (int r = 0; r <= reps; ++r) {  // r == 0 is the warm-up
         if (unit.fusion) {
           blz::CudaMiner::FusedTiming ft =
-              miner.mine_fused(dg, *unit.fusion, params, prof.visibility, 0, m, h, outs, pack);
+              miner.mine_fused(dg, *unit.fusion, params, 0, m, h, outs, pack);
           tm = ft.group;
           slot_tm = std::move(ft.slots);
         } else {
-          tm = miner.mine(dg, unit.blocks[0]->patterns, *params[0], prof.visibility, 0, m, h, outs[0], pack);
+          tm = miner.mine(dg, unit.blocks[0]->patterns, *params[0], 0, m, h, outs[0], pack);
           slot_tm = {tm};
         }
         for (std::size_t sl = 0; sl < nslots; ++sl) {
@@ -1383,11 +1208,11 @@ nlohmann::json print_counterexample(const blz::Counterexample& cx, const blz::Di
 }
 
 // AC1 on fuzz graphs (SPEC §13.3), or with --bound L2's bounded code check (SPEC v3 §4.3): a
-// generated backend vs the profile's oracle (the clean oracle for a clean profile, SPEC v3 §3.2),
+// generated backend vs the clean oracle (SPEC v3 §3.2),
 // or with --reference cpu vs the cpu backend's dynamic schedule (backend against backend).
 // Exit code 0 if equal, 2 if not. cuda runs every graph once per light/heavy threshold. With
 // --profile (SPEC v2 §10), the profile's blocks, patterns and k_max; without, every registered
-// legacy pattern (v1). With --chunk-rows, the backend runs through the chunk driver at each chunk
+// pattern (clean_registry_profile). With --chunk-rows, the backend runs through the chunk driver at each chunk
 // size instead of its direct paths (blz::fuzz_diff_chunks, SPEC v3 H7).
 int fuzz_diff(const std::string& seeds, const std::string& bound_opt, std::uint64_t batch_edges,
               const std::string& bins_opt, const std::string& backend, const std::string& heavy_opt,
@@ -1404,7 +1229,7 @@ int fuzz_diff(const std::string& seeds, const std::string& bound_opt, std::uint6
   const bool gpu = backend == "cuda";
   if ((fuse || pack) && backend != "cuda") throw std::runtime_error("--fuse and --pack are for --backend cuda");
   const blz::Reference ref = reference == "cpu" ? blz::Reference::cpu : blz::Reference::oracle;
-  const blz::Profile prof = profile_path.empty() ? blz::registry_profile() : blz::load_profile(profile_path);
+  const blz::Profile prof = profile_path.empty() ? blz::clean_registry_profile() : blz::load_profile(profile_path);
   if (ref == blz::Reference::oracle) blz::check_profile_backend(prof, blz::Backend::oracle);
   else blz::check_profile_backend(prof, blz::Backend::cpu);
   blz::check_profile_backend(prof, blz::parse_backend(backend));
@@ -1570,7 +1395,7 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
   const auto [s0, s1] = parse_range(seeds);
   const blz::FuzzSetting setting = blz::parse_fuzz_setting(setting_opt);
   const blz::Backend be = blz::parse_backend(backend);
-  const blz::Profile prof = profile_path.empty() ? blz::registry_profile() : blz::load_profile(profile_path);
+  const blz::Profile prof = profile_path.empty() ? blz::clean_registry_profile() : blz::load_profile(profile_path);
   const auto bins = fuzz_bins(bins_opt, !profile_path.empty());
   const std::vector<std::uint32_t> thresholds = parse_thresholds(heavy_opt);
   auto t0 = Clock::now();
@@ -1589,7 +1414,7 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
       tb += r.vstats_mismatched_rows[int(t)];
     }
     bad += tb;
-    tests[blz::meta_test_name(t)] = {{"applies", blz::meta_test_applies(t, prof, be)},
+    tests[blz::meta_test_name(t)] = {{"applies", blz::meta_test_applies(t, prof)},
                                      {"rows_compared", r.rows_compared[int(t)]},
                                      {"mismatched_rows", tb},
                                      {"mismatched_rows_by_block", per_block}};
@@ -1964,15 +1789,11 @@ int main(int argc, char** argv) {
   prep->add_option("--dataset", dataset, "configs/datasets/<id>.yaml")->required();
   prep->add_option("--out", out)->required();
 
-  auto* exp = app.add_subcommand("export-edges", ".blzg -> edges.npy (int64[m,4]) for tools/gfp");
-  exp->add_option("--graph", graph)->required();
-  exp->add_option("--out", out)->required();
-
   auto* st = app.add_subcommand("stats", "E0 dataset profile (without the GFP part)");
   st->add_option("--graph", graph)->required();
   st->add_option("--out", out)->required();
 
-  std::string config, profile, backend = "oracle", blocks, triggers = "all", schedule = "dynamic";
+  std::string profile, backend = "oracle", blocks, triggers = "all", schedule = "dynamic";
   int threads = 0;
   std::uint64_t edges = 0;  // mine --edges (0: every edge)
   std::uint32_t heavy = blz::kDefaultHeavyThreshold;
@@ -2007,9 +1828,7 @@ int main(int argc, char** argv) {
   };
   auto* mn = app.add_subcommand("mine", "Mine feature blocks -> <out>/<block>.npy + features.json (the manifest)");
   mn->add_option("--graph", graph)->required();
-  auto* mn_prof = mn->add_option("--profile", profile, "semantic profile (configs/profiles/*.yaml, SPEC v2 §3.1)");
-  auto* mn_cfg = mn->add_option("--config", config, "a v1 feature config (or a profile)");
-  mn_prof->excludes(mn_cfg);
+  mn->add_option("--profile", profile, "semantic profile (configs/profiles/*.yaml, SPEC v2 §3.1)")->required();
   add_backend_flags(mn);
   mn->add_option("--blocks", blocks, "comma-separated, vstats included; default: every block of the profile");
   mn->add_option("--triggers", triggers, "all | train | test | fit | val | range:a:b | sample:<pct>:<seed>");
@@ -2046,32 +1865,11 @@ int main(int argc, char** argv) {
   cmp->add_option("--report", report, "merge the summary into this JSON file");
   cmp->add_option("--name", name, "key (JSON pointer path) in --report")->needs("--report");
 
-  std::string seeds, bins = "2..33";
-  int k_max = 64;
-  auto* fz = app.add_subcommand("fuzz", "Fuzz graphs + oracle features (SPEC §13.3)");
-  fz->add_option("--seeds", seeds, "a:b")->required();
-  fz->add_option("--bins", bins);
-  fz->add_option("--k-max", k_max, "tcyc cap; the default exceeds every fuzz graph's n");
-  bool fz_vstats = false;
-  fz->add_flag("--vstats", fz_vstats, "also amounts.npy and vstats.npy (SPEC v2 §8 S2): window = the graph's");
-  bool fz_lcyc = false;
-  fz->add_flag("--lcyc", fz_lcyc, "also lcyc.npy (SPEC v2 §8 S3): length <= the compiled K_MAX; limited graphs' rows UINT32_MAX");
-  fz->add_option("--work-limit", work_limit, "--lcyc: bindings per trigger");
+  std::string seeds;
   std::string setting = "dense";
   const auto setting_check = CLI::IsMember({"dense", "sparse"});
   const char* setting_help = "fuzz graphs: dense (v1) or sparse (time spans of many windows, edges on the window "
                              "bounds, several components; SPEC v3 §4.4)";
-  fz->add_option("--setting", setting, setting_help)->check(setting_check);
-  fz->add_option("--out", out)->required();
-
-  std::int32_t vs_window = 0;
-  auto* vsc = app.add_subcommand("vstats", "Vertex statistics (SPEC v2 §8 S2) -> <out>/vstats.npy (float64) + features.json");
-  vsc->add_option("--graph", graph)->required();
-  vsc->add_option("--window", vs_window, "GFP's time_window: the largest pattern window of its call (F1: 86400)")->required();
-  vsc->add_option("--backend", backend, "cpu | cuda")->check(CLI::IsMember({"cpu", "cuda"}));
-  vsc->add_option("--threads", threads);
-  vsc->add_option("--triggers", triggers, "all | train | test | fit | val | range:a:b | sample:<pct>:<seed>");
-  vsc->add_option("--out", out)->required();
 
   std::string features, set, xgb = "configs/xgb_default.yaml";
   auto* tr = app.add_subcommand("train", "XGBoost on the train split, metrics on the test split");
@@ -2092,16 +1890,14 @@ int main(int argc, char** argv) {
   int reps = 5;
   auto* bn = app.add_subcommand("bench", "E4/E5: time the CPU or CUDA backend per block (SPEC §12)");
   bn->add_option("--graph", graph)->required();
-  auto* bn_prof = bn->add_option("--profile", profile, "semantic profile (SPEC v2 §3.1)");
-  auto* bn_cfg = bn->add_option("--config", config, "a v1 feature config (or a profile)");
-  bn_prof->excludes(bn_cfg);
+  bn->add_option("--profile", profile, "semantic profile (SPEC v2 §3.1)")->required();
   bn->add_option("--backend", backend)->check(CLI::IsMember({"cpu", "cuda"}))->required();
   bn->add_option("--threads", threads_list, "comma-separated thread counts");
   bn->add_option("--reps", reps, "timed runs after one warm-up");
   bn->add_option("--schedule", schedules, "cpu: comma-separated: dynamic, sorted");
   bn->add_option("--heavy", heavy_list, "cuda: comma-separated light/heavy thresholds; 'all' = every trigger light "
                                         "(default 32)");
-  bn->add_option("--blocks", blocks, "comma-separated; default: every block in the config");
+  bn->add_option("--blocks", blocks, "comma-separated; default: every block of the profile");
   bn->add_flag("--fuse", fuse, "cuda: time each compiled fusion's blocks as one unit (SPEC v2 §8 S7)");
   bn->add_flag("--pack", pack, "cuda: packed D2H (SPEC v2 §8 S7)");
   bn->add_option("--out", out, "merge the result into this JSON file")->required();
@@ -2147,12 +1943,13 @@ int main(int argc, char** argv) {
   ic->add_option("--name", name, "key (JSON pointer path) in --report")->needs("--report");
 
   std::string mt_backend = "cpu";
-  auto* mt = app.add_subcommand("metamorphic", "SPEC v2 §3.4: prefix closure, relabeling, time shift, tcyc and tchain visibility invariance, order relaxation on fuzz graphs");
+  auto* mt = app.add_subcommand("metamorphic", "SPEC v2 §3.4, SPEC v3 R3: prefix closure, relabeling, time shift, order "
+                                               "relaxation, tie permutation and duplicate (u, v, t) on fuzz graphs");
   mt->add_option("--seeds", seeds, "a:b")->required();
   mt->add_option("--bins", fd_bins, "default: the profile's bins per block, or 2..33 without --profile");
   mt->add_option("--backend", mt_backend)->check(CLI::IsMember({"oracle", "cpu", "cuda"}));
   mt->add_option("--heavy", fd_heavy, "cuda: light/heavy thresholds, each run on every graph");
-  mt->add_option("--profile", profile, "default: every registered pattern (v1)");
+  mt->add_option("--profile", profile, "default: every registered pattern (clean_registry_profile)");
   mt->add_option("--work-limit", work_limit, "lcyc: bindings per trigger; a graph past it is reported, not compared");
   mt->add_option("--setting", setting, setting_help)->check(setting_check);
   mt->add_option("--report", report, "merge the summary into this JSON file");
@@ -2178,12 +1975,7 @@ int main(int argc, char** argv) {
   CLI11_PARSE(app, argc, argv);
   try {
     if (*prep) return prepare(dataset, out);
-    if (*exp) return export_edges(graph, out);
     if (*st) return stats(graph, out);
-    if (*mn || *bn) {
-      if (profile.empty() == config.empty()) throw std::runtime_error("give one of --profile and --config");
-      if (profile.empty()) profile = config;
-    }
     if (*mn) return mine(graph, profile, mine_options(quirks), blocks, triggers, edges, out);
     if (*ms) return measure(graph, profile, mine_options(""), ms_reps, triggers, ms_out, ms_name);
     if (*bn) {
@@ -2223,8 +2015,6 @@ int main(int argc, char** argv) {
       if (!report.empty() && name.empty()) throw std::runtime_error("--report needs --name");
       return compare(a_npy, b_npy, graph, tw, first_eid, report, name);
     }
-    if (*fz) return fuzz(seeds, bins, k_max, fz_vstats, fz_lcyc, work_limit, setting, out);
-    if (*vsc) return vstats(graph, vs_window, backend == "oracle" ? "cpu" : backend, threads, triggers, out);
     if (*tr && !score_test) throw std::runtime_error("--score-test=false: this command scores the test split (SPEC v3 §6.4)");
     if (*tr) return train(graph, features, set, xgb, out, name.empty() ? set : name, threads);
   } catch (const std::exception& e) {

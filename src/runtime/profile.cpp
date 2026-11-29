@@ -12,7 +12,6 @@
 #include <yaml-cpp/yaml.h>
 
 #include "common/sha256.hpp"
-#include "runtime/cpu_backend.hpp"
 
 namespace blz {
 
@@ -39,23 +38,21 @@ bool is_ident(const std::string& s) {
   return std::all_of(s.begin(), s.end(), [](char c) { return std::isalnum((unsigned char)c) || c == '_'; });
 }
 
-// The patterns whose definitions the oracle computes for each block: the legacy oracle's (SPEC
-// §4.3–§4.6, §9) and the clean oracle's (SPEC v3 §3.2).
-std::vector<std::string> oracle_patterns(Block b, Family f) {
-  const std::string pre = f == Family::clean ? "clean_" : "";
+// The patterns whose definitions the clean oracle (SPEC v3 §3.2) computes for each block.
+std::vector<std::string> oracle_patterns(Block b) {
   switch (b) {
-    case Block::fan_in: return {pre + "fan_in"};
-    case Block::fan_out: return {pre + "fan_out"};
-    case Block::deg_in: return {pre + "deg_in"};
-    case Block::deg_out: return {pre + "deg_out"};
-    case Block::sg: return {pre + "sg_gather", pre + "sg_scatter"};
-    case Block::tcyc: return {pre + "tcyc"};
-    case Block::sg_ord: return {f == Family::clean ? "clean_sg_ord" : "sg_ordered"};
-    case Block::lcyc: return {pre + "lcyc"};
-    case Block::fan_oneway_out: return {pre + "fan_oneway_out"};
-    case Block::fan_total: return {pre + "fan_total"};
-    case Block::tchain: return {pre + "tchain"};
-    case Block::gs: return {pre + "gs"};
+    case Block::fan_in: return {"clean_fan_in"};
+    case Block::fan_out: return {"clean_fan_out"};
+    case Block::deg_in: return {"clean_deg_in"};
+    case Block::deg_out: return {"clean_deg_out"};
+    case Block::sg: return {"clean_sg_gather", "clean_sg_scatter"};
+    case Block::tcyc: return {"clean_tcyc"};
+    case Block::sg_ord: return {"clean_sg_ord"};
+    case Block::lcyc: return {"clean_lcyc"};
+    case Block::fan_oneway_out: return {"clean_fan_oneway_out"};
+    case Block::fan_total: return {"clean_fan_total"};
+    case Block::tchain: return {"clean_tchain"};
+    case Block::gs: return {"clean_gs"};
   }
   return {};
 }
@@ -114,32 +111,10 @@ BlockParams read_params(const YAML::Node& blk, const std::string& file, const st
   return bp;
 }
 
-Family family_of(const PatternInfo& p) { return is_clean(p) ? Family::clean : Family::legacy; }
-
 const PatternInfo* find_pattern(std::span<const PatternInfo> registry, const std::string& name) {
   for (const PatternInfo& p : registry)
     if (name == p.name) return &p;
   return nullptr;
-}
-
-Profile parse_v1(const YAML::Node& root, std::string_view text, const std::string& file,
-                 std::span<const PatternInfo> registry) {
-  const FeatureConfig cfg = parse_feature_config(text, file);  // validates, v1 messages
-  Profile p;
-  p.file = file;
-  p.name = std::filesystem::path(file).stem().string();
-  p.format = 1;
-  p.k_max = cfg.k_max;
-  p.k_max_loc = root["k_max"] ? at(file, root["k_max"].Mark()) : file;
-  p.visibility_loc = file;
-  for (auto kv : root["blocks"]) {
-    const std::string name = kv.first.as<std::string>();
-    ProfileBlock pb{*parse_block(name), {}, *cfg[*parse_block(name)], at(file, kv.first.Mark())};
-    for (const PatternInfo& pi : registry)
-      if (name == pi.block && !is_clean(pi)) pb.patterns.push_back(&pi);
-    p.blocks.push_back(std::move(pb));
-  }
-  return p;
 }
 
 Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<const PatternInfo> registry) {
@@ -147,29 +122,19 @@ Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<cons
              "the profile");
   Profile p;
   p.file = file;
-  p.format = 2;
   const YAML::Node name = required(root, "profile", file, "the profile");
   p.name = scalar_as<std::string>(name, file, "'profile'");
   if (!is_ident(p.name)) fail(at(file, name.Mark()), "'profile' must be an identifier, found '" + p.name + "'");
 
-  p.family_loc = file;
-  if (const YAML::Node fam = root["family"]) {
-    p.family_loc = at(file, fam.Mark());
-    const auto f = scalar_as<std::string>(fam, file, "'family'");
-    if (f == "clean") p.family = Family::clean;
-    else if (f != "legacy") fail(p.family_loc, "family must be legacy or clean, found '" + f + "'");
-  }
-  const bool clean = p.family == Family::clean;
+  const YAML::Node fam = required(root, "family", file, "the profile");
+  const auto f = scalar_as<std::string>(fam, file, "'family'");
+  if (f != "clean") fail(at(file, fam.Mark()), "family must be clean (SPEC v3 §3.2), found '" + f + "'");
 
+  // Every clean pattern pins visibility: timestamp (E207), so the profile's must be that too.
   const YAML::Node vis = required(root, "visibility", file, "the profile");
-  p.visibility_loc = at(file, vis.Mark());
   const auto v = scalar_as<std::string>(vis, file, "'visibility'");
-  if (v == "stream") p.visibility = Visibility::stream;
-  else if (v == "timestamp") p.visibility = Visibility::timestamp;
-  else fail(p.visibility_loc, "visibility must be stream or timestamp, found '" + v + "'");
-  if (clean && p.visibility != Visibility::timestamp)
-    fail_code(p.visibility_loc, "E403",
-              "a clean profile (family: clean, " + p.family_loc + ") has visibility: timestamp (SPEC v3 R3), found " + v);
+  if (v != "timestamp")
+    fail_code(at(file, vis.Mark()), "E403", "a clean profile has visibility: timestamp (SPEC v3 R3), found '" + v + "'");
 
   const YAML::Node cr = required(root, "credit", file, "the profile");
   const auto c = scalar_as<std::string>(cr, file, "'credit'");
@@ -182,9 +147,6 @@ Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<cons
 
   if (const YAML::Node vs = root["vstats"]) {
     const std::string loc = at(file, vs.Mark());
-    if (!clean)
-      fail_code(loc, "E403", "vstats (vertex statistics, SPEC v3 R8) is in clean profiles only, and the profile is " +
-                                 std::string(family_name(p.family)) + " (" + p.family_loc + ")");
     if (!vs.IsMap()) fail(loc, "vstats must be a map: {window: <seconds>}");
     check_keys(vs, file, {"window"}, "vstats");
     const YAML::Node w = required(vs, "window", file, "vstats");
@@ -206,9 +168,6 @@ Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<cons
     if (!blk.IsMap()) fail(at(file, blk.Mark()), "block " + bname + " must be a map");
     check_keys(blk, file, {"patterns", "window", "bins"}, "block " + bname);
     ProfileBlock pb{*b, {}, read_params(blk, file, bname), bloc};
-    if (pb.params.bins.empty() && !clean)
-      fail_code(bloc, "E403", "block " + bname + " has no bins: a count block (SPEC v3 R7) is only in a clean "
-                              "profile (family: clean)");
     const YAML::Node pats = required(blk, "patterns", file, "block " + bname);
     if (!pats.IsSequence() || pats.size() == 0)
       fail(at(file, pats.Mark()), bname + ": patterns must be a non-empty list");
@@ -222,14 +181,8 @@ Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<cons
                                     "', not '" + bname + "'");
       if (std::find(pb.patterns.begin(), pb.patterns.end(), pi) != pb.patterns.end())
         fail(ploc, bname + ": pattern '" + pname + "' is listed twice");
-      if (family_of(*pi) != p.family)
-        fail_code(ploc, "E403", "pattern '" + pname + "' (" + pi->file + ") is a " + pi->family +
-                                    " pattern, but the profile is " + family_name(p.family) +
-                                    " (SPEC v3 §3.2: a profile never mixes the families)");
-      if (*pi->visibility && v != pi->visibility)
-        fail_code(ploc, "E403", "pattern '" + pname + "' pins visibility: " + pi->visibility + " (" +
-                                    pi->visibility_loc + "), but the profile has visibility: " + v + " (" +
-                                    p.visibility_loc + ")");
+      if (!is_clean(*pi))
+        fail_code(ploc, "E403", "pattern '" + pname + "' (" + pi->file + ") is not a clean pattern (SPEC v3 §3.2)");
       if (pb.params.bins.empty() && !pi->one_instance)
         fail_code(ploc, "E403", "pattern '" + pname + "' (" + pi->file + ") can emit more than one instance per "
                                     "trigger, so block " + bname + " needs bins: a count block (no bins, SPEC v3 R7) "
@@ -243,8 +196,6 @@ Profile parse_v2(const YAML::Node& root, const std::string& file, std::span<cons
 
 }  // namespace
 
-const char* visibility_name(Visibility v) { return v == Visibility::stream ? "stream" : "timestamp"; }
-const char* family_name(Family f) { return f == Family::clean ? "clean" : "legacy"; }
 const char* backend_name(Backend b) {
   return b == Backend::oracle ? "oracle" : b == Backend::cpu ? "cpu" : "cuda";
 }
@@ -261,21 +212,6 @@ const ProfileBlock* Profile::find(Block b) const {
   return nullptr;
 }
 
-bool Profile::causal() const { return visibility == Visibility::stream; }
-
-std::string Profile::row_sees() const {
-  return visibility == Visibility::stream ? "the edges with eid <= the row's eid (stream visibility)"
-                                          : "the edges with ts <= the row's ts, including later edges of the same "
-                                            "timestamp (timestamp visibility)";
-}
-
-FeatureConfig Profile::feature_config() const {
-  FeatureConfig cfg;
-  cfg.k_max = k_max;
-  for (const ProfileBlock& pb : blocks) cfg[pb.block] = pb.params;
-  return cfg;
-}
-
 nlohmann::json Profile::resolved() const {
   nlohmann::json order = nlohmann::json::array(), out = nlohmann::json::object();
   for (const ProfileBlock& pb : blocks) {
@@ -286,9 +222,8 @@ nlohmann::json Profile::resolved() const {
       pats.push_back({{"name", pi->name}, {"spec", pi->file}, {"spec_sha256", pi->spec_sha256}});
     out[bname] = {{"patterns", pats}, {"window", pb.params.window}, {"bins", pb.params.bins}};
   }
-  nlohmann::json r = {{"version", 2}, {"profile", name}, {"visibility", visibility_name(visibility)},
-                      {"credit", "trigger"}, {"k_max", k_max}, {"block_order", order}, {"blocks", out}};
-  if (family == Family::clean) r["family"] = "clean";
+  nlohmann::json r = {{"version", 2}, {"profile", name}, {"visibility", "timestamp"}, {"credit", "trigger"},
+                      {"k_max", k_max},  {"block_order", order}, {"blocks", out},         {"family", "clean"}};
   if (vstats) r["vstats"] = {{"window", vstats->window}};
   return r;
 }
@@ -302,12 +237,8 @@ nlohmann::json Profile::canonical() const {
     for (const PatternInfo* pi : pb.patterns) pats.push_back(pi->spec_sha256);
     out[bname] = {{"patterns", pats}, {"window", pb.params.window}, {"bins", pb.params.bins}};
   }
-  nlohmann::json c = {{"visibility", visibility_name(visibility)},
-                      {"credit", "trigger"},
-                      {"k_max", k_max},
-                      {"blocks", out},
-                      {"block_order", order}};
-  if (family == Family::clean) c["family"] = "clean";
+  nlohmann::json c = {{"visibility", "timestamp"}, {"credit", "trigger"},     {"k_max", k_max},
+                      {"blocks", out},              {"block_order", order}, {"family", "clean"}};
   if (vstats) c["vstats"] = {{"window", vstats->window}};
   return c;
 }
@@ -326,11 +257,8 @@ Profile parse_profile(std::string_view yaml_text, const std::string& file, std::
   }
   const YAML::Node& root = loaded;  // const: operator[] must not insert keys
   if (!root.IsMap()) fail(file, "top level must be a map");
-  if (!root["version"]) return parse_v1(root, yaml_text, file, registry);
-  const int version = scalar_as<int>(root["version"], file, "'version'");
-  if (version != 2)
-    fail(at(file, root["version"].Mark()),
-         "a profile has version: 2 (a v1 feature config has no version key), found " + std::to_string(version));
+  const int version = scalar_as<int>(required(root, "version", file, "the profile"), file, "'version'");
+  if (version != 2) fail(at(file, root["version"].Mark()), "a profile has version: 2, found " + std::to_string(version));
   return parse_v2(root, file, registry);
 }
 
@@ -338,43 +266,25 @@ Profile load_profile(const std::string& path, std::span<const PatternInfo> regis
   return parse_profile(read_text(path), path, registry);
 }
 
-namespace {
-
-Profile family_registry_profile(std::span<const PatternInfo> registry, Family family) {
+Profile clean_registry_profile(std::span<const PatternInfo> registry) {
   Profile p;
   p.file = "(registry)";
-  p.name = family == Family::clean ? "clean_registry" : "registry";
-  p.family = family;
-  p.format = family == Family::clean ? 2 : 1;  // a v2 profile runs no v1 start-up check
-  if (family == Family::clean) p.visibility = Visibility::timestamp;
-  p.family_loc = p.visibility_loc = p.k_max_loc = p.file;
+  p.name = "clean_registry";
+  p.k_max_loc = p.file;
   for (const PatternInfo& pi : registry)
-    if (const ConstInfo* k = find_const(pi, "K_MAX"); k && family_of(pi) == family) p.k_max = int(k->value);
+    if (const ConstInfo* k = find_const(pi, "K_MAX"); k && is_clean(pi)) p.k_max = int(k->value);
   for (Block b : kAllBlocks) {
-    // Legacy lcyc runs only from a profile that lists it (SPEC v2 §8 S3): on dense fuzz graphs its
-    // unordered search reaches the work limit, which the v1 fuzz and metamorphic runs do not expect.
-    if (b == Block::lcyc && family == Family::legacy) continue;
     ProfileBlock pb{b, {}, {}, p.file};
     for (const PatternInfo& pi : registry)
-      if (block_name(b) == pi.block && family_of(pi) == family) pb.patterns.push_back(&pi);
+      if (block_name(b) == pi.block && is_clean(pi)) pb.patterns.push_back(&pi);
     if (!pb.patterns.empty()) p.blocks.push_back(std::move(pb));
   }
-  if (family == Family::clean) p.vstats = ProfileVstats{0, p.file};
+  p.vstats = ProfileVstats{0, p.file};
   return p;
 }
 
-}  // namespace
-
-Profile registry_profile(std::span<const PatternInfo> registry) {
-  return family_registry_profile(registry, Family::legacy);
-}
-
-Profile clean_registry_profile(std::span<const PatternInfo> registry) {
-  return family_registry_profile(registry, Family::clean);
-}
-
-std::vector<std::uint32_t> fuzz_bins(const Profile& prof, const ProfileBlock& pb, std::span<const std::uint32_t> bins) {
-  const bool count = prof.family == Family::clean && pb.params.bins.empty() &&
+std::vector<std::uint32_t> fuzz_bins(const ProfileBlock& pb, std::span<const std::uint32_t> bins) {
+  const bool count = pb.params.bins.empty() &&
                      std::all_of(pb.patterns.begin(), pb.patterns.end(), [](const PatternInfo* pi) { return pi->one_instance; });
   if (count) return {};
   std::vector<std::uint32_t> v = bins.empty() ? pb.params.bins : std::vector<std::uint32_t>(bins.begin(), bins.end());
@@ -386,7 +296,7 @@ void check_profile_backend(const Profile& p, Backend b) {
   const std::string be = backend_name(b);
   if (b == Backend::oracle) {
     for (const ProfileBlock& pb : p.blocks) {
-      std::vector<std::string> got, want = oracle_patterns(pb.block, p.family);
+      std::vector<std::string> got, want = oracle_patterns(pb.block);
       for (const PatternInfo* pi : pb.patterns) got.push_back(pi->name);
       std::sort(got.begin(), got.end());
       std::sort(want.begin(), want.end());
@@ -394,15 +304,10 @@ void check_profile_backend(const Profile& p, Backend b) {
         std::string w;
         for (const auto& s : want) w += (w.empty() ? "" : ", ") + s;
         fail_code(pb.loc, "E404",
-                  std::string(p.family == Family::clean ? "the clean oracle" : "the oracle") + " computes block " +
-                      std::string(block_name(pb.block)) + " as the patterns [" + w +
-                      "] together; it cannot run another pattern list");
+                  "the clean oracle computes block " + std::string(block_name(pb.block)) + " as the patterns [" +
+                      w + "] together; it cannot run another pattern list");
       }
     }
-    return;
-  }
-  if (p.format == 1) {  // a v1 feature config: the v1 start-up checks (E402, K_MAX), unchanged
-    check_backend_config(p.feature_config(), p.file);
     return;
   }
   for (const ProfileBlock& pb : p.blocks)

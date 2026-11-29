@@ -447,7 +447,7 @@ def resolved_base_score(config_json):
 
 def fit(data, recipe, set_name, cols=None):
     """Trains on data.splits["fit"] and scores data.splits["val"]. cols: the (name, getter)
-    columns, for sets other than xgb_only and all (bench/dg2/e8.py); default recipe_columns()."""
+    columns, for sets other than xgb_only and all (E8, bench/dg2/e8.py at 3f7b780); default recipe_columns()."""
     cols = recipe_columns(data, recipe, set_name) if cols is None else cols
     params, rounds, threshold, batch_rows = xgb_setup(recipe)
     (fa, fb), (va, vb) = data.splits["fit"], data.splits["val"]

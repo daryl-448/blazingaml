@@ -34,7 +34,7 @@
 
 #include "blz/slab_scc.hpp"
 #include "graph/index.hpp"
-#include "oracle/profile_oracle.hpp"
+#include "oracle/clean_oracle.hpp"
 #include "runtime/cpu_backend.hpp"
 #include "runtime/fuzz_diff.hpp"
 #if defined(BLZ_WITH_CUDA)
@@ -237,9 +237,9 @@ void relabel(Draft& d, Rng& r) {
   if (r.chance(20)) d.n += std::uint32_t(r.in(1, 3));
 }
 
-// Every window that matters to a graph of this span (R2: the window (t - delta, t], the legacy
-// [t - delta, t]; SPEC v3 §4.3: delta near the span): 1, the span and its neighbours, a gap between
-// two edges, the profiles' windows, and the largest.
+// Every window that matters to a graph of this span (R2: the window (t - delta, t]; SPEC v3 §4.3:
+// delta near the span): 1, the span and its neighbours, a gap between two edges, the profile's
+// windows, and the largest.
 std::vector<std::int64_t> windows_near(const Draft& d, Rng& r) {
   const std::int64_t s = d.span();
   std::vector<std::int64_t> w = {1, s - 1, s, s + 1, 21600, 86400, kTsMax - 1, kTsMax};
@@ -251,7 +251,7 @@ std::vector<std::int64_t> windows_near(const Draft& d, Rng& r) {
 }
 
 // The case of a sorted draft: one or two of `windows` (clamped to [1, INT32_MAX]), the amounts,
-// sometimes a subset of the profiles' bins for every block, and the CUDA thresholds.
+// sometimes a subset of the profile's bins for every block, and the CUDA thresholds.
 Case finish(const Draft& d, Rng& r, const std::vector<std::int64_t>& windows) {
   Case c;
   c.g.n = d.n;
@@ -266,7 +266,7 @@ Case finish(const Draft& d, Rng& r, const std::vector<std::int64_t>& windows) {
     if (std::find(c.windows.begin(), c.windows.end(), w) == c.windows.end()) c.windows.push_back(w);
   }
   c.amount = fuzz_amounts(r.next(), d.m());
-  if (r.chance(25)) {  // the profiles' bins: 2..10 and clean sg's 13, 16, 20
+  if (r.chance(25)) {  // the profile's bins: 2..10 and sg's 13, 16, 20
     for (const std::uint32_t b : {2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 13u, 16u, 20u})
       if (r.chance(40)) c.bins.push_back(b);
   }
@@ -341,15 +341,11 @@ rc::Gen<Case> cases(Build build) {
   });
 }
 
-// ---- fuzz_diff over every profile and path ------------------------------------------------------
+// ---- fuzz_diff over every path --------------------------------------------------------------------
 
-// The L2 profiles (SPEC v3 §4.3): clean_all (every clean pattern and vstats), and every legacy
-// pattern under each visibility.
-const std::vector<Profile>& profiles() {
-  static const std::vector<Profile> p = {
-      load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/clean_all.yaml"),
-      load_profile(std::string(BLZ_SOURCE_DIR) + "/tests/profiles/l2_legacy_stream.yaml"),
-      load_profile(std::string(BLZ_SOURCE_DIR) + "/tests/profiles/l2_legacy_tsvis.yaml")};
+// The L2 profile (SPEC v3 §4.3): clean_all, every clean pattern and vstats.
+const Profile& clean_all() {
+  static const Profile p = load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/clean_all.yaml");
   return p;
 }
 
@@ -400,7 +396,7 @@ struct Hits {
         (unsigned long long)heavy, (unsigned long long)vstats_sides);
     for (const auto& [t, k] : tags) std::printf("  %s: %llu\n", t.c_str(), (unsigned long long)k);
   }
-  // Every block of the profiles had nonzero rows.
+  // Every block of the profile had nonzero rows.
   bool every_block() const {
     return std::all_of(nonzero.begin(), nonzero.end(), [](std::uint64_t k) { return k > 0; });
   }
@@ -408,14 +404,14 @@ struct Hits {
 
 // Which CUDA runs a case gets, on one profile, as a GPU run costs milliseconds even on a small
 // graph: `rotating`, two of cuda plain, packed, and fused and packed, each at one of H = 0, c.heavy
-// and all; `packed_heavy`, cuda packed at H = 0 alone. c.gpu picks the profile (c.gpu % 3), the
-// thresholds' rotation (c.gpu / 3 % 3) and the pair (c.gpu / 9 % 3).
+// and all; `packed_heavy`, cuda packed at H = 0 alone. c.gpu picks the thresholds' rotation
+// (c.gpu / 3 % 3) and the pair (c.gpu / 9 % 3).
 enum class Gpu { rotating, packed_heavy };
 enum class Run { plain, packed, fused };
 constexpr std::array<std::array<Run, 2>, 3> kRunPairs = {
     {{Run::plain, Run::packed}, {Run::fused, Run::plain}, {Run::packed, Run::fused}}};
 
-// fuzz_diff on c alone: the CPU on every profile (both schedules, the H1 and H2 filters both ways)
+// fuzz_diff on c alone: the CPU on clean_all (both schedules, the H1 and H2 filters both ways)
 // against the oracle; in a CUDA build, the `gpu` runs against the CPU's rows and vstats, which equal
 // the oracle's once the CPU's check passed. Returns the first counterexample, as fuzz-diff prints
 // it.
@@ -430,10 +426,9 @@ std::optional<std::string> diff(const Case& c, Hits& hits, [[maybe_unused]] Gpu 
     if (d.bad_seeds.empty()) return std::nullopt;
     return "profile " + p.name + "\n" + counterexample_text(*d.counterexample, src);
   };
-  for (const Profile& p : profiles())
-    if (auto b = bad(p, fuzz_diff_cpu(p, src, c.bins, c.work_limit))) return b;
+  const Profile& p = clean_all();
+  if (auto b = bad(p, fuzz_diff_cpu(p, src, c.bins, c.work_limit))) return b;
 #if defined(BLZ_WITH_CUDA)
-  const Profile& p = profiles()[c.gpu % 3];
   const std::uint32_t h[] = {0, c.heavy, kAllLight};
   if (gpu == Gpu::packed_heavy)
     return bad(p, fuzz_diff_cuda(p, src, c.bins, {h, 1}, c.work_limit, {false, true}, Reference::cpu));
@@ -535,8 +530,8 @@ Case planted(Rng& r, int) {
   for (std::uint32_t i = n; i > 1; --i) std::swap(id[i - 1], id[r.below(i)]);
   // The hops id[0] -> id[1] -> ... -> id[k - 1], then the trigger id[k - 1] -> id[0] (a cycle) or
   // -> id[k] (a chain).
-  // Most instances are complete: strictly increasing hop times before the trigger (legacy and
-  // clean both count it) and every window past the span (R2's open lower end). The others may have
+  // Most instances are complete: strictly increasing hop times before the trigger (the clean rules
+  // count it) and every window past the span (R2's open lower end). The others may have
   // ties, two hop times swapped, or a window at the span or below it.
   const bool complete = r.chance(60);
   std::vector<std::int64_t> hop_t;
@@ -686,7 +681,7 @@ std::string row_text(std::span<const std::uint32_t> r) {
   return t + "]";
 }
 
-// A subset of the profiles' bins, nonempty.
+// A subset of the profile's bins, nonempty.
 rc::Gen<std::vector<std::uint32_t>> some_bins() {
   return rc::gen::map(
       rc::gen::suchThat(rc::gen::container<std::vector<bool>>(12, rc::gen::arbitrary<bool>()),
@@ -714,26 +709,25 @@ rc::Gen<std::uint32_t> near_max() {
 
 TEST_CASE("L3 k_max: cycles and chains of K_MAX - 1 to K_MAX + 1 edges on every profile and path", "[l3]") {
   const int K = compiled_k_max();
-  REQUIRE(K == profiles().front().k_max);
+  const Profile& p = clean_all();
+  REQUIRE(K == p.k_max);
   Hits hits;
   check(100, [&] {
     const Case c = *cases(planted);
-    // The generator's claim: a complete instance of K_MAX edges is counted at its size by every
-    // profile's oracle, in tcyc and lcyc for a cycle, in tchain for a chain.
+    // The generator's claim: a complete instance of K_MAX edges is counted at its size by the
+    // oracle, in tcyc and lcyc for a cycle, in tchain for a chain.
     if (c.plant_eid != UINT32_MAX) {
-      for (const Profile& p : profiles()) {
-        const ProfileOracle o(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, p, Quirks{}, c.amount);
-        for (const Block b : {c.plant_block, c.plant_block == Block::tcyc ? Block::lcyc : Block::tchain}) {
-          // The profile's own bins, which start at 2: c.bins may hold no bin up to the instance's size.
-          BlockParams bp{c.windows.front(), fuzz_bins(p, *p.find(b), {})};
-          std::vector<std::uint32_t> row(bp.bins.size(), 0);
-          const std::uint32_t eid[] = {c.plant_eid};
-          o.mine(b, bp, eid, row.data());
-          const std::size_t bin =
-              std::size_t(std::upper_bound(bp.bins.begin(), bp.bins.end(), c.plant_k) - bp.bins.begin());
-          RC_ASSERT(bin > std::size_t(0));
-          RC_ASSERT(row[bin - 1] > 0u);
-        }
+      const CleanOracle o(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount);
+      for (const Block b : {c.plant_block, c.plant_block == Block::tcyc ? Block::lcyc : Block::tchain}) {
+        // The profile's own bins, which start at 2: c.bins may hold no bin up to the instance's size.
+        BlockParams bp{c.windows.front(), fuzz_bins(*p.find(b), {})};
+        std::vector<std::uint32_t> row(bp.bins.size(), 0);
+        const std::uint32_t eid[] = {c.plant_eid};
+        o.mine(b, bp, p.k_max, eid, row.data());
+        const std::size_t bin =
+            std::size_t(std::upper_bound(bp.bins.begin(), bp.bins.end(), c.plant_k) - bp.bins.begin());
+        RC_ASSERT(bin > std::size_t(0));
+        RC_ASSERT(row[bin - 1] > 0u);
       }
     }
     diff_property(c, hits);
@@ -808,56 +802,55 @@ TEST_CASE("L3 R10: the oracles and the CPU saturate prefilled rows as R10 says w
     const std::uint64_t pick = *rc::gen::arbitrary<std::uint64_t>();
     const std::uint64_t m = c.g.src.size();
     const std::int32_t w = c.windows.front();
-    for (const Profile& p : profiles()) {
-      const ProfileOracle o(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, p, Quirks{}, c.amount);
-      const GraphIndex index(c.g.src, c.g.dst, c.g.ts, c.g.n, p.self_loops());
-      TriggerSel all;
-      all.last = m;
-      for (const ProfileBlock& pb : p.blocks) {
-        BlockParams bp{w, fuzz_bins(p, pb, c.bins)};
-        bp.work_limit = c.work_limit;
-        const bool count = bp.bins.empty();
-        RC_ASSERT(!count || pb.patterns.size() == 1);  // R7: one emit per trigger at most
-        const std::size_t nb = block_cols(bp);
-        std::vector<std::uint32_t> base(m * nb, 0);
-        try {
-          o.mine(pb.block, bp, 0, m, base.data());
-        } catch (const WorkLimitExceeded&) {
-          continue;
-        }
-        // Before the emits: per cell, 0, UINT32_MAX, or such that the sum lands 2 below to 1 past it.
-        std::vector<std::uint32_t> pre(base.size()), want(base.size());
-        std::uint64_t lost = 0;
-        Rng r{pick ^ name_seed(p.name + "/" + std::string(block_name(pb.block)))};
-        for (std::size_t i = 0; i < base.size(); ++i) {
-          const std::int64_t k = r.in(0, 5);
-          pre[i] = k == 0   ? 0
-                   : k == 1 ? kMax
-                            : std::uint32_t(std::clamp<std::int64_t>(std::int64_t(kMax) + k - 4 - base[i], 0, kMax));
-          const std::uint64_t sum = std::uint64_t(pre[i]) + base[i];
-          want[i] = std::uint32_t(std::min<std::uint64_t>(sum, kMax));
-          lost += count ? (sum > kMax) : sum - want[i];
-          hits.tags[sum > kMax ? (count ? "a count row clamped" : "a bin saturated") : "below UINT32_MAX"]++;
-        }
-        const auto compare = [&](const std::string& path, const std::vector<std::uint32_t>& got,
-                                 std::uint64_t got_lost) {
-          if (got == want && got_lost == lost) return;
-          std::size_t r0 = 0;
-          while (r0 + 1 < m && std::equal(got.begin() + r0 * nb, got.begin() + (r0 + 1) * nb, want.begin() + r0 * nb))
-            ++r0;
-          const auto at = [&](const std::vector<std::uint32_t>& v) { return row_text({v.data() + r0 * nb, nb}); };
-          RC_FAIL("profile " + p.name + ", block " + std::string(block_name(pb.block)) + ", window " +
-                  std::to_string(w) + ", path " + path + "\ntrigger eid " + std::to_string(r0) + " (" +
-                  edge_text(c.g, r0) + "): from " + at(pre) + " got " + at(got) + ", want " + at(want) +
-                  "; lost: got " + std::to_string(got_lost) + ", want " + std::to_string(lost));
-        };
-        std::vector<std::uint32_t> got = pre;
-        compare("oracle", got, o.mine(pb.block, bp, 0, m, got.data()));
-        for (const Schedule s : {Schedule::dynamic, Schedule::sorted}) {
-          got = pre;
-          const CpuBlockTiming tm = mine_cpu(index.view(), pb.patterns, bp, p.visibility, all, s, got.data());
-          compare(std::string("cpu ") + schedule_name(s), got, tm.saturated);
-        }
+    const Profile& p = clean_all();
+    const CleanOracle o(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount);
+    const GraphIndex index(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
+    TriggerSel all;
+    all.last = m;
+    for (const ProfileBlock& pb : p.blocks) {
+      BlockParams bp{w, fuzz_bins(pb, c.bins)};
+      bp.work_limit = c.work_limit;
+      const bool count = bp.bins.empty();
+      RC_ASSERT(!count || pb.patterns.size() == 1);  // R7: one emit per trigger at most
+      const std::size_t nb = block_cols(bp);
+      std::vector<std::uint32_t> base(m * nb, 0);
+      try {
+        o.mine(pb.block, bp, p.k_max, 0, m, base.data());
+      } catch (const WorkLimitExceeded&) {
+        continue;
+      }
+      // Before the emits: per cell, 0, UINT32_MAX, or such that the sum lands 2 below to 1 past it.
+      std::vector<std::uint32_t> pre(base.size()), want(base.size());
+      std::uint64_t lost = 0;
+      Rng r{pick ^ name_seed(p.name + "/" + std::string(block_name(pb.block)))};
+      for (std::size_t i = 0; i < base.size(); ++i) {
+        const std::int64_t k = r.in(0, 5);
+        pre[i] = k == 0   ? 0
+                 : k == 1 ? kMax
+                          : std::uint32_t(std::clamp<std::int64_t>(std::int64_t(kMax) + k - 4 - base[i], 0, kMax));
+        const std::uint64_t sum = std::uint64_t(pre[i]) + base[i];
+        want[i] = std::uint32_t(std::min<std::uint64_t>(sum, kMax));
+        lost += count ? (sum > kMax) : sum - want[i];
+        hits.tags[sum > kMax ? (count ? "a count row clamped" : "a bin saturated") : "below UINT32_MAX"]++;
+      }
+      const auto compare = [&](const std::string& path, const std::vector<std::uint32_t>& got,
+                               std::uint64_t got_lost) {
+        if (got == want && got_lost == lost) return;
+        std::size_t r0 = 0;
+        while (r0 + 1 < m && std::equal(got.begin() + r0 * nb, got.begin() + (r0 + 1) * nb, want.begin() + r0 * nb))
+          ++r0;
+        const auto at = [&](const std::vector<std::uint32_t>& v) { return row_text({v.data() + r0 * nb, nb}); };
+        RC_FAIL("profile " + p.name + ", block " + std::string(block_name(pb.block)) + ", window " +
+                std::to_string(w) + ", path " + path + "\ntrigger eid " + std::to_string(r0) + " (" +
+                edge_text(c.g, r0) + "): from " + at(pre) + " got " + at(got) + ", want " + at(want) +
+                "; lost: got " + std::to_string(got_lost) + ", want " + std::to_string(lost));
+      };
+      std::vector<std::uint32_t> got = pre;
+      compare("oracle", got, o.mine(pb.block, bp, p.k_max, 0, m, got.data()));
+      for (const Schedule s : {Schedule::dynamic, Schedule::sorted}) {
+        got = pre;
+        const CpuBlockTiming tm = mine_cpu(index.view(), pb.patterns, bp, all, s, got.data());
+        compare(std::string("cpu ") + schedule_name(s), got, tm.saturated);
       }
     }
   });
@@ -894,8 +887,8 @@ TEST_CASE("L3 packing at 4 bytes: 4^8 and more cycles of K_MAX edges at one trig
 }
 
 // Through the chunk driver (SPEC v3 H7) in chunks of k triggers, k from 1 to one past the case's
-// triggers: the CPU on every profile against the oracle; in a CUDA build, against the CPU, cuda fused
-// and packed on clean_all (every fusion, and count cells past 255). Past
+// triggers: the CPU on clean_all against the oracle; in a CUDA build, against the CPU, cuda fused
+// and packed (every fusion, and count cells past 255). Past
 // L2: cells of 2 bytes (L2's all fit one), heavy triggers of a hub, and chunks as large as a graph's
 // every trigger.
 TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk sizes 1 to m + 1", "[l3]") {
@@ -919,11 +912,11 @@ TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk si
         RC_FAIL("profile " + p.name + ", chunks of " + std::to_string(k[0]) + "\n" +
                 counterexample_text(*d.counterexample, src));
     };
-    for (const Profile& p : profiles()) pass(p, fuzz_diff_chunks(p, src, c.bins, Backend::cpu, k, {}, c.work_limit));
+    const Profile& p = clean_all();
+    pass(p, fuzz_diff_chunks(p, src, c.bins, Backend::cpu, k, {}, c.work_limit));
 #if defined(BLZ_WITH_CUDA)
-    const Profile& clean = profiles()[0];
     const std::uint32_t h[] = {c.heavy};
-    pass(clean, fuzz_diff_chunks(clean, src, c.bins, Backend::cuda, k, h, c.work_limit, {true, true}, Reference::cpu));
+    pass(p, fuzz_diff_chunks(p, src, c.bins, Backend::cuda, k, h, c.work_limit, {true, true}, Reference::cpu));
 #endif
   });
   hits.print();

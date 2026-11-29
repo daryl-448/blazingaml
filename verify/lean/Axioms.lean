@@ -4,18 +4,15 @@ import Blz
 any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` and `Quot.sound`
 (or a subset). -/
 
--- EarliestWitness: tcyc (R4 and Q5)
+-- EarliestWitness: tcyc (R4)
 #print axioms Blz.earliest_witness
 #print axioms Blz.clean_tcyc_earliest_witness
-#print axioms Blz.legacy_tcyc_earliest_witness
--- LatestWitness: tchain (R4 and Q5)
+-- LatestWitness: tchain (R4)
 #print axioms Blz.latest_witness
 #print axioms Blz.clean_tchain_latest_witness
-#print axioms Blz.legacy_tchain_latest_witness
--- OrderTest: sg_ord (R6b) and legacy sg_ordered
+-- OrderTest: sg_ord (R6b)
 #print axioms Blz.order_test
 #print axioms Blz.clean_sg_ord_order_test
-#print axioms Blz.legacy_sg_ord_order_test
 -- Scan: the hop answers and count_distinct
 #print axioms Blz.countDistinct_eq
 #print axioms Blz.scanBinding_isEarliest
@@ -25,7 +22,6 @@ any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` 
 -- Gs: R7
 #print axioms Blz.gsRow_eq
 #print axioms Blz.clean_gs_row
-#print axioms Blz.legacy_gs_row
 -- Sweep: the sweep lowering (and H3 fast paths)
 #print axioms Blz.Sweep.sweep_correct
 #print axioms Blz.Sweep.clear_zero

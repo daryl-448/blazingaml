@@ -6,7 +6,7 @@
 #include <string>
 #include <vector>
 
-#include "oracle/oracle.hpp"
+#include "oracle/clean_oracle.hpp"
 #include "runtime/coverage.hpp"
 #include "runtime/profile.hpp"
 
@@ -34,17 +34,19 @@ nlohmann::json gt() {
      "rows": [{"status": "unmatched"}]}]})");
 }
 
-const Profile& v1_default() {
-  static const Profile p = load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/v1_default.yaml");
+// A clean profile whose fan and degree blocks are histograms (min size 2), so they fire on a hub's
+// second edge only.
+const Profile& histograms() {
+  static const Profile p = load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/clean_e16_q8.yaml");
   return p;
 }
 
-// The full mining under v1_default, by the oracle.
+// The full mining under the profile, by the clean oracle.
 std::vector<std::vector<std::uint32_t>> full_mining(const Profile& prof) {
-  const Oracle o(EdgeStream{kSrc, kDst, kTs, 10});
+  const CleanOracle o(EdgeStream{kSrc, kDst, kTs, 10});
   std::vector<std::vector<std::uint32_t>> out;
   for (const ProfileBlock& pb : prof.blocks) {
-    out.emplace_back(kSrc.size() * pb.params.bins.size(), 0);
+    out.emplace_back(kSrc.size() * block_cols(pb.params), 0);
     o.mine(pb.block, pb.params, prof.k_max, 0, kSrc.size(), out.back().data());
   }
   return out;
@@ -55,7 +57,7 @@ CoverageInputs inputs(const std::vector<std::vector<std::uint32_t>>& blocks) {
   in.graph = {kSrc, kDst, kTs, kLabel};
   in.b_fv = kBfv;
   in.b_test = kBtest;
-  in.profile = &v1_default();
+  in.profile = &histograms();
   in.attempts = coverage_attempts(gt(), kSrc.size());
   for (const auto& b : blocks) in.blocks.push_back(b);
   return in;
@@ -90,28 +92,28 @@ TEST_CASE("coverage: attempts and isolated graphs") {
   CHECK(ig.ts == std::vector<std::int32_t>{150, 250, 350});
   CHECK_THROWS(isolated_graph(g, std::vector<std::uint32_t>{3, 1}));
 
-  // v1_default's blocks: fan_in fan_out deg_in deg_out sg tcyc.
-  CHECK(oracle_eligible_rows(isolated_graph(g, att[0].eids), v1_default()) ==
-        std::vector<std::uint64_t>{0, 2, 0, 2, 0, 0});
-  CHECK(oracle_eligible_rows(ig, v1_default()) == std::vector<std::uint64_t>{0, 0, 0, 0, 0, 1});
+  // clean_e16_q8's blocks: fan_in fan_out deg_in deg_out sg sg_ord tcyc lcyc.
+  CHECK(oracle_eligible_rows(isolated_graph(g, att[0].eids), histograms()) ==
+        std::vector<std::uint64_t>{0, 2, 0, 2, 0, 0, 0, 0});
+  CHECK(oracle_eligible_rows(ig, histograms()) == std::vector<std::uint64_t>{0, 0, 0, 0, 0, 0, 1, 1});
 }
 
 TEST_CASE("coverage: eligibility, activation, detection and positives") {
-  const auto blocks = full_mining(v1_default());
+  const auto blocks = full_mining(histograms());
   CoverageInputs in = inputs(blocks);
   //                                    fit             val     test
   const std::vector<std::uint8_t> pred = {255, 255, 255, 1, 0, 1, 1, 0, 1, 0};
   in.pred = pred;
   const auto j = coverage(in);
 
-  CHECK(j["blocks"] == nlohmann::ordered_json({"fan_in", "fan_out", "deg_in", "deg_out", "sg", "tcyc"}));
+  CHECK(j["blocks"] == nlohmann::ordered_json({"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc", "lcyc"}));
   CHECK(j["eligibility"] == "oracle");
   const auto& a0 = j["attempts"][0];
-  CHECK(u64s(a0["eligible"]) == std::vector<std::uint64_t>{0, 2, 0, 2, 0, 0});
-  CHECK(u64s(a0["activated"]) == std::vector<std::uint64_t>{1, 2, 1, 2, 0, 0});  // eid 0's edge into 1
+  CHECK(u64s(a0["eligible"]) == std::vector<std::uint64_t>{0, 2, 0, 2, 0, 0, 0, 0});
+  CHECK(u64s(a0["activated"]) == std::vector<std::uint64_t>{1, 2, 1, 2, 0, 0, 0, 0});  // eid 0's edge into 1
   CHECK(a0["edges"] == nlohmann::ordered_json({{"fit", 1}, {"val", 1}, {"test", 1}}));
   CHECK(a0["predicted"] == nlohmann::ordered_json({{"val", 1}, {"test", 1}}));
-  CHECK(u64s(j["attempts"][1]["activated"]) == std::vector<std::uint64_t>{0, 0, 0, 0, 0, 1});
+  CHECK(u64s(j["attempts"][1]["activated"]) == std::vector<std::uint64_t>{0, 0, 0, 0, 0, 0, 1, 1});
   CHECK(!j["attempts"][2].contains("eligible"));  // not complete
 
   const auto& all = j["by_typology"]["ALL"];
@@ -150,7 +152,7 @@ TEST_CASE("coverage: eligibility, activation, detection and positives") {
 }
 
 TEST_CASE("coverage: input checks") {
-  const auto blocks = full_mining(v1_default());
+  const auto blocks = full_mining(histograms());
   CoverageInputs in = inputs(blocks);
   const auto j = coverage(in);
   CHECK(j["by_typology"]["ALL"]["det_val"]["mean"].is_null());  // no --pred

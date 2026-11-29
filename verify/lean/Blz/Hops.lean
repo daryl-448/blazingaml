@@ -1,15 +1,16 @@
 /-!
 # Hops, the two hop orders, and one node sequence's witness
 
-SPEC_V3.md §3.2 R2–R4 and the legacy order of §3.1 Q5. tcyc and tchain fix a node sequence
+SPEC_V3.md §3.2 R2–R4. tcyc and tchain fix a node sequence
 c_0 → c_1 → … → c_k and ask whether its hops have edges at times that respect the window and the
 order. Hop i offers the timestamps of the visible edges c_{i−1} → c_i (its parallel edges) as a
 list in any order, duplicates allowed. Nothing here assumes a sorted list.
 -/
 namespace Blz
 
-/-- The two hop orders: `le` is R4's non-decreasing order (clean profiles), `lt` the strict order
-that the legacy profiles keep (Q5). -/
+/-- The two hop orders: `le` is R4's non-decreasing order, which the clean specs use; `lt` is the
+strict order that a spec gets from `skip_if: "h{k}.t <= h{k-1}.t"`. The witness theorems hold for
+both. -/
 inductive Order where
   | le
   | lt
@@ -37,8 +38,8 @@ def Chain (R : Int → Int → Prop) : List Int → Int → Prop
 
 /-- One node sequence's witness: a time t_i from hop i's list for each hop, with lo ≤ t_1 and
 t_1 R t_2 R … R t_k R t, where R is `o.rel` and t the trigger's time. The clean rule (R2–R4) is
-o = le with lo = t − δ + 1, that is t − δ < t_1 over the integers; the legacy rule (Q5) is o = lt
-with lo = t − δ. The theorems' clean and legacy forms restate it with R4's own symbols. -/
+o = le with lo = t − δ + 1, that is t − δ < t_1 over the integers. The theorems' clean forms
+restate it with R4's own symbols. -/
 def Witness (o : Order) (lo t : Int) (hops : List (List Int)) (ts : List Int) : Prop :=
   Picks ts hops ∧ (∀ x ∈ ts.head?, lo ≤ x) ∧ Chain o.rel ts t
 

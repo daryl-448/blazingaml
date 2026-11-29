@@ -66,15 +66,14 @@ class DiffSource {
 };
 
 // AC1 on fuzz graphs (SPEC §13.3), and L2's bounded code check on an exhaustive source (SPEC v3
-// §4.3): the generated CPU backend against the profile's oracle (ProfileOracle: the clean oracle
-// for a clean profile, SPEC v3 §3.2), every row of every block, on every case of `src`, at each of
-// the case's windows, with `bins`, and the compiled K_MAX for the oracle's tcyc cap. Both schedules
+// §4.3): the generated CPU backend against the clean oracle (SPEC v3 §3.2), every row of every
+// block, on every case of `src`, at each of the case's windows, with `bins`, and the profile's k_max
+// for the oracle's tcyc, lcyc and tchain caps. Both schedules
 // are checked, and for a block with a pattern planned for slab SCC or SG degree-2 filtering (SPEC
 // v3 §5.3 H1, H2) both again with it. The blocks, their patterns and k_max come from `prof`; the
 // windows come from the cases, and the bins from fuzz_bins(): `bins`, or each profile block's own
-// when `bins` is empty, and none for a count block (SPEC v3 R7). The graphs are indexed as the profile says
-// (Profile::self_loops). registry_profile() gives every registered legacy block (v1's six, and
-// sg_ord from P10).
+// when `bins` is empty, and none for a count block (SPEC v3 R7). The graphs are indexed without
+// their self-loops (SPEC v3 R1). clean_registry_profile() gives every registered block.
 //
 // Work limit (SPEC v2 §8 S3, SPEC v3 R11): every run has `work_limit`. Where the reference stops a
 // block (lcyc) at a window, the case is limited for that block, i.e. inconclusive: its rows are not
