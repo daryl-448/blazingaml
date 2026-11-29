@@ -77,9 +77,9 @@ What is fixed, unless the user changes it:
 
 | ID | Criterion |
 |---|---|
-| AC-V3-0 | **No silent change to legacy outputs.** While the legacy profiles exist (§3.4), `v1_default` gives the AC-V2-0 hashes and `v1_parity` the parity hashes of `results/ac1_cpu_p11_run.log` (fan_in 231040277472725923, fan_out 6330076044337963426, deg_in 6366489652548864147, deg_out 10227089942834718195, sg 2140027548842065401, tcyc 3161311333401399936). A legacy profile resolves its blocks to the pattern specs it was frozen with (by spec hash), so a new pattern never joins a legacy block. Retiring a legacy profile is a decision with the user's approval, and its recorded results stay in `results/`. |
+| AC-V3-0 | **No silent change to legacy outputs.** Retired with the legacy semantics (§3.4, D-105, D-108). `v1_default` gave the AC-V2-0 hashes and `v1_parity` the parity hashes of `results/ac1_cpu_p11_run.log` (fan_in 231040277472725923, fan_out 6330076044337963426, deg_in 6366489652548864147, deg_out 10227089942834718195, sg 2140027548842065401, tcyc 3161311333401399936). Those hashes stand in `results/`; the legacy profiles, their pattern specs and the legacy oracle were last runnable at `3f7b780`. |
 | AC-V3-1 | **Clean semantics.** The clean reference (§3.2) exists as an oracle written straight from the rules. The oracle, the CPU backend and the CUDA backend give bit-identical clean rows on HI-Small, LI-Small, TransXion and 10,000 fuzz graphs, including a sparse-time fuzz setting (§4.4). HI-Medium matches between the oracle and the CPU backend, mined in trigger ranges. The metamorphic suite includes tie-permutation invariance (§3.2 R3). |
-| AC-V3-2 | **Quirk ledger.** Every row of §3.1 is resolved: implemented, kept with a reason, or moved to `tools/gfp`. E16 reports each change's effect on instance counts, active rows and validation F1. |
+| AC-V3-2 | **Quirk ledger.** Every row of §3.1 is resolved: implemented, kept with a reason, or moved to `tools/gfp` (deleted at D-108; the rows moved there live in history at `3f7b780`). E16 reports each change's effect on instance counts, active rows and validation F1. |
 | AC-V3-3 | **Verification stack.** The tools of §4.3 are pinned and run by one command each. Two kinds of planted break are recorded separately: **proof mutations** (a wrong lemma or model, which the proof checker must reject) and **code mutations** (a one-line change to the compiled C++, which L2 or L3 must catch; an unchanged proof cannot see these). Each project-local verify skill (§4.5) was run once on a mutation of the artifact it checks and caught it: a proof mutation for the proof skill, a code mutation in the real C++ for the code skill. Every target in §4.1 has a passing check, its stated bound or scope, evidence that the check exercised the path it covers (§4.4), and a coverage record. |
 | AC-V3-4 | **Hillclimb.** §5's stop predicate is met, or the run stopped under §5.6 with the remaining ideas listed. Every kept change has its §4.4 evidence. `decision.tsv` lists every attempt, kept or reverted. |
 | AC-V3-5 | **Datasets.** Each new dataset passes its `blz prepare` invariants and has E17 rows (mining time, peak RSS) and E18 rows (validation F1; test F1 once, after the freeze, §6.4). |
@@ -222,7 +222,7 @@ with no optimisation, and is the reference for every check in §4.
   claim or a mutant kill. (A certificate rejection, §4.4 V-cert, is different: it is the expected
   failure that kills a mutant.) Each gate states its case count and meets it with cases that every
   compared implementation completed on the same inputs; for AC-V3-1, fuzz graphs completed by the
-  oracle, the CPU backend and the CUDA backend. Legacy profiles keep D-39's behaviour.
+  oracle, the CPU backend and the CUDA backend.
 
 ### 3.3 Clean profiles
 
@@ -243,13 +243,16 @@ with no optimisation, and is the reference for every check in §4.
   helper still needs them, with every caller migrated or retired. The S1 results and E8's verdict
   stand in `results/`. If batch mode is deleted, the frozen DG-2 recipe can no longer be recomputed
   in C++; that is acceptable (DG-2 is closed, the test split is spent).
-- **Keep, frozen:** `v1_default`, `v1_parity` and the other non-batch v2 profiles, so AC-V3-0's
-  hashes and the GFP parity tooling keep working. They run through the existing generated code and
-  the existing oracle. **New fast paths need not support legacy semantics**: a legacy profile MAY
-  fall back to the v2 path.
+- **Retired, not frozen (D-105, D-108):** `v1_default`, `v1_parity` and the other non-batch v2
+  profiles kept AC-V3-0's hashes and the GFP parity tooling working through P16, on the v2
+  generated code and the legacy oracle. After P16 they were deleted with that oracle, the legacy
+  pattern specs, V2 D-43's reachability pruning, `tools/gfp` and the bench scripts that ran only
+  legacy profiles; the hybrid went in the same task (D-106). Their recorded results and
+  `tests/golden/*.json` stay, and the code was last runnable at `3f7b780`. Every profile is now
+  `family: clean`, and fast paths serve the clean family only.
 - **Gate G-LEGACY (end of P16):** if keeping the legacy semantics costs complexity in the code that
   the hillclimb touches, propose retiring them (keeping the recorded hashes and golden files) and
-  ask the user.
+  ask the user. Decided on 2026-11-29: retired (D-105).
 
 ### 3.5 Choices the user should confirm
 
@@ -269,7 +272,8 @@ block under legacy semantics, with the same windows. Per block: instances,
 active rows and the share of positive rows that are active; then validation F1 with the v2
 classifier settings (V2 R0's XGBoost parameters). Harness-only and upstream-only rows (Q12, Q14,
 and GFP facts such as A29 and A33 that `blz` never copied) are marked not applicable. Output:
-`results/e16_clean.{json,md}`. E16 informs §3.5 only.
+`results/e16_clean.{json,md}`. E16 informs §3.5 only. Its legacy profiles were retired at D-108:
+its results stand, and its legacy runs were last runnable at `3f7b780`.
 
 ---
 
@@ -282,7 +286,7 @@ silently harms users and tests rarely reach the case that breaks it.
 
 | Target | Promise | Why tests are not enough |
 |---|---|---|
-| T1 | The generated `<pattern>_trigger` of every spec in `patterns/`, as compiled, equals the oracle of its own profile family (clean specs against the clean oracle, legacy specs against the legacy oracle) on every graph within a stated bound, and on sampled larger graphs (translation validation of `blzc`'s output; the unbounded part is T3's). | Fuzz graphs are small, dense and random. Boundary cases (an edge exactly at t − δ, ties, parallel edges, a binding excluded by two filters) are rare in them. |
+| T1 | The generated `<pattern>_trigger` of every spec in `patterns/`, as compiled, equals the clean oracle (the legacy specs and their oracle were deleted at D-108) on every graph within a stated bound, and on sampled larger graphs (translation validation of `blzc`'s output; the unbounded part is T3's). | Fuzz graphs are small, dense and random. Boundary cases (an edge exactly at t − δ, ties, parallel edges, a binding excluded by two filters) are rare in them. |
 | T2 | Every optimised path equals the unoptimised one: the sweep lowering (V2 D-29), scan fusion (D-46), packing (D-45), and every hillclimb algorithm (§5.3). | A speedup that drops one row in a million is invisible to a hash on one dataset until it changes a classifier. |
 | T3 | The algorithmic lemmas the generated code and the optimisations rely on: the earliest-witness rule (§4.6, R4) and its latest-witness mirror (`pair_latest`), pruning soundness (V2 D-43 or its replacement), the slab lemmas of §5.3, interval-sum and wedge identities. | They must hold at every size; a bound is not enough. |
 | T4 | Index primitives' contracts: `range`, `distinct_first` (`prev_same`), `pair_exists`, and the index builder that establishes them. | Every pattern's correctness proof assumes them. |
@@ -373,13 +377,10 @@ all of these hold, each shown able to fail on a planted break:
 6. **Path hit.** Every executable check (L2, L3, V-diff) records evidence that the new path
    actually ran: counters of the triggers, bindings or lists it handled, nonzero in the check's
    runs. A proof (L1) has no runtime; its coverage record names the code each lemma describes, and
-   the executable checks carry the path hits. A planner can silently
-   decline a path (V2 D-43's reachability pruning is accepted only for strict-order chains, the
+   the executable checks carry the path hits. A planner can silently decline a path (the
    registry's default profile omits `lcyc`, and the `--disable` ablation builds are CPU only), so
    each check names the profile and build that enables the path, and CUDA-only paths are checked
    on a CUDA build. Clean test profiles enable every pattern in `patterns/`.
-
-A legacy-profile fast path (§3.4) needs the same evidence against the legacy oracle.
 
 ### 4.5 Project-local verify skills
 
@@ -460,7 +461,7 @@ them. Counts are [M3] from that replica; gains are [I].
 Subtract as you go: if H1 lands, V2 D-43's reachability pruning and V2 D-44's hybrid split may have
 no measured job left (at 24 h all 2,876 heavy tcyc triggers fail H1's root test). Measure, and
 delete them if so; that also removes their verification burden. H3 retires the CUDA light/heavy
-split for count blocks.
+split for count blocks. (Both were deleted after P16: D-105, D-106, D-108.)
 
 Considered and not seeded, with the reason: row sharing for duplicate (u, v, t) triggers (2.0 % of
 rows); 2SCENT, temporal Johnson, path bundling, meet-in-the-middle and hop-constrained search (after
@@ -1003,6 +1004,7 @@ of 0 gives skew and kurtosis 0 (D-58).
 | D-105 | **Gate G-LEGACY (§3.4), decided by the user on 2026-11-29: retire the legacy semantics.** The measured cost in the code the hillclimb touched is small. H1 and H2 are gated to the clean family by the planner, and H3's sweep and H8's index builder serve legacy profiles with the same code, where `SelfLoops::keep` is one branch. The user retires them anyway. One subtraction task after P16 deletes the legacy path and its oracle and keeps the recorded hashes and golden files (AC-V3-0's outputs stay readable in `results/`). V2 D-43's reachability pruning is legacy-only (D-60) and goes with it. After H1 it still cut HI-Small `v1_default` cpu from 1.655 s to 1.548 s (`build/p16/d43_d44_check.json`). |
 | D-106 | **V2 D-44's hybrid backend is deleted after P16, decided by the user on 2026-11-29.** After H1, HI-Medium `clean_default` took 18.58 s on the hybrid (`build/p16/d43_d44_check.json`) against 18.30 s CPU-only (D-95), and the hybrid's tcyc took 6.49 s against CPU's 1.16 s, because the hybrid uses no H1–H3 path. CPU-only is now 5.30 s. The deletion goes in the same subtraction task as D-105. E13's results stay recorded. |
 | D-107 | P16's exit verification. `verify/algorithms.sh --mutants` passes at `9f70755` (48 main theorems, no sorry, 64/64 proof mutants, `build/p16/p16_exit_l1_full.log`), so `/verify-algorithms` moves its sync commit from `67d980c` to `9f70755`. The only covered change since `67d980c` is the deletion of `sweep_order`, which COVERAGE.md never named. The user moved `/verify-codegen`'s full run (about 108 min at P14) to after D-105 and D-106's subtraction, because the subtraction rewrites the legacy and hybrid checks it covers. Its sync stays at `3a02e81`, and CUDA L2 at full bounds stays unrun since P14 until then. Open follow-ups from the P16 reviews, none a row bug: H1's scratch reuse after an out-of-memory error and a slab-rollover unit test; H2's count-sink direct caller and the tied-copies scan cost; H3/H8's stream-visibility proof mutant that breaks the proof script rather than the claim, H8 hit counts that record the builder and not the team size, L3's radix-hub count under `drop`, and the direct-offset mutant that can write out of bounds; exception safety in the serial `build_pcsr_serial`. The hybrid follow-ups lapse with D-106. |
+| D-108 | **D-105's and D-106's subtraction, done in three commits on `3f7b780` (P17 prep).** `2cd575e` deletes V2 D-44's hybrid: `src/runtime/hybrid.*`, `Backend::hybrid` and `--cpu-threshold`, the CUDA miner's hybrid side (`mine_subset`, `mine_split`, blocking sync), `bench/e13.sh` and `e13_report.py`, `test_hybrid.cpp`, and the hybrid checks of `verify/codegen.sh`, `verify/mutants.py` and ctest. `e6f9a25` deletes V2 D-43's reachability pruning: `include/blz/reach.hpp`, `Params::reach_prune`, `PatternInfo::cpu_reach`, the emitted `<pattern>_trigger_reach`, `--reach-prune`, T4's `search` contract, `test_reach.cpp`, Prune.lean and its proof mutants, and the code mutants `reach_range_lo`, `reach_rounds_from_1`, `search_stale_mark` and `keep_eq`. `48b7e0e` retires the legacy semantics: the 13 specs in `patterns/` (only `patterns/clean/` is left) with their snapshots and IR dumps; the legacy oracle (`src/oracle/oracle.*`, `profile_oracle.*`) and vstats (`src/runtime/vstats*`); E402 registration (`src/runtime/registration.*`), the v1 configs (`configs/features_*.yaml`) and `--config`; the 12 legacy profiles and 3 legacy test profiles (a profile must now say `family: clean`); `blz fuzz`, `blz vstats` and `blz export-edges`; stream visibility and `SelfLoops::keep` on every mining path; `tools/gfp/`; the bench scripts that ran only legacy profiles (`bench/{e2.sh,s7.sh,ac1_cpu.sh,ac1_cuda.sh,e10.py,e11.py,p7_contracts.py,p10_semantics.py,p11_checks.py,dg2/e8.py}`; `a30.sh` and `a30_remote.sh` keep only P13's campaign and `p15_chunks.py` drops its AC-V3-0 run); the legacy-only unit tests; the legacy checks of `verify/codegen.sh` (every check now runs on `clean_all`) and `verify/mutants.py` (one run per check; `order_keep_le` is retargeted to clean sg_ord's `<=` as `order_keep_lt`, 38 code mutants down to 34); and Lean's four legacy theorems with their proof mutants. `git diff --stat 3f7b780..48b7e0e`: 237 files, +1,631 / −14,036, net −12,405 lines. **Last runnable at `3f7b780`:** the legacy profiles and AC-V3-0's hashes (which stand in `results/`), E16's legacy runs, the hybrid and E13, pruning, and the rows AC-V3-2 moved to `tools/gfp`, which now live in history there. **Kept on purpose:** `results/`, `tests/golden/*.json` (no test reads them now) and `configs/dg2_frozen.yaml` (a frozen record, unread); the DSL's `family` key, with `legacy` its default when absent, E206/E207 on clean specs only, and the planner's family gates on H1 and H2, since a spec still states its family; the generated ABI (`Params::ts_visibility`, the primitives' and `sweep_count`'s stream-visibility branch), so the clean snapshots stay byte-identical; Lean's generic strict `Order.lt`, which the emitter can still lower; `SelfLoops::keep`, which H8's builder, T4 and the index tests use; the clean oracle's quirks Q1–Q10 for E16 and `blz mine --quirks`; `blz coverage` (E9), `blz bench` and `bench_cuda`; `bench/e16.py`, whose legacy steps no longer run, and `bench/dg2/{ladder,ledger,blzg}.py`, which e16, e17, e19 and ctest's `dg2_ledger_selftest` import; the report scripts that read recorded results (`bench/{e2_table2,e4_report,e5_report,e12_report,s5_report,s7_report,p15_wc}.py`); `SplitRule::legacy_hi_small`, a split name. **Checks at `48b7e0e`** (logs in `build/p16/sub_logs/`): `ctest --preset rel-cuda -L fast` 191/191 with `blzc_snapshots` (`ctest_fast_u3b.log`); `verify/algorithms.sh --mutants` 39 main theorems, no sorry, 55/55 proof mutants (`l1_full_48b7e0e.log`), so `/verify-algorithms` moves its sync commit from `9f70755` to `48b7e0e`; `blz index-contracts --bound m=4,n=4,t=3` 645,226,440 queries, 0 violations, 423,224 triggers filtered by slab SCC (`smoke_t4_48b7e0e.log`); `blz fuzz-diff --bound m=4,n=4,t=3` on `clean_all`, cpu and cuda, 0 mismatching rows, every block nonzero, cpu 2,766,192 sweep / 691,548 slab-scc / 1,383,096 sg-filter rows, cuda 8,987,268 light / 4,497,918 heavy triggers (`smoke_fd_{cpu,cuda}_48b7e0e.log`); `blz metamorphic --seeds 0:20` on `clean_all` on the oracle, cpu and cuda, 0 mismatching rows (`smoke_meta_*_48b7e0e.log`); `verify/mutants.py order_keep_lt` caught by `l2-smoke-cpu` at 4 edges (`mutant_order_keep_lt.{log,json}`); E19 `measure sub1 --set all` then `judge sub1`: every block hash equals the baseline's, no cell regressed, verdict NOISE (`e19_{measure,judge}_sub1.log`; `keep`, `reject` and `report` not run). The three CPU cells it calls slower than `h8a` (HI-Medium `clean_wc_hi_medium` +13.6 %, `clean_default` +5.2 %, HI-Small `clean_wc_hi_small` +3.5 %) ran under foreign load. An interleaved A/B of the `3f7b780` and `48b7e0e` binaries gives HI-Medium `clean_default` 5.53–5.56 s on both, but the four count blocks 4–9 % slower on `48b7e0e` with identical machine code for their sweeps (`ab/`); that is open. `/verify-codegen`'s full run (D-107) is still owed, and its sync stays at `3a02e81`. |
 
 ## Appendix E — planning prototypes (not normative)
 

@@ -2,7 +2,7 @@
 
 L1 (SPEC v3 §4.3) proves T3 (§4.1) for all sizes: each algorithmic shortcut the generated code takes
 over the literal rule of §3.2 gives the rule's answer. `verify/algorithms.sh` builds this project
-from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 61 proof
+from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 55 proof
 mutants in `mutants.py` (ctest `verify_algorithms`, label `verify`). Toolchain: Lean 4.36.0, core
 only.
 
@@ -31,23 +31,21 @@ theorem, and the last section names the executable check that verifies it on the
 
 | Shortcut over the literal rule | Code | Proved by |
 |---|---|---|
-| One greedy binding per hop, not every witness | tcyc hops (`for_all`, distinct) | `earliest_witness` and its clean and legacy forms |
+| One greedy binding per hop, not every witness | tcyc hops (`for_all`, distinct) | `earliest_witness` and its clean form |
 | The closing hop is a `pair_exists` probe | tcyc `close_k` stages | `earliest_witness` (its `first` is pair_exists's contract) |
 | R2's open lower bound as `ts >= t - delta + 1`, R4's `<=` as `max_ts(lo, ts_h)` | clean tcyc and tchain bounds | `clean_tcyc_earliest_witness`, `clean_tchain_latest_witness` |
-| Q5's `<` as `ts_h + 1` and `ts_h - 1`, and the trigger's own time excluded by `min_ts(t - 1, vis_t)` | legacy tcyc and tchain bounds | `legacy_tcyc_earliest_witness`, `legacy_tchain_latest_witness` |
 | R3's `ts <= t` folded into each range's `hi` (`vis_t`) | every clean range | the clean forms (hi = t) |
 | The redundant `max` with lo and `min` with vis_t | `max_ts(t - delta + 1, ts_h)`, `min_ts(ts_h, vis_t)` | modelled literally (`greedy`, `latestGreedy`), so no separate lemma is needed |
-| Backward search with the latest witness per hop | tchain (`pair_latest`) | `latest_witness` and its clean and legacy forms |
+| Backward search with the latest witness per hop | tchain (`pair_latest`) | `latest_witness` and its clean form |
 | tchain never tests `pair_latest` for kNoTs | `ts_h = pair_latest(...)` after a scanned entry | `tchain_hop_isLatest` |
 | A distinct-first scan binds each neighbour once, at its earliest time in range | every distinct scan | `scanBinding_isEarliest`, `scanBinding_eq_earliestIn` |
 | `count_distinct` counts distinct neighbours | gs, fan and degree counts | `countDistinct_eq` |
-| sg_ord compares one earliest and one latest witness, not every pair, in both scan branches | `intermediates` stage | `order_test` and its clean (R6b) and legacy forms |
+| sg_ord compares one earliest and one latest witness, not every pair, in both scan branches | `intermediates` stage | `order_test` and its clean form (R6b) |
 | No `y ∉ {s, w}` filter on sg_ord's intermediates under R1 | clean_sg_ord | out of L1: R1 (no self-loops in the clean index) means y ≠ s, w on any kept path. Checked by L2 clean_all |
-| gs: `count_distinct` twice, the a = 0 and b = 0 gate, A's `ts <= t` folded into the range, no `!= x` filters under R1 | clean_gs, gs | `gsRow_eq`, `clean_gs_row`, `legacy_gs_row` |
+| gs: `count_distinct` twice, the a = 0 and b = 0 gate, A's `ts <= t` folded into the range, no `!= x` filters under R1 | clean_gs | `gsRow_eq`, `clean_gs_row` |
 | One forward sweep per list instead of a count per trigger, with incremental `count` and `seen`, H3 range-rank `hi - lo` (`TrivialKeep`), and timestamp tie-group reuse | fan and degree drivers (`include/blz/sweep.hpp`, `CpuEmitter::sweep_driver`) | `Sweep.sweep_correct`, `Sweep.range_rank_count`, `Sweep.tie_group_same_count` |
 | Stream visibility as list position `<= j` instead of `eid <= e` | sweep under stream visibility | `Sweep.sweep_correct` (`heid`) |
 | Clearing `seen` over the last window only | `sweep_count`'s clearing loop | `Sweep.clear_zero` |
-| Reachability pruning of the trigger and of each binding (legacy only) | `tcyc_trigger_reach` | `root_kept`, `bindings_kept`, `greedy_bindings_kept` |
 | `range`'s binary searches, `pair_exists`'s first-entry visibility, `prev_same` | include/blz/primitives.hpp | T4, not L1: `blz index-contracts` |
 | Mining a selection in chunks of `chunk_rows` triggers, not in one call (H7) | `ChunkDriver::run_block`, `run_fused`, `run_vstats` (src/runtime/chunk_driver.cpp) | `Chunks.chunks_cover`, `Chunks.mem_chunks`, `Chunks.runChunked_flatten`, `Chunks.runBlock_flatten` |
 | A sweep block mined once over the selection and put on its stream in chunks (D-79) | `run_block` when `r.whole` | `Chunks.runBlock_flatten` (any part size P ≥ 1) |
@@ -63,14 +61,15 @@ Names are in namespace `Blz`. Each module's docstring gives the statement in ful
 ### Hops.lean: the rule
 
 `Witness o lo t hops ts` is the rule for one node sequence: ts picks one time per hop, lo ≤ t₁, and
-t₁ R t₂ R … R t_k R t. R is ≤ for R4 (o = `le`) and < for Q5 (o = `lt`). The module has no main
-theorem. Its lemmas are about `Chain`.
+t₁ R t₂ R … R t_k R t. R is ≤ for R4 (o = `le`, every clean spec's) and < for a strict order (o
+= `lt`, which the emitter can still lower; no spec uses it now). The witness theorems hold for
+both. The module has no main theorem. Its lemmas are about `Chain`.
 
 ### EarliestWitness.lean: tcyc
 
 - **`earliest_witness`**: for either order, any bounds and any number of hops, a witness exists iff
   the greedy binds every hop. The greedy takes the earliest time at least the previous hop's
-  (strictly later for Q5), and at most hi.
+  (strictly later under <), and at most hi.
   - Contracts: `hfirst` (each hop's answer is the earliest in [b, hi]), and `hhi` (x R t iff x ≤ hi).
 - **`clean_tcyc_earliest_witness`**: window edges with t − δ < t₁ ≤ … ≤ t_k ≤ t exist iff the loop
   nest binds every hop from `t − δ + 1`, each later one from `max(t − δ + 1, h)`, all at most t.
@@ -78,27 +77,18 @@ theorem. Its lemmas are about `Chain`.
     and `CpuEmitter::binding` and `CpuEmitter::check` (src/codegen/cpu_emitter.cpp).
   - Generated function: `clean_tcyc_trigger`. Snapshot: tests/snapshots/clean_tcyc.hpp.
   - Contract: `hfirst`.
-- **`legacy_tcyc_earliest_witness`**: window edges with t − δ ≤ t₁ < … < t_k < t exist iff the loop
-  nest binds every hop from `t − δ`, each later one from `max(t − δ, h + 1)`, all at most
-  `min(t − 1, vis_t)`.
-  - Generated function: `tcyc_trigger`. Snapshot: tests/snapshots/tcyc.hpp.
-  - Contracts: `hfirst`, and `hvis` (t − 1 ≤ vis_t).
 
 ### LatestWitness.lean: tchain, the mirror
 
 - **`latest_witness`**: for either order, a witness exists iff the backward greedy binds every hop.
   The greedy walks the hops from the trigger back and takes the latest time at most the next hop's
-  (strictly earlier for Q5), capped at vis.
+  (strictly earlier under <), capped at vis.
   - Contracts: `hlast` (each hop's answer is the latest in [lo, c]), `hc` and `hcv`.
 - **`clean_tchain_latest_witness`**: R4's chain exists iff the loop nest, from the trigger back,
   binds hop 1 at most t and each earlier hop at most `min(h, t)`, all from `t − δ + 1`.
   - Generated function: `clean_tchain_trigger`. Snapshot: tests/snapshots/clean_tchain.hpp.
   - Generator: `plan_stage` (`latest_witness`) and `CpuEmitter::binding`.
   - Contract: `hlast`.
-- **`legacy_tchain_latest_witness`**: Q5's chain exists iff the loop nest binds hop 1 at most
-  `min(t − 1, vis_t)` and each earlier hop at most `min(h − 1, vis_t)`, all from `t − δ`.
-  - Generated function: `tchain_trigger`. Snapshot: tests/snapshots/tchain.hpp.
-  - Contracts: `hlast`, `hvis`.
 
 ### OrderTest.lean: sg_ord
 
@@ -110,9 +100,6 @@ theorem. Its lemmas are about `Chain`.
 - **`clean_sg_ord_order_test`**: R6b, with the window t − δ < t' ≤ t and t₂ ≤ t₃.
   - Generated function: `clean_sg_ord_trigger`. Snapshot: tests/snapshots/clean_sg_ord.hpp.
   - Generator: `plan_stage` (intersection with order) and `CpuEmitter::intersection_loop`.
-- **`legacy_sg_ord_order_test`**: legacy sg_ordered, with the closed window t − δ ≤ t' ≤ vis_t and
-  t₂ < t₃.
-  - Generated function: `sg_ordered_trigger`. Snapshot: tests/snapshots/sg_ordered.hpp.
 
 ### Scan.lean: the hop contracts from T4's
 
@@ -139,19 +126,15 @@ theorem. Its lemmas are about `Chain`.
   - Generated function: `clean_gs_trigger`. Snapshot: tests/snapshots/clean_gs.hpp.
   - Contracts: `range`, `distinct_first`, `hin` and `hout` (no self-loop entries in x's lists, and
     eid ≤ kAnyEid).
-- **`legacy_gs_row`**: the same with legacy visibility, ts < t on A's side, and the explicit
-  `!= x` filters. It gives the size `gs_trigger` emits, not the row: the legacy block is a
-  histogram, and its sink bins the size and drops one below the first bin (|A| = |B| = 1 adds
-  nothing). The binning is L2's.
-  - Generated function: `gs_trigger`. Snapshot: tests/snapshots/gs.hpp.
 
 ### Sweep.lean: the sweep lowering
 
 - **`Sweep.sweep_correct`**: for every trigger j of a node's list, the count `sweep_count` emits
   equals the per-trigger plan's count over `range(x, lower(t_j), vis_t, vis_e)`.
-  - Covers the edge count and the distinct count, under stream and timestamp visibility.
+  - Covers the edge count and the distinct count, under stream and timestamp visibility (the
+    clean drivers pass timestamp; `sweep_count` keeps both).
   - Justifies `sweep_count<Distinct>` (include/blz/sweep.hpp) and `CpuEmitter::sweep_driver`.
-  - Generated functions: the `*_cpu` drivers in tests/snapshots/{clean_,}{fan,deg}_{in,out}_cpu.cpp.
+  - Generated functions: the `*_cpu` drivers in tests/snapshots/clean_{fan,deg}_{in,out}_cpu.cpp.
   - Contracts: `hsorted` (ts sorted along the list), `heid` (eid strictly increasing along the
     list), and `hlower` (lower is monotone).
 - **`Sweep.clear_zero`**: the clearing loop leaves `seen` all zero, so the next list starts from the
@@ -164,29 +147,6 @@ theorem. Its lemmas are about `Chain`.
   strictly advances.
   - Contracts: `hsorted`, `heid`, `hlower` (and `list` for passing `(x, l.nbr[j], l.ts[j])` in place
     of `(g.src[e], g.dst[e], g.ts[e])`).
-
-### Prune.lean: reachability pruning, legacy strict order only
-
-Pruning is planned only for strict-order chains (legacy tcyc), and P14 does not extend it to R4. The
-mutant "prune: extended to R4's ≤ greedy" shows why: under ≤, two hops at the same time fail the
-binding check ld[c] > h.
-
-- **`root_kept`**: if the trigger closes a simple cycle V → … → U with a strict witness of at most R
-  hops, then V passes the root check, `keep(V, t − δ − 1)`, that is ld[V] ≥ t − δ.
-- **`bindings_kept`**: every binding (c_j, t_j) of any such witness passes `keep(c_j, t_j)`.
-- **`greedy_bindings_kept`**: every binding the legacy greedy makes passes the check. So pruning
-  never cuts a branch that emits.
-- **`ldJ_search`**: a plain round-by-round search meets the `Search` contract, so the contract can
-  be met.
-- **`one_round_cuts`**: with one round fewer than hops, a real cycle is cut. So the round bound is
-  needed.
-- Justifies `ReachScratch::search` and `ReachScratch::keep` (include/blz/reach.hpp) and the
-  reach-pruned loop nest from `CpuEmitter`.
-  - Generated function: `tcyc_trigger_reach`. Snapshot: tests/snapshots/tcyc_cpu.cpp.
-  - Called with `hops = 9`, hi = `min_ts(t - 1, vis_t)`.
-  - Contracts: `Search` (init, keep, relax) and, for `greedy_bindings_kept`, `hfirst`.
-  - The C++ runs 9 rounds. The proofs read ld only up to round R = 9, so `Search` is needed
-    only for rounds below 9. Later rounds are the search continued, which never runs.
 
 ### Chunks.lean: range mining through the chunk driver (H7)
 
@@ -220,8 +180,8 @@ part (D-63's shape). That is H7's premise, "rows depend only on the trigger".
 - **`runBlock_hash`**: the two together. A block's `output_fnv1a`, which `blz mine` writes and
   `blz measure` prints, is the hash of the whole selection's cells, chunked or not.
 - Generated functions: none. The driver and the sinks are hand-written. The backends' own range
-  mining (`mine_cpu`, `CudaMiner::mine`, `mine_fused`, `mine_hybrid`, `CleanVstats::rows`, the
-  oracle's `mine`) is the contract `Local`, not a model.
+  mining (`mine_cpu`, `CudaMiner::mine`, `mine_fused`, `CleanVstats::rows`, the oracle's `mine`)
+  is the contract `Local`, not a model.
 - Out of the model: `run_block`'s lost-emit count (`sat`, put with the part's first chunk), the
   sample's `first` and `last` (the backends read its eids), the order of the blocks (lcyc first,
   R11) and the abort path, the sinks' bytes (NpySink's file, MemorySink's map), and the pinned
@@ -297,10 +257,9 @@ intersection. Because the filters consume only verified window primitives (`TCsr
 | `hs`, `hsorted` | a node's list is sorted by ts | `blz index-contracts`, contract `list` (x's entries in eid order), together with GraphIndex rejecting an unsorted stream (src/graph/index.cpp:20; unit test "index: rejects an unsorted stream and out-of-range node ids") |
 | `heid` | a node's list is strictly increasing in eid | `blz index-contracts`, contract `list` |
 | `hin`, `hout` (R1) | the clean index has no self-loop entries; an eid fits in uint32 | `blz index-contracts`, contract `list` under SelfLoops::drop (it checks both modes); eid ≤ kAnyEid holds by the type `std::uint32_t` |
-| `hhi`, `hc`, `hcv`, `hvis` | vis_t is t (timestamp visibility) or kNoUpper (stream visibility) | the generated prologue `vis_t = p.ts_visibility ? t : kNoUpper` (`blzc_snapshots`); clean profiles pin timestamp visibility (E403, src/runtime/profile.cpp; unit test "profiles: a clean profile, its count blocks and E403 both ways (SPEC v3 §3.2, R7)") |
+| `hhi`, `hc`, `hcv` | vis_t is t (timestamp visibility) or kNoUpper (stream visibility) | the generated prologue `vis_t = p.ts_visibility ? t : kNoUpper` (`blzc_snapshots`); clean profiles pin timestamp visibility (E403, src/runtime/profile.cpp; unit test "profiles: a clean profile, its count blocks and E403 both ways (SPEC v3 §3.2, R7)") |
 | `hlower` | every driver's lower(t) is t − δ + 1 or t − δ | the generated `lower` lambdas (`blzc_snapshots`) |
-| `Search` (init, keep, relax) | ReachScratch's frontier search gives ld[U] ≥ t, never lowers an ld, and relaxes every visible edge x → y in [lo, hi] with x ≠ y and ts < ld[y] in the next round | `blz index-contracts`, contract `search` (src/graph/index_contracts.cpp), with the checks above. For every non-loop trigger, both visibilities and the windows 1..t, it calls `ReachScratch::search` with `tcyc_trigger_reach`'s arguments (hops 9, lo = t − δ, hi = `min_ts(t - 1, vis_t)`, `vis_e`), reusing one scratch per graph as the driver reuses one per thread. It then computes `ldJ`, a transcription of `relaxRound`, for 9 rounds over E, and requires `keep(x, h)` for every node ldJ reaches at every threshold h from lo − 1 to ldJ[x] − 1, which covers the root's t − δ − 1 and every hop time the driver tests. That is sufficient: `ldJ_search` shows ldJ meets `Search`, and the proofs read ld only at R = 9, so rounds below 9 can be ldJ's and round 9 the C++'s, which is at least ldJ's. At m=5,n=5,t=4: 195,616,496 searches, 0 violations, 33,335,148 nodes reached besides U (the path hit). The end-to-end consequence is also checked: fuzz-diff's cpu backend runs the reach-pruned path against the oracle at bounds A and B (`rel/cpu/<profile>/<bound>` in verify/codegen.sh, which report `reach-pruned rows`), and the unit tests "reach: latest departure times towards the target, hop bound, window, visibility" and "reach: hand-checked tcyc rows are the same with and without pruning" |
-| `Local` (Chunks) | a backend's rows for a part are its triggers' rows, the same as for the whole selection: `mine_cpu`, `CudaMiner::mine` and `mine_fused`, `mine_hybrid` and `CleanVstats::rows` for an eid range or a sample's eids | L2 through the chunk driver: `blz fuzz-diff --chunk-rows` runs each backend through `ChunkDriver` into a `MemorySink` over every selection kind it takes (all, a range, and on the CPU a sample) and compares every block's and vstats' rows with the oracle's at those triggers (ctest `l2_smoke_chunks_*`, label fast; the `*-chunks` checks of verify/codegen.sh); past L2's bound, the L3 property "L3 chunks: graphs past the bound through the chunk driver at chunk sizes 1 to m + 1" |
+| `Local` (Chunks) | a backend's rows for a part are its triggers' rows, the same as for the whole selection: `mine_cpu`, `CudaMiner::mine` and `mine_fused`, and `CleanVstats::rows` for an eid range or a sample's eids | L2 through the chunk driver: `blz fuzz-diff --chunk-rows` runs each backend through `ChunkDriver` into a `MemorySink` over every selection kind it takes (all, a range, and on the CPU a sample) and compares every block's and vstats' rows with the oracle's at those triggers (ctest `l2_smoke_chunks_*`, label fast; the `*-chunks` checks of verify/codegen.sh); past L2's bound, the L3 property "L3 chunks: graphs past the bound through the chunk driver at chunk sizes 1 to m + 1" |
 | `hcols` (Chunks) | a block's row has `block_cols(params)` cells | the stream's own guard: `BlockStream::put` throws on a partial row, and fuzz-diff's chunked runs report a throw as a mismatch |
 | `hcells` (Chunks) | `fnv1a_cells` is byte-wise FNV-1a over the cells' bytes, from any value | the unit test "fnv1a_cells: equals FNV-1a over the bytes, from any start and with any split", and L2's chunked runs, which compare each stream's `fnv1a` with `fnv1a_bytes` over the oracle's rows |
 | `hk` (Chunks) | `chunk_rows` ≥ 1 | `ChunkDriver`'s constructor throws `--chunk-rows must be > 0`; a sweep block's part is max(rows, 1) |
@@ -310,16 +269,11 @@ intersection. Because the filters consume only verified window primitives (`TCsr
 
 ## Known gaps
 
-- **ReachScratch meets `Search` up to L2's bound.** The `search` contract runs on graphs of at most
-  5 edges, so it never sees a walk longer than 5 edges and cannot tell 9 rounds from 5. The 9-round
-  end is L3's: its k_max property catches the code mutant `reach_rounds_from_1` (verify/mutants.py),
-  which runs one round fewer.
 - **The DFS over node sequences** (T1) and the CUDA-only lowering are L2's and L3's, not L1's.
 - **Machine width**: L1's integers are unbounded. L3 arithmetic covers the int32 timestamps and int64
   bounds.
 - **sg_ord's count `len_I`** is not one theorem. `order_test` decides each intermediate y, and
   Scan's `firsts_nodup` and `mem_nbr_firsts` say the distinct-first scan visits each neighbour
-  in range once. Composing them into |{y | some pair in order}| is left to L2's clean_all and
-  legacy checks.
+  in range once. Composing them into |{y | some pair in order}| is left to L2's clean_all check.
 - **sg_ord's missing y ∉ {s, w} filter** rests on R1 through the clean index. L2 clean_all checks it,
   but L1 does not model the intersection's element set.
