@@ -508,8 +508,6 @@ void plan(Pattern& p, const Opts& opts) {
       pl.sg_fixed_is_a = sg->fixed_is_a;
       pl.sg_fixed_node = sg->fixed_node;
       pl.sg_fixed_dir = sg->fixed_dir;
-      pl.sg_var_node = sg->var_node;
-      pl.sg_var_dir = sg->var_dir;
       pl.notes.push_back(
           "SG fallback degree-2 filter (SPEC v3 §5.3 H2), CPU only, when Params::sg_filter: skip a trigger when " +
           sg->fixed_node + "." + dir_name(sg->fixed_dir) +

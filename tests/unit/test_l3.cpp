@@ -363,6 +363,7 @@ const std::vector<Profile>& profiles() {
 struct Hits {
   std::uint64_t row_checks = 0, limited = 0, reach = 0, sweep = 0, fused = 0, light = 0, heavy = 0;
   std::uint64_t slab_scc = 0, slab_trig_filt = 0, slab_bind_filt = 0;
+  std::uint64_t sg_filter = 0, sg_trig_filt = 0, sg_bind_filt = 0;
   std::uint64_t hybrid_cpu = 0, hybrid_gpu = 0, vstats_sides = 0;
   std::array<std::uint64_t, 3> packed{};
   std::array<std::uint64_t, kAllBlocks.size()> nonzero{};
@@ -373,6 +374,8 @@ struct Hits {
     reach += d.reach_rows, sweep += d.sweep_rows, fused += d.fused_rows;
     slab_scc += d.slab_scc_rows, slab_trig_filt += d.slab_scc_triggers_filtered,
         slab_bind_filt += d.slab_scc_bindings_filtered;
+    sg_filter += d.sg_filter_rows, sg_trig_filt += d.sg_filter_triggers_filtered,
+        sg_bind_filt += d.sg_filter_bindings_filtered;
     light += d.light_triggers, heavy += d.heavy_triggers;
     hybrid_cpu += d.hybrid_cpu_triggers, hybrid_gpu += d.hybrid_gpu_triggers;
     vstats_sides += d.vstats_sides;
@@ -389,10 +392,12 @@ struct Hits {
   void print() const {
     std::printf(
         "  hits: %llu rows, %llu limited, reach %llu, slab_scc %llu (filtered %llu triggers, %llu bindings), "
+        "sg_filter %llu (filtered %llu triggers, %llu bindings), "
         "sweep %llu, fused %llu, packed %llu/%llu/%llu, "
         "light %llu, heavy %llu, hybrid cpu %llu gpu %llu, vstats sides %llu\n",
         (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)reach,
         (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
+        (unsigned long long)sg_filter, (unsigned long long)sg_trig_filt, (unsigned long long)sg_bind_filt,
         (unsigned long long)sweep, (unsigned long long)fused, (unsigned long long)packed[0],
         (unsigned long long)packed[1], (unsigned long long)packed[2], (unsigned long long)light,
         (unsigned long long)heavy, (unsigned long long)hybrid_cpu, (unsigned long long)hybrid_gpu,
@@ -998,6 +1003,9 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   CHECK(hits.slab_scc > 0);
   CHECK(hits.slab_trig_filt > 0);
   CHECK(hits.slab_bind_filt > 0);
+  CHECK(hits.sg_filter > 0);
+  CHECK(hits.sg_trig_filt > 0);
+  CHECK(hits.sg_bind_filt > 0);
   CHECK(hits.sweep > 0);
   CHECK(hits.vstats_sides > 0);
 #if defined(BLZ_WITH_CUDA)

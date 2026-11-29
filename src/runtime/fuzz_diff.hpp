@@ -152,7 +152,7 @@ struct FuzzDiff {
   std::uint64_t slab_scc_bindings_filtered = 0;  // bindings skipped (comp[C] != comp[U])
   std::uint64_t sg_filter_rows = 0;               // SG fallback degree-2 filter (SPEC v3 §5.3 H2), on CPU
   std::uint64_t sg_filter_triggers_filtered = 0;  // triggers skipped at root (fixed side < 2 distinct)
-  std::uint64_t sg_filter_bindings_filtered = 0;  // bindings skipped (endpoint < 2 distinct excluding other)
+  std::uint64_t sg_filter_bindings_filtered = 0;  // bindings skipped (bound endpoint < 2 distinct)
   std::uint64_t fused_rows = 0;  // fused CUDA kernels (SPEC v2 §8 S7)
   std::array<std::uint64_t, 3> packed_rows{};  // --pack: rows copied at 1, 2 and 4 bytes per cell
   std::uint64_t light_triggers = 0, heavy_triggers = 0;            // cuda: triggers per kernel
