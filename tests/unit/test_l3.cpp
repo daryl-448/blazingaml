@@ -356,7 +356,7 @@ const std::vector<Profile>& profiles() {
 // What the checked cases exercised (SPEC v3 §4.4 item 6), summed over fuzz_diff runs, and the
 // generators' tags.
 struct Hits {
-  std::uint64_t row_checks = 0, limited = 0, reach = 0, sweep = 0, fused = 0, light = 0, heavy = 0;
+  std::uint64_t row_checks = 0, limited = 0, sweep = 0, fused = 0, light = 0, heavy = 0;
   std::uint64_t slab_scc = 0, slab_trig_filt = 0, slab_bind_filt = 0;
   std::uint64_t sg_filter = 0, sg_trig_filt = 0, sg_bind_filt = 0;
   std::uint64_t sweep_direct = 0, sweep_tie_skip = 0, sweep_range_rank = 0;
@@ -367,7 +367,7 @@ struct Hits {
 
   void add(const FuzzDiff& d) {
     row_checks += d.row_checks;
-    reach += d.reach_rows, sweep += d.sweep_rows, fused += d.fused_rows;
+    sweep += d.sweep_rows, fused += d.fused_rows;
     sweep_direct += d.sweep_direct_writes, sweep_tie_skip += d.sweep_tie_skipped,
         sweep_range_rank += d.sweep_range_rank_rows;
     slab_scc += d.slab_scc_rows, slab_trig_filt += d.slab_scc_triggers_filtered,
@@ -388,12 +388,11 @@ struct Hits {
   }
   void print() const {
     std::printf(
-        "  hits: %llu rows, %llu limited, reach %llu, slab_scc %llu (filtered %llu triggers, %llu bindings), "
+        "  hits: %llu rows, %llu limited, slab_scc %llu (filtered %llu triggers, %llu bindings), "
         "sg_filter %llu (filtered %llu triggers, %llu bindings), "
         "sweep %llu (direct %llu, tie-skip %llu, range-rank %llu), fused %llu, packed %llu/%llu/%llu, "
         "light %llu, heavy %llu, vstats sides %llu\n",
-        (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)reach,
-        (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
+        (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
         (unsigned long long)sg_filter, (unsigned long long)sg_trig_filt, (unsigned long long)sg_bind_filt,
         (unsigned long long)sweep, (unsigned long long)sweep_direct, (unsigned long long)sweep_tie_skip,
         (unsigned long long)sweep_range_rank, (unsigned long long)fused, (unsigned long long)packed[0],
@@ -416,7 +415,7 @@ enum class Run { plain, packed, fused };
 constexpr std::array<std::array<Run, 2>, 3> kRunPairs = {
     {{Run::plain, Run::packed}, {Run::fused, Run::plain}, {Run::packed, Run::fused}}};
 
-// fuzz_diff on c alone: the CPU on every profile (both schedules, reachability pruning both ways)
+// fuzz_diff on c alone: the CPU on every profile (both schedules, the H1 and H2 filters both ways)
 // against the oracle; in a CUDA build, the `gpu` runs against the CPU's rows and vstats, which equal
 // the oracle's once the CPU's check passed. Returns the first counterexample, as fuzz-diff prints
 // it.
@@ -744,7 +743,6 @@ TEST_CASE("L3 k_max: cycles and chains of K_MAX - 1 to K_MAX + 1 edges on every 
   CHECK(hits.at("complete cycle of K_MAX + 1 edges") > 0);
   CHECK(hits.at("complete chain of K_MAX edges") > 0);
   CHECK(hits.at("complete chain of K_MAX + 1 edges") > 0);
-  CHECK(hits.reach > 0);
 }
 
 TEST_CASE("L3 R10: a histogram row saturates at UINT32_MAX and counts each lost instance", "[l3]") {
@@ -855,15 +853,10 @@ TEST_CASE("L3 R10: the oracles and the CPU saturate prefilled rows as R10 says w
         };
         std::vector<std::uint32_t> got = pre;
         compare("oracle", got, o.mine(pb.block, bp, 0, m, got.data()));
-        const bool reach =
-            std::any_of(pb.patterns.begin(), pb.patterns.end(), [](const PatternInfo* q) { return q->cpu_reach; });
-        for (int k = 0; k < (reach ? 4 : 2); ++k) {
-          const Schedule s = k % 2 == 0 ? Schedule::dynamic : Schedule::sorted;
-          BlockParams q = bp;
-          q.reach_prune = k >= 2;
+        for (const Schedule s : {Schedule::dynamic, Schedule::sorted}) {
           got = pre;
-          const CpuBlockTiming tm = mine_cpu(index.view(), pb.patterns, q, p.visibility, all, s, got.data());
-          compare(std::string("cpu ") + schedule_name(s) + (q.reach_prune ? " reach" : ""), got, tm.saturated);
+          const CpuBlockTiming tm = mine_cpu(index.view(), pb.patterns, bp, p.visibility, all, s, got.data());
+          compare(std::string("cpu ") + schedule_name(s), got, tm.saturated);
         }
       }
     }
@@ -997,7 +990,6 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   check(100, [&] { diff_property(*cases(random_graph), hits); });
   hits.print();
   CHECK(hits.every_block());
-  CHECK(hits.reach > 0);
   CHECK(hits.slab_scc > 0);
   CHECK(hits.slab_trig_filt > 0);
   CHECK(hits.slab_bind_filt > 0);

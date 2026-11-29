@@ -1,4 +1,4 @@
-import Blz.Prune
+import Blz.EarliestWitness
 
 /-!
 # Slab SCC filter soundness (SPEC v3 §5.3 H1, §4.4 V-proof)
@@ -23,6 +23,33 @@ This module proves three facts for all sizes and all integers (positive, zero an
    `label V = label U` and every binding check `label c = label U`, so filtering candidate
    instances by a predicate that every valid instance passes leaves the emitted rows unchanged.
 -/
+namespace Blz
+
+/-! ### 0. The edge list and a node sequence's hop lists -/
+
+structure Edge where
+  src : Nat
+  dst : Nat
+  ts : Int
+deriving DecidableEq, Repr
+
+/-- One hop's timestamp list: the edges a → b of E. -/
+def hopTs (E : List Edge) (a b : Nat) : List Int :=
+  (E.filter fun e => e.src == a && e.dst == b).map (·.ts)
+
+/-- The hop lists of a node sequence c_0, c_1, …, c_n (n hops). -/
+def hopLists (E : List Edge) : List Nat → List (List Int)
+  | a :: b :: cs => hopTs E a b :: hopLists E (b :: cs)
+  | _ => []
+
+theorem mem_hopTs {E : List Edge} {a b : Nat} {τ : Int} (h : τ ∈ hopTs E a b) :
+    (⟨a, b, τ⟩ : Edge) ∈ E := by
+  simp only [hopTs, List.mem_map, List.mem_filter, Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨s, d, τ'⟩, ⟨hm, rfl, rfl⟩, rfl⟩ := h
+  exact hm
+
+end Blz
+
 namespace Blz.SlabScc
 
 /-! ### 1. Floor division and slab containment (including negative timestamps) -/

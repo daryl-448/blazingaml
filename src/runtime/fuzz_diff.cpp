@@ -162,7 +162,6 @@ void reference_rows(const ProfileOracle* oracle, const GraphIndex& index, const 
   TriggerSel all;
   all.last = m;
   BlockParams q = p;
-  q.reach_prune = false;
   q.slab_scc = false;
   q.sg_filter = false;
   mine_cpu(index.view(), pb.patterns, q, prof.visibility, all, Schedule::dynamic, out);
@@ -349,7 +348,6 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.sweep_direct_writes += b.sweep_direct_writes;
   a.sweep_tie_skipped += b.sweep_tie_skipped;
   a.sweep_range_rank_rows += b.sweep_range_rank_rows;
-  a.reach_rows += b.reach_rows;
   a.slab_scc_rows += b.slab_scc_rows;
   a.slab_scc_triggers_filtered += b.slab_scc_triggers_filtered;
   a.slab_scc_bindings_filtered += b.slab_scc_bindings_filtered;
@@ -473,20 +471,18 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
       std::vector<std::uint32_t> want(m * nb, 0);
       const std::uint64_t stop = stop_eid([&] { reference_rows(oracle ? &*oracle : nullptr, index, pb, p, prof, m, want.data()); });
       r.reference(b, stop, want, nb);
-      // A block with a pattern planned for reachability pruning (SPEC v2 §8 S6), slab SCC
-      // filtering (SPEC v3 §5.3 H1), or SG degree-2 filtering (SPEC v3 §5.3 H2) runs both ways
-      // (plain and filtered) on both schedules.
-      const bool reach = has(pb, &PatternInfo::cpu_reach), slab = has(pb, &PatternInfo::cpu_slab_scc),
-                 sgf = has(pb, &PatternInfo::cpu_sg_filter), sweep = has(pb, &PatternInfo::cpu_sweep);
-      for (int k = 0; k < (reach || slab || sgf ? 4 : 2); ++k) {
+      // A block with a pattern planned for slab SCC filtering (SPEC v3 §5.3 H1) or SG degree-2
+      // filtering (SPEC v3 §5.3 H2) runs both ways (plain and filtered) on both schedules.
+      const bool slab = has(pb, &PatternInfo::cpu_slab_scc), sgf = has(pb, &PatternInfo::cpu_sg_filter),
+                 sweep = has(pb, &PatternInfo::cpu_sweep);
+      for (int k = 0; k < (slab || sgf ? 4 : 2); ++k) {
         if (k == 0 && run.ref == Reference::cpu) continue;  // the reference itself
         const Schedule s = k % 2 == 0 ? Schedule::dynamic : Schedule::sorted;
         BlockParams q = p;
-        q.reach_prune = reach && k >= 2;
         q.slab_scc = slab && k >= 2;
         q.sg_filter = sgf && k >= 2;
-        const std::string path = std::string("cpu ") + schedule_name(s) + (q.reach_prune ? " reach" : "") +
-                                 (q.slab_scc ? " slab_scc" : "") + (q.sg_filter ? " sg_filter" : "");
+        const std::string path =
+            std::string("cpu ") + schedule_name(s) + (q.slab_scc ? " slab_scc" : "") + (q.sg_filter ? " sg_filter" : "");
         std::vector<std::uint32_t> got(m * nb, 0);
         CpuBlockTiming tm;
         const std::uint64_t got_stop =
@@ -499,7 +495,6 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
           r.d.sweep_tie_skipped += tm.sweep_tie_skipped;
           r.d.sweep_range_rank_rows += tm.sweep_range_rank_rows;
         }
-        if (q.reach_prune) r.d.reach_rows += m;
         if (q.slab_scc) {
           r.d.slab_scc_rows += m;
           r.d.slab_scc_triggers_filtered += tm.slab_triggers_filtered;

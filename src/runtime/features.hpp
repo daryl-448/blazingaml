@@ -54,7 +54,6 @@ struct BlockParams {
   std::int32_t window = 0;           // delta, seconds (> 0)
   std::vector<std::uint32_t> bins;   // strictly increasing, last bin open-ended
   std::uint64_t work_limit = kDefaultWorkLimit;
-  bool reach_prune = false;  // the CPU's reachability pruning (SPEC v2 §8 S6): a speed option, same rows
   bool slab_scc = true;      // the CPU's slab SCC filter (SPEC v3 §5.3 H1): on by default for clean tcyc
   bool sg_filter = true;     // the CPU's SG degree-2 filter (SPEC v3 §5.3 H2): on by default for clean sg / sg_ord
 };

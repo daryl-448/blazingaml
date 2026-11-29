@@ -30,7 +30,6 @@ struct MineOptions {
   Backend backend = Backend::cpu;
   Schedule schedule = Schedule::dynamic;                   // cpu
   std::uint32_t heavy_threshold = kDefaultHeavyThreshold;  // cuda: the light/heavy split
-  bool reach_prune = false;                                // cpu (SPEC v2 §8 S6)
   bool fuse = false, pack = false;                         // cuda (SPEC v2 §8 S7)
   std::uint64_t work_limit = kDefaultWorkLimit;            // every block's (R11)
   Quirks quirks;                                           // oracle, clean profile (E16)

@@ -217,9 +217,6 @@ struct Params {
   bool ts_visibility = false;  // false: stream visibility (v1); true: timestamp visibility
   // Bindings one trigger may make in a pattern compiled with `work_limit: true` (SPEC v2 §8 S3).
   std::uint64_t work_limit = UINT64_MAX;
-  // Reachability pruning (SPEC v2 §8 S6, D-43): the OpenMP driver of a pattern planned for it runs
-  // <pattern>_trigger_reach. The rows are the same either way; CUDA ignores it.
-  bool reach_prune = false;
   // Slab SCC filter (SPEC v3 §5.3 H1): on by default for clean tcyc on CPU; CUDA ignores it.
   bool slab_scc = true;
   SlabSccCache* slab_cache = nullptr;  // optional chunk-shared cache (host only)

@@ -159,13 +159,13 @@ def run(names):
 # ---- report -------------------------------------------------------------------------------------
 
 COVERS = {  # L2 check -> (target, what it covers)
-    "cpu": ("T1, T2", "generated CPU code, both schedules, reach pruning both ways, sweep drivers, vstats"),
+    "cpu": ("T1, T2", "generated CPU code, both schedules, sweep drivers, vstats"),
     "cpu-limit1": ("T1", "R11's work limit: lcyc's stop eids, each graph alone at a limit of 1 binding"),
     "cuda": ("T1, T2", "generated CUDA kernels at H = 0, 4, all (light, heavy and mixed)"),
     "cuda-fuse-pack": ("T2", "scan fusion (members at the same and at different windows) and packed D2H"),
     "cuda-limit1": ("T1", "R11 on CUDA: stop eids, each graph alone, limit 1"),
     "cpu-alone": ("T1", "ASan + UBSan: the CPU code with each graph alone (no batch)"),
-    "index-contracts": ("T4", "index primitives against naive definitions; ReachScratch::search against ldJ"),
+    "index-contracts": ("T4", "index primitives against naive definitions"),
 }
 
 
@@ -184,9 +184,8 @@ def l2_rows(report):
         build, check = path[0], path[1]
         target, what = COVERS[check]
         if check == "index-contracts":
-            searches = r["by_contract"].get("search", {}).get("checks", 0)
-            cases = f"{r['queries']:,} queries ({searches:,} searches)"
-            hit = f"search reached {r.get('search_nodes', 0):,} nodes besides the target"
+            cases = f"{r['queries']:,} queries"
+            hit = f"slab_scc filtered {r.get('slab_scc_filtered', 0):,} triggers"
             bad = r["violations"]
             layer, profile = "T4", "-"
         else:
@@ -194,7 +193,7 @@ def l2_rows(report):
             op = r["path_hits"]["optimised_paths"]
             nz = r["path_hits"]["nonzero_rows_by_block"]
             parts = [f"nonzero rows in {sum(v > 0 for v in nz.values())}/{len(nz)} blocks"]
-            for key, label in (("sweep_rows", "sweep"), ("reach_pruned_rows", "reach-pruned"), ("fused_rows", "fused")):
+            for key, label in (("sweep_rows", "sweep"), ("fused_rows", "fused")):
                 if op.get(key):
                     parts.append(f"{label} {op[key]:,}")
             packed = op.get("packed_rows_by_width", {})
@@ -246,10 +245,6 @@ NOT_COVERED = [
     "The DFS over node sequences (simple paths, U and V excluded) is L2's and L3's, not L1's.",
     "Machine width is L3's (timestamps at the int32 limits, windows to INT32_MAX), not L1's: L1's integers "
     "are unbounded.",
-    "Reachability pruning is legacy only: proved for Q5's strict order, planned only for legacy tcyc; "
-    "clean tcyc never prunes.",
-    "ReachScratch::search meets Search only up to L2's bound (walks of at most 5 edges); the 9-round end is "
-    "L3's k_max property.",
     "Batch position: batched L2 runs put only a batch's first and last member at node 0 and the arrays' ends; "
     "the runs with each graph alone (dev, the limit-1 checks) cover position at smaller bounds.",
     "CUDA's heavy-kernel clamp at UINT32_MAX, fused slots at 4 bytes, the 4 MiB pack staging chunks: L3 and "

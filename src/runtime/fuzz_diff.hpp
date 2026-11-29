@@ -69,10 +69,10 @@ class DiffSource {
 // §4.3): the generated CPU backend against the profile's oracle (ProfileOracle: the clean oracle
 // for a clean profile, SPEC v3 §3.2), every row of every block, on every case of `src`, at each of
 // the case's windows, with `bins`, and the compiled K_MAX for the oracle's tcyc cap. Both schedules
-// are checked, and for a block with a pattern planned for reachability pruning (tcyc, SPEC v2 §8
-// S6) both again with it. The blocks, their patterns and k_max come from `prof`; the windows come
-// from the cases, and the bins from fuzz_bins(): `bins`, or each profile block's own when `bins` is
-// empty, and none for a count block (SPEC v3 R7). The graphs are indexed as the profile says
+// are checked, and for a block with a pattern planned for slab SCC or SG degree-2 filtering (SPEC
+// v3 §5.3 H1, H2) both again with it. The blocks, their patterns and k_max come from `prof`; the
+// windows come from the cases, and the bins from fuzz_bins(): `bins`, or each profile block's own
+// when `bins` is empty, and none for a count block (SPEC v3 R7). The graphs are indexed as the profile says
 // (Profile::self_loops). registry_profile() gives every registered legacy block (v1's six, and
 // sg_ord from P10).
 //
@@ -86,13 +86,13 @@ class DiffSource {
 // the reference's.
 // What the rows are compared against: the oracle, or the CPU backend with the dynamic schedule
 // (backend against backend, cheaper than the oracle). With Reference::cpu, fuzz_diff_cpu checks the
-// sorted schedule (and reachability pruning) against it, and no vstats: the CPU's are the reference.
+// sorted schedule (and the H1 and H2 filters) against it, and no vstats: the CPU's are the reference.
 enum class Reference { oracle, cpu };
 
 // The first row a check found different, in check order (window, block, path, trigger).
 struct Mismatch {
   std::string block;  // a block's name, or "vstats"
-  std::string path;   // the run that computed `got`: "cpu sorted reach", "cuda H=4 fused packed", ...
+  std::string path;   // the run that computed `got`: "cpu sorted slab_scc", "cuda H=4 fused packed", ...
   std::int32_t window = 0;
   std::uint64_t eid = 0;                  // the trigger (a work-limit mismatch: the smaller stop eid)
   std::vector<std::uint32_t> got, want;   // a block's rows
@@ -149,7 +149,6 @@ struct FuzzDiff {
   std::uint64_t sweep_direct_writes = 0;      // H3: triggers written via zeroed direct count store
   std::uint64_t sweep_tie_skipped = 0;        // H3: tied-ts triggers reusing prior window count
   std::uint64_t sweep_range_rank_rows = 0;    // H3: triggers counted via hi - lo (trivial keep, non-distinct)
-  std::uint64_t reach_rows = 0;  // reachability pruning (SPEC v2 §8 S6), on the CPU
   std::uint64_t slab_scc_rows = 0;               // slab SCC filter (SPEC v3 §5.3 H1), on CPU
   std::uint64_t slab_scc_triggers_filtered = 0;  // non-loop triggers skipped at root (comp[V] != comp[U])
   std::uint64_t slab_scc_bindings_filtered = 0;  // bindings skipped (comp[C] != comp[U])

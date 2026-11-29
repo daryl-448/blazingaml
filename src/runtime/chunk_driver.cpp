@@ -56,7 +56,6 @@ ChunkDriver::ChunkDriver(const EdgeStream& s, std::span<const double> amount, co
   gpu_ = be == Backend::cuda;
   if (o.chunk_rows == 0) throw std::invalid_argument("--chunk-rows must be > 0");
   if ((o.fuse || o.pack) && be != Backend::cuda) throw std::runtime_error("--fuse and --pack are for the cuda backend");
-  if (o.reach_prune && be != Backend::cpu) throw std::runtime_error("--reach-prune is for the cpu backend");
   if (!quirk_ids(o.quirks).empty() && (be != Backend::oracle || prof.family != Family::clean))
     throw std::runtime_error("--quirks is for the oracle backend and a clean profile (SPEC v3 §3.6)");
   if (gpu_ && !cuda_built()) cuda_device();  // throws: no CUDA backend in this build
@@ -122,7 +121,6 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
   r.block = &pb;
   r.params = pb.params;
   r.params.work_limit = o_.work_limit;
-  r.params.reach_prune = o_.reach_prune;
   const std::uint32_t cols = block_cols(r.params);
   const std::uint64_t rows = sel.rows();
   std::unique_ptr<BlockStream> stream = sink.open({r.name, Cell::u32, rows, cols});

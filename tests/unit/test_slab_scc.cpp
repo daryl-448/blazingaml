@@ -116,7 +116,6 @@ TEST_CASE("slab_scc: planner enables it on clean_tcyc only") {
   CHECK(ct.plan.slab_scc);
   CHECK(ct.plan.slab_scc_start == "V");
   CHECK(ct.plan.slab_scc_target == "U");
-  CHECK_FALSE(ct.plan.reach);
   for (const char* other : {"clean_lcyc", "clean_tchain", "clean_sg_gather", "clean_sg_ord", "clean_fan_out",
                             "clean_gs"}) {
     INFO(other);

@@ -5,7 +5,6 @@ import Blz.OrderTest
 import Blz.Scan
 import Blz.Gs
 import Blz.Sweep
-import Blz.Prune
 import Blz.Chunks
 import Blz.SlabScc
 import Blz.SgFilter
@@ -27,7 +26,6 @@ code. `verify/algorithms.sh` builds this library from scratch and fails if any t
   neighbours.
 - `Gs`: gs's two counts, its gate and its folded order test give min(|A|, |B|) (R7).
 - `Sweep`: the sweep lowering emits the per-trigger count, edge and distinct, both visibilities.
-- `Prune`: reachability pruning never cuts a cycle; legacy strict order only.
 - `Chunks`: the chunk driver's range mining (H7): a selection mined in chunks gives the whole
   selection's rows and hash.
 - `SlabScc`: slab SCC filter for clean tcyc (H1): floor-division slab containment (negative t

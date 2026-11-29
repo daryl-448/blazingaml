@@ -478,7 +478,6 @@ int mine(const std::string& graph, const std::string& profile_path, const blz::M
   nlohmann::json jbe = {{"name", backend}, {"threads", omp_get_max_threads()},
                         {"disabled_optimizations", cpu ? disabled_json() : nlohmann::json::array()}};
   if (cpu) jbe["schedule"] = blz::schedule_name(o.schedule);
-  if (cpu) jbe["reach_prune"] = o.reach_prune;
   if (gpu) jbe["heavy_threshold"] = threshold_name(o.heavy_threshold);
   if (o.backend == blz::Backend::cuda) {  // SPEC v2 §8 S7: the same rows either way
     jbe["fuse"] = o.fuse;
@@ -1284,8 +1283,8 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
   std::string line;
   if (backend == "cpu")
     line = "sweep rows " + n(d.sweep_rows) + " (direct " + n(d.sweep_direct_writes) + ", tie-skipped " +
-           n(d.sweep_tie_skipped) + ", range-rank " + n(d.sweep_range_rank_rows) + "), reach-pruned rows " +
-           n(d.reach_rows) + ", slab-scc rows " + n(d.slab_scc_rows) + " (filtered " +
+           n(d.sweep_tie_skipped) + ", range-rank " + n(d.sweep_range_rank_rows) + "), slab-scc rows " +
+           n(d.slab_scc_rows) + " (filtered " +
            n(d.slab_scc_triggers_filtered) + " triggers, " + n(d.slab_scc_bindings_filtered) +
            " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " + n(d.sg_filter_triggers_filtered) +
            " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings)";
@@ -1300,7 +1299,6 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
           {"sweep_direct_writes", d.sweep_direct_writes},
           {"sweep_tie_skipped", d.sweep_tie_skipped},
           {"sweep_range_rank_rows", d.sweep_range_rank_rows},
-          {"reach_pruned_rows", d.reach_rows},
           {"slab_scc_rows", d.slab_scc_rows},
           {"slab_scc_triggers_filtered", d.slab_scc_triggers_filtered},
           {"slab_scc_bindings_filtered", d.slab_scc_bindings_filtered},
@@ -1530,8 +1528,8 @@ int fuzz_diff(const std::string& seeds, const std::string& bound_opt, std::uint6
 }
 
 // T4 of SPEC v3 §4.1 in L2 (§4.3): the index primitives' contracts against naive definitions on
-// every graph of a bound, both self-loop modes, both directions, and the search contract of L1's
-// pruning proofs (§4.4 item 2). Exit code 0 if every query agrees, 2 if not.
+// every graph of a bound, both self-loop modes, both directions. Exit code 0 if every query agrees,
+// 2 if not.
 int index_contracts(const std::string& bound_opt, const std::string& report, const std::string& name) {
   const blz::ExhaustiveGraphs gs(blz::parse_exhaustive_bound(bound_opt));
   auto t0 = Clock::now();
@@ -1548,14 +1546,12 @@ int index_contracts(const std::string& bound_opt, const std::string& report, con
     by[cn] = {{"checks", r.checks[c]}, {"violations", r.violations[c]}};
   }
   std::printf("index-contracts, bound %s, self-loops kept and dropped, out- and in-lists: %llu graphs, %llu queries, "
-              "%llu violations (%.1f s, %d threads)\n  queries: %s\n  search: ldJ reached %llu nodes besides the "
-              "target\n  slab_scc: %llu triggers filtered\n",
+              "%llu violations (%.1f s, %d threads)\n  queries: %s\n  slab_scc: %llu triggers filtered\n",
               blz::bound_name(gs.bound()).c_str(), (unsigned long long)r.graphs, (unsigned long long)checks,
               (unsigned long long)bad, seconds, omp_get_max_threads(), line.c_str(),
-              (unsigned long long)r.search_nodes, (unsigned long long)r.slab_scc_filtered);
+              (unsigned long long)r.slab_scc_filtered);
   nlohmann::json res = {{"bound", blz::bound_name(gs.bound())}, {"graphs", r.graphs}, {"queries", checks},
-                        {"violations", bad}, {"by_contract", by}, {"search_nodes", r.search_nodes},
-                        {"slab_scc_filtered", r.slab_scc_filtered},
+                        {"violations", bad}, {"by_contract", by}, {"slab_scc_filtered", r.slab_scc_filtered},
                         {"seconds", seconds}, {"threads", omp_get_max_threads()}, {"git", git_info()}};
   if (bad) {
     std::printf("  first violation: %s\n", r.first.c_str());
@@ -1831,7 +1827,6 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
                           {"threads", omp_get_max_threads()},
                           {"schedule", blz::schedule_name(o.schedule)},
                           {"heavy_threshold", threshold_name(o.heavy_threshold)},
-                          {"reach_prune", o.reach_prune},
                           {"fuse", o.fuse},
                           {"pack", o.pack},
                           {"work_limit", o.work_limit},
@@ -1981,7 +1976,7 @@ int main(int argc, char** argv) {
   int threads = 0;
   std::uint64_t edges = 0;  // mine --edges (0: every edge)
   std::uint32_t heavy = blz::kDefaultHeavyThreshold;
-  bool reach_prune = false, fuse = false, pack = false;
+  bool fuse = false, pack = false;
   std::uint64_t work_limit = blz::kDefaultWorkLimit, chunk_rows = blz::kDefaultChunkRows;
   // The flags of mine and measure that choose the backend and its options (blz::MineOptions).
   const auto add_backend_flags = [&](CLI::App* sub) {
@@ -1989,7 +1984,6 @@ int main(int argc, char** argv) {
     sub->add_option("--threads", threads);
     sub->add_option("--schedule", schedule, "cpu backend: dynamic | sorted")->check(CLI::IsMember({"dynamic", "sorted"}));
     sub->add_option("--heavy-threshold", heavy, "cuda backend: work estimate from which a trigger is heavy");
-    sub->add_flag("--reach-prune", reach_prune, "cpu backend: reachability pruning (SPEC v2 §8 S6), same rows");
     sub->add_option("--work-limit", work_limit,
                     "lcyc: bindings per trigger; past it the run stops with an error (SPEC v2 §8 S3)");
     sub->add_flag("--fuse", fuse,
@@ -2003,7 +1997,6 @@ int main(int argc, char** argv) {
     o.backend = blz::parse_backend(backend);
     o.schedule = blz::parse_schedule(schedule);
     o.heavy_threshold = heavy;
-    o.reach_prune = reach_prune;
     o.fuse = fuse;
     o.pack = pack;
     o.work_limit = work_limit;
@@ -2148,8 +2141,7 @@ int main(int argc, char** argv) {
 
   std::string ic_bound;
   auto* ic = app.add_subcommand("index-contracts", "T4 in L2 (SPEC v3 §4.1, §4.3): the index primitives against naive "
-                                                   "definitions, and ReachScratch::search against L1's ldJ, on every "
-                                                   "graph within a bound");
+                                                   "definitions on every graph within a bound");
   ic->add_option("--bound", ic_bound, "m=<edges>,n=<nodes>,t=<timestamps>, as fuzz-diff --bound")->required();
   ic->add_option("--report", report, "merge the summary into this JSON file");
   ic->add_option("--name", name, "key (JSON pointer path) in --report")->needs("--report");

@@ -31,12 +31,6 @@ any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` 
 #print axioms Blz.Sweep.clear_zero
 #print axioms Blz.Sweep.range_rank_count
 #print axioms Blz.Sweep.tie_group_same_count
--- Prune: reachability pruning, legacy only
-#print axioms Blz.root_kept
-#print axioms Blz.bindings_kept
-#print axioms Blz.greedy_bindings_kept
-#print axioms Blz.ldJ_search
-#print axioms Blz.one_round_cuts
 -- Chunks: range mining through the chunk driver (H7)
 #print axioms Blz.Chunks.chunks_cover
 #print axioms Blz.Chunks.mem_chunks

@@ -7,7 +7,7 @@
 #
 # The checks (profiles: clean_all, which enables every clean pattern and vstats, and
 # tests/profiles/l2_legacy_{stream,tsvis}.yaml, every legacy pattern under each visibility):
-#   rel       cpu (both schedules, reachability pruning both ways) at bounds A and B; cpu with each
+#   rel       cpu (both schedules) at bounds A and B; cpu with each
 #             graph alone and a work limit of 1 binding (R11: lcyc's stop eid, SPEC v3 §3.2) at bound
 #             A; T4 at bound T4; cpu through the chunk driver (blz fuzz-diff --chunk-rows, SPEC v3 H7)
 #             in chunks of 1, 2 and 3 triggers at bound SMOKE and of 3 and 1000 at bound A (D-83)
@@ -152,15 +152,13 @@ def at(path):
 BLOCKS = {"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc", "lcyc", "tchain", "gs", "fan_oneway_out",
           "fan_total"}
 CONTRACTS = {"list", "prev_same", "range", "head_range", "distinct_first", "distinct_first_ts", "pair_exists",
-             "pair_latest", "search", "slab_scc", "sg_deg2", "parallel_build"}
+             "pair_latest", "slab_scc", "sg_deg2", "parallel_build"}
 def missing(name, build, r):
     """What a passing check's report does not show ran (SPEC v3 §4.4 item 6), or None."""
     if not r:
         return "no report"
     if "queries" in r:  # index-contracts
         idle = sorted(c for c in CONTRACTS if not r["by_contract"].get(c, {}).get("checks"))
-        if not r.get("search_nodes"):
-            idle.append("search reaching a node besides the target")
         if not r.get("slab_scc_filtered"):
             idle.append("slab_scc filtering a trigger")
         return "no checks of " + ", ".join(idle) if idle else None
@@ -182,8 +180,8 @@ def missing(name, build, r):
     sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered"] * (not legacy and build != "rel-noopt")
     sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (not legacy and build != "rel-noopt")
     sw_direct = ["sweep_direct_writes"] * (not legacy and build != "rel-noopt")
-    need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + ["reach_pruned_rows"] * legacy + slab + sg
-    need["cpu-alone"] = ["sweep_rows"] + sw_clean + ["reach_pruned_rows"] * legacy + slab + sg
+    need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + slab + sg
+    need["cpu-alone"] = ["sweep_rows"] + sw_clean + slab + sg
     # Through the chunk driver (SPEC v3 H7): cpu runs dynamic without pruning; a sweep block on cpu
     # is mined once and put in chunks (sweep_rows).
     need["cpu-chunks"] = ["sweep_rows"] + sw_clean + sw_direct + slab + sg
