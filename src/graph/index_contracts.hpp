@@ -40,8 +40,12 @@ enum class Contract {
   // exactly, labels are monotone on every slab edge, and comp[u] == comp[v] iff u and v are mutually
   // reachable in the slab graph (on every non-loop slab edge).
   slab_scc,
+  // SG fallback degree-2 filter primitives (include/blz/primitives.hpp, SPEC v3 §5.3 H2):
+  // PCsrView::degree and TCsrView::has_two_distinct against exact distinct neighbour counts on
+  // every list subrange.
+  sg_deg2,
 };
-inline constexpr std::size_t kContracts = 10;
+inline constexpr std::size_t kContracts = 11;
 const char* contract_name(Contract c);
 
 struct IndexContracts {

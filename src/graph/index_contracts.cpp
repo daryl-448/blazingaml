@@ -22,6 +22,7 @@ const char* contract_name(Contract c) {
     case Contract::pair_latest: return "pair_latest";
     case Contract::search: return "search";
     case Contract::slab_scc: return "slab_scc";
+    case Contract::sg_deg2: return "sg_deg2";
   }
   return "?";
 }
@@ -201,6 +202,35 @@ struct Direction {
               count(Contract::pair_latest, pl == latest,
                     [&] { return "pair_latest" + args() + ts_text(pl) + ", want " + ts_text(latest); });
             }
+      // sg_deg2 (SPEC v3 §5.3 H2): PCsrView::degree and TCsrView::has_two_distinct.
+      {
+        std::vector<std::uint32_t> all_nbrs;
+        all_nbrs.reserve(len);
+        for (std::uint32_t k = 0; k < len; ++k) all_nbrs.push_back(nbr(lx[k]));
+        std::sort(all_nbrs.begin(), all_nbrs.end());
+        all_nbrs.erase(std::unique(all_nbrs.begin(), all_nbrs.end()), all_nbrs.end());
+        const std::uint32_t got_deg = P.degree(x);
+        const std::uint32_t want_deg = std::uint32_t(all_nbrs.size());
+        count(Contract::sg_deg2, got_deg == want_deg, [&] {
+          return "degree(" + std::to_string(x) + ") = " + std::to_string(got_deg) + ", want " +
+                 std::to_string(want_deg);
+        });
+        for (std::uint32_t lo = 0; lo <= len; ++lo)
+          for (std::uint32_t hi = lo; hi <= len; ++hi) {
+            std::vector<std::uint32_t> dist;
+            for (std::uint32_t k = lo; k < hi; ++k) {
+              const std::uint32_t y = nbr(lx[k]);
+              if (std::find(dist.begin(), dist.end(), y) == dist.end()) dist.push_back(y);
+            }
+            const Range rg{a + lo, a + hi};
+            const bool got2 = L.has_two_distinct(rg);
+            const bool want2 = dist.size() >= 2;
+            count(Contract::sg_deg2, got2 == want2, [&] {
+              return "has_two_distinct([" + std::to_string(rg.lo) + "," + std::to_string(rg.hi) + ")) = " +
+                     bool_text(got2) + ", want " + bool_text(want2);
+            });
+          }
+      }
     }
   }
 

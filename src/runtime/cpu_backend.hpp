@@ -40,6 +40,8 @@ struct CpuBlockTiming {
   std::uint64_t slab_bindings_filtered = 0;
   std::uint64_t slab_built = 0;
   double slab_build_seconds = 0;
+  std::uint64_t sg_triggers_filtered = 0;    // SPEC v3 §5.3 H2 path-hit counters
+  std::uint64_t sg_bindings_filtered = 0;
 };
 
 // Mines one block with the patterns `pats` (a profile's list for the block, SPEC v2 §3.1; their

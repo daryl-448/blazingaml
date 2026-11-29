@@ -141,6 +141,15 @@ struct Plan {
   bool slab_scc = false;
   std::string slab_scc_start;   // trigger node that starts the cycle walk (V)
   std::string slab_scc_target;  // trigger node every closing probe looks for (U)
+  // Fallback degree-2 filter for clean SG patterns (SPEC v3 §5.3 H2): skip triggers whose fixed
+  // intersection endpoint has < 2 distinct window neighbours, and bindings where either endpoint
+  // has < 2 distinct window neighbours excluding the other.
+  bool sg_deg2 = false;
+  bool sg_fixed_is_a = false;   // true: operands[0] is the trigger-fixed side; false: operands[1]
+  std::string sg_fixed_node;    // trigger node fixed across bindings (W in gather/ord, S in scatter)
+  Dir sg_fixed_dir = Dir::in;   // direction of fixed operand
+  std::string sg_var_node;      // bound node (S in gather/ord, W in scatter)
+  Dir sg_var_dir = Dir::out;    // direction of varying operand
   Opts opts;                   // the optimizations this plan was made with
   std::vector<std::string> notes;
 };

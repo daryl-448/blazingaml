@@ -1470,7 +1470,8 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
   if (backend == "cpu")
     line = "sweep rows " + n(d.sweep_rows) + ", reach-pruned rows " + n(d.reach_rows) + ", slab-scc rows " +
            n(d.slab_scc_rows) + " (filtered " + n(d.slab_scc_triggers_filtered) + " triggers, " +
-           n(d.slab_scc_bindings_filtered) + " bindings)";
+           n(d.slab_scc_bindings_filtered) + " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " +
+           n(d.sg_filter_triggers_filtered) + " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings)";
   else {
     line = "light-kernel triggers " + n(d.light_triggers) + ", heavy-kernel triggers " + n(d.heavy_triggers);
     if (fuse) line += ", fused rows " + n(d.fused_rows);
@@ -1478,7 +1479,8 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
       line += ", packed rows at 1/2/4 bytes " + n(d.packed_rows[0]) + "/" + n(d.packed_rows[1]) + "/" + n(d.packed_rows[2]);
     if (backend == "hybrid")
       line += ", CPU-side triggers " + n(d.hybrid_cpu_triggers) + " (reach-pruned rows " + n(d.reach_rows) +
-              ", slab-scc rows " + n(d.slab_scc_rows) + "), GPU-side triggers " + n(d.hybrid_gpu_triggers);
+              ", slab-scc rows " + n(d.slab_scc_rows) + ", sg-filter rows " + n(d.sg_filter_rows) +
+              "), GPU-side triggers " + n(d.hybrid_gpu_triggers);
   }
   std::printf("  optimised paths: %s\n", line.c_str());
   return {{"sweep_rows", d.sweep_rows},
@@ -1486,6 +1488,9 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
           {"slab_scc_rows", d.slab_scc_rows},
           {"slab_scc_triggers_filtered", d.slab_scc_triggers_filtered},
           {"slab_scc_bindings_filtered", d.slab_scc_bindings_filtered},
+          {"sg_filter_rows", d.sg_filter_rows},
+          {"sg_filter_triggers_filtered", d.sg_filter_triggers_filtered},
+          {"sg_filter_bindings_filtered", d.sg_filter_bindings_filtered},
           {"fused_rows", d.fused_rows},
           {"packed_rows_by_width", {{"1", d.packed_rows[0]}, {"2", d.packed_rows[1]}, {"4", d.packed_rows[2]}}},
           {"light_kernel_triggers", d.light_triggers},
@@ -2067,6 +2072,9 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
                                     {"build_seconds", r.cpu.slab_build_seconds},
                                     {"triggers_filtered", r.cpu.slab_triggers_filtered},
                                     {"bindings_filtered", r.cpu.slab_bindings_filtered}};
+        if (r.cpu.sg_triggers_filtered > 0 || r.cpu.sg_bindings_filtered > 0)
+          jb[r.name]["sg_filter"] = {{"triggers_filtered", r.cpu.sg_triggers_filtered},
+                                     {"bindings_filtered", r.cpu.sg_bindings_filtered}};
         if (r.fusion) jb[r.name]["fused"] = r.fusion->name;  // `mine_seconds` is the fusion's
         if (r.out.rows != sel.rows()) ++rep_errors;
         char buf[160];

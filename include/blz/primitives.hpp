@@ -93,6 +93,16 @@ struct TCsrView {
     const std::int32_t k = prev_same[j];
     return k < 0 || std::int64_t(ts[k]) < lo_ts;
   }
+
+  // True iff range `r` contains at least 2 distinct neighbours. Reads only `nbr[r.lo..r.hi)`
+  // and stops at the second distinct neighbour (SPEC v3 §5.3 H2 fallback filter).
+  BLZ_HD bool has_two_distinct(Range r) const {
+    if (r.hi - r.lo < 2) return false;
+    const std::uint32_t first = nbr[r.lo];
+    for (std::uint32_t j = r.lo + 1; j < r.hi; ++j)
+      if (nbr[j] != first) return true;
+    return false;
+  }
 };
 
 // P-CSR, one direction (SPEC §5.2). Node x's distinct neighbours are nbr[off[x]..off[x+1]),
@@ -104,6 +114,9 @@ struct PCsrView {
   const std::uint32_t* run = nullptr;   // pairs + 1
   const std::int32_t* run_ts = nullptr;    // run[pairs], the T-CSR list length
   const std::uint32_t* run_eid = nullptr;  // run[pairs]
+
+  // Total number of distinct neighbours of x in this direction across the whole graph.
+  BLZ_HD std::uint32_t degree(std::uint32_t x) const { return off[x + 1] - off[x]; }
 
   // The earliest ts of an edge between x and y in this direction (x -> y for out, y -> x for in)
   // with lo_ts <= ts <= hi_ts and eid <= max_eid, or kNoTs. Two binary searches: the first run
@@ -183,6 +196,12 @@ struct GraphView {
 struct SlabSccCache;
 struct SlabSccStats;
 
+// Path-hit counters for the SG fallback degree-2 filter (SPEC v3 §5.3 H2, §4.4 item 6).
+struct SgFilterStats {
+  std::uint64_t triggers_filtered = 0;
+  std::uint64_t bindings_filtered = 0;
+};
+
 // A pattern's runtime parameters: its window span (seconds), taken from its block's config, and
 // the profile's visibility (SPEC v2 §6.1, D-22). Generated code turns the visibility into the
 // upper end of every range and probe once per trigger: eid <= e (stream) or ts <= t (timestamp).
@@ -198,6 +217,9 @@ struct Params {
   bool slab_scc = true;
   SlabSccCache* slab_cache = nullptr;  // optional chunk-shared cache (host only)
   SlabSccStats* slab_stats = nullptr;  // optional path-hit counters (host only)
+  // SG fallback degree-2 filter (SPEC v3 §5.3 H2): on by default for clean sg / sg_ord on CPU; CUDA ignores it.
+  bool sg_filter = true;
+  SgFilterStats* sg_stats = nullptr;  // optional path-hit counters (host only)
 };
 
 // count_distinct / count_edges (SPEC §5.3): the number of distinct neighbours, or of edges, in

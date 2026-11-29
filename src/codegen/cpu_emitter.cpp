@@ -143,6 +143,12 @@ class CpuEmitter {
       slab_scc_ = false;
       w.line();
     }
+    if (p_.plan.sg_deg2) {
+      sg_filter_ = true;
+      trigger_fn(w);
+      sg_filter_ = false;
+      w.line();
+    }
     if (p_.work_limit) {
       w.line("// Each trigger writes only its own row. A trigger over the work limit (SPEC v2 §8 S3) stops");
       w.line("// the run: the error names the smallest aborted eid, whatever the schedule, so only triggers");
@@ -225,6 +231,24 @@ class CpuEmitter {
         w.line("p.slab_stats->slabs_built += local_cache->slabs_built();");
         w.line("p.slab_stats->build_seconds += local_cache->build_seconds();");
         w.close();
+        w.close();
+        w.line("out.saturated += saturated;");
+        w.line("return;");
+        w.close();
+      }
+      if (p_.plan.sg_deg2) {
+        w.open("if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)");
+        w.line("std::uint64_t trig_filt = 0, bind_filt = 0;");
+        w.line("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated, trig_filt, bind_filt)");
+        w.open("for (std::int64_t i = 0; i < count; ++i) {");
+        w.line("const std::uint32_t e = triggers[std::size_t(i)];");
+        w.line("RowSink sink = out.sink(e);");
+        w.line(fn("trigger_sg_filter") + "(g, p, e, sink, trig_filt, bind_filt);");
+        w.line("saturated += sink.saturated;");
+        w.close();
+        w.open("if (p.sg_stats) {");
+        w.line("p.sg_stats->triggers_filtered += trig_filt;");
+        w.line("p.sg_stats->bindings_filtered += bind_filt;");
         w.close();
         w.line("out.saturated += saturated;");
         w.line("return;");
@@ -680,15 +704,17 @@ class CpuEmitter {
     const std::string ra = id("r_", a.edge), rb = id("r_", b.edge);
     const std::string sa = id("scan_", sid), L = id("L_", sid), P = id("P_", sid), R = id("R_", sid);
     const std::string px = id("px_", sid), plo = id("plo_", sid), phi = id("phi_", sid), j = id("jx_", sid);
-    w.line("const std::int64_t " + la + " = " + lo_of(a.lo_incl) + ", " + ha + " = " + hi_of(a.hi_incl) + ";");
-    w.line("const std::int64_t " + lb + " = " + lo_of(b.lo_incl) + ", " + hb + " = " + hi_of(b.hi_incl) + ";");
-    if (opts().find_start) {
-      w.line("const Range " + ra + " = " + tcsr(a.dir) + ".range(" + node(a.node) + ", " + la + ", " + ha + ", vis_e);");
-      w.line("const Range " + rb + " = " + tcsr(b.dir) + ".range(" + node(b.node) + ", " + lb + ", " + hb + ", vis_e);");
-    } else {
-      w.line("const Range " + ra + " = " + tcsr(a.dir) + ".head_range(" + node(a.node) + ", " + ha +
-             ", vis_e);  // find_start disabled: from the list head");
-      w.line("const Range " + rb + " = " + tcsr(b.dir) + ".head_range(" + node(b.node) + ", " + hb + ", vis_e);");
+    if (!sg_filter_) {
+      w.line("const std::int64_t " + la + " = " + lo_of(a.lo_incl) + ", " + ha + " = " + hi_of(a.hi_incl) + ";");
+      w.line("const std::int64_t " + lb + " = " + lo_of(b.lo_incl) + ", " + hb + " = " + hi_of(b.hi_incl) + ";");
+      if (opts().find_start) {
+        w.line("const Range " + ra + " = " + tcsr(a.dir) + ".range(" + node(a.node) + ", " + la + ", " + ha + ", vis_e);");
+        w.line("const Range " + rb + " = " + tcsr(b.dir) + ".range(" + node(b.node) + ", " + lb + ", " + hb + ", vis_e);");
+      } else {
+        w.line("const Range " + ra + " = " + tcsr(a.dir) + ".head_range(" + node(a.node) + ", " + ha +
+               ", vis_e);  // find_start disabled: from the list head");
+        w.line("const Range " + rb + " = " + tcsr(b.dir) + ".head_range(" + node(b.node) + ", " + hb + ", vis_e);");
+      }
     }
     if (opts().degree_order)
       w.line("const bool " + sa + " = " + ra + ".size() <= " + rb + ".size();  // scan " + a.node + "." +
@@ -798,6 +824,24 @@ class CpuEmitter {
       const std::string r = id("r_", o.edge), j = id("j_", o.edge), L = tcsr(o.dir), set = id("ds_", o.edge);
       const bool distinct = o.access == Access::scan_distinct;
       scan_range(w, o);
+      if (sg_filter_) {
+        const Stage& isect = p_.levels[1].checks[0];
+        const Operand& fixed_op = p_.plan.sg_fixed_is_a ? isect.operands[0] : isect.operands[1];
+        const std::string lf = id("lo_", fixed_op.edge), hf = id("hi_", fixed_op.edge), rf = id("r_", fixed_op.edge);
+        w.line("if (" + r + ".lo == " + r + ".hi) return;");
+        w.line("// SG fallback trigger filter (SPEC v3 §5.3 H2): " + fixed_op.node + "." + dir_name(fixed_op.dir) +
+               " needs >= 2 distinct window neighbours");
+        w.open("if (" + pcsr(fixed_op.dir) + ".degree(" + node(fixed_op.node) + ") < 2) {");
+        w.line("++trig_filt;");
+        w.line("return;");
+        w.close();
+        w.line("const std::int64_t " + lf + " = " + lo_of(fixed_op.lo_incl) + ", " + hf + " = " + hi_of(fixed_op.hi_incl) + ";");
+        w.line("const Range " + rf + " = " + tcsr(fixed_op.dir) + ".range(" + node(fixed_op.node) + ", " + lf + ", " + hf + ", vis_e);");
+        w.open("if (!" + tcsr(fixed_op.dir) + ".has_two_distinct(" + rf + ")) {");
+        w.line("++trig_filt;");
+        w.line("return;");
+        w.close();
+      }
       if (distinct && !opts().distinct_first) scan_set(w, set);
       if (split) w.line("// heavy kernel: the lanes split this scan (stride 32); each lane owns its bindings");
       w.open("for (std::uint32_t " + j + " = " + r + ".lo" + (split ? " + lane" : "") + "; " + j + " < " + r +
@@ -806,6 +850,23 @@ class CpuEmitter {
       if (used(s.bind_var))
         w.line("const std::uint32_t " + node(s.bind_var) + " = " + L + ".nbr[" + j + "];");
       for (const Expr& f : s.filters) w.line("if (" + cx(f) + ") continue;");
+      if (sg_filter_) {
+        const Stage& isect = p_.levels[1].checks[0];
+        const Operand& var_op = p_.plan.sg_fixed_is_a ? isect.operands[1] : isect.operands[0];
+        const std::string lv = id("lo_", var_op.edge), hv = id("hi_", var_op.edge), rv = id("r_", var_op.edge);
+        w.line("// SG fallback binding filter (SPEC v3 §5.3 H2): " + var_op.node + "." + dir_name(var_op.dir) +
+               " needs >= 2 distinct window neighbours");
+        w.open("if (" + pcsr(var_op.dir) + ".degree(" + node(var_op.node) + ") < 2) {");
+        w.line("++bind_filt;");
+        w.line("continue;");
+        w.close();
+        w.line("const std::int64_t " + lv + " = " + lo_of(var_op.lo_incl) + ", " + hv + " = " + hi_of(var_op.hi_incl) + ";");
+        w.line("const Range " + rv + " = " + tcsr(var_op.dir) + ".range(" + node(var_op.node) + ", " + lv + ", " + hv + ", vis_e);");
+        w.open("if (!" + tcsr(var_op.dir) + ".has_two_distinct(" + rv + ")) {");
+        w.line("++bind_filt;");
+        w.line("continue;");
+        w.close();
+      }
       if (reach_)
         w.line("if (!reach.keep(" + L + ".nbr[" + j + "], " + L + ".ts[" + j + "])) continue;  // reach pruning: no walk to " +
                p_.plan.reach_target + " departs after this hop");
@@ -868,13 +929,18 @@ class CpuEmitter {
       w.line("template <class Sink>");
       w.open("inline void " + fn("trigger_slab") + "(const GraphView& g, const Params& p, std::uint32_t e, " + sink +
              ", const std::uint32_t* slab_comp, std::uint64_t& trig_filt, std::uint64_t& bind_filt) {");
+    } else if (sg_filter_) {
+      w.line("// " + fn("trigger") + " with SG fallback degree-2 filtering (SPEC v3 §5.3 H2): the same rows, CPU only.");
+      w.line("template <class Sink>");
+      w.open("inline void " + fn("trigger_sg_filter") + "(const GraphView& g, const Params& p, std::uint32_t e, " +
+             sink + ", std::uint64_t& trig_filt, std::uint64_t& bind_filt) {");
     } else {
       w.line("// One trigger's instances (SPEC §4.1): every emit adds to row e of block " + p_.block + ".");
       w.line("template <class Sink>");
       w.open("BLZ_HD inline void " + fn("trigger") + "(const GraphView& g, const Params& p, std::uint32_t e, " + sink +
              ") {");
     }
-    prologue(w, used(p_.src_var) || slab_scc_, used(p_.dst_var) || slab_scc_);
+    prologue(w, used(p_.src_var) || slab_scc_ || sg_filter_, used(p_.dst_var) || slab_scc_ || sg_filter_);
     for (const Expr& f : p_.trigger_filters) w.line("if (" + cx(f) + ") return;");
     if (slab_scc_) {
       w.line("// slab SCC root filter (SPEC v3 §5.3 H1): skip triggers whose endpoints differ in slab G_k");
@@ -935,6 +1001,7 @@ class CpuEmitter {
   bool warp_ = false;
   bool reach_ = false;     // writing <pattern>_trigger_reach (SPEC v2 §8 S6)
   bool slab_scc_ = false;  // writing <pattern>_trigger_slab (SPEC v3 §5.3 H1)
+  bool sg_filter_ = false; // writing <pattern>_trigger_sg_filter (SPEC v3 §5.3 H2)
 };
 
 }  // namespace

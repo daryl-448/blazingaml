@@ -8,6 +8,7 @@ import Blz.Sweep
 import Blz.Prune
 import Blz.Chunks
 import Blz.SlabScc
+import Blz.SgFilter
 
 /-!
 # L1: the generated code's shortcuts against SPEC v3 §3.2's rules (T3), for all sizes
@@ -31,4 +32,7 @@ code. `verify/algorithms.sh` builds this library from scratch and fails if any t
   selection's rows and hash.
 - `SlabScc`: slab SCC filter for clean tcyc (H1): floor-division slab containment (negative t
   included), one label on a closed walk under monotone labels (V-cert), and unchanged rows.
+- `SgFilter`: SG fallback degree-2 filter for clean sg and sg_ord (H2): `has_two_distinct`
+  exactness, global `PCsrView::degree` containment, completeness for unordered (R6a) and ordered
+  (R6b) SG, and unchanged `min_size = 2` histogram emits.
 -/

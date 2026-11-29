@@ -113,7 +113,8 @@ std::string dump(const Pattern& p) {
     << p.plan.split_stage << (p.plan.split_raw_count ? " (raw count)" : "")
     << (p.plan.sweep ? " cpu sweep " + p.plan.sweep_stage : "")
     << (p.plan.reach ? " reach " + p.plan.reach_target + " hops " + std::to_string(p.plan.reach_hops) : "")
-    << (p.plan.slab_scc ? " slab_scc " + p.plan.slab_scc_target : "") << "\n";
+    << (p.plan.slab_scc ? " slab_scc " + p.plan.slab_scc_target : "")
+    << (p.plan.sg_deg2 ? " sg_deg2 " + p.plan.sg_fixed_node + "." + dir_name(p.plan.sg_fixed_dir) : "") << "\n";
   for (const auto& n : p.plan.notes) o << "  // " << n << "\n";
   return o.str();
 }

@@ -2,6 +2,7 @@
 // pattern clean_sg_scatter, block sg, window delta_sg (open lower bound), visibility from the profile at runtime (Params::ts_visibility); the spec pins visibility: timestamp (E403 at registration)
 // planner: work estimate (sorted schedule, CUDA bucketing): the window size of sinks.e1 (X.out), two binary searches
 // planner: CUDA heavy kernel: no root checks; the lanes stride over the scan of sinks and each runs every stage nested in its own bindings; lane bin counts are summed across the warp
+// planner: SG fallback degree-2 filter (SPEC v3 §5.3 H2), CPU only, when Params::sg_filter: skip a trigger when S.out has < 2 distinct window neighbours, and skip a binding W when W.in has < 2 distinct window neighbours (necessary for |I| >= 2)
 #pragma once
 #include <cstdint>
 #include <span>

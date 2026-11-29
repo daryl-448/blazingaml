@@ -52,3 +52,11 @@ any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` 
 #print axioms Blz.SlabScc.slab_scc_keeps_cycle
 #print axioms Blz.SlabScc.slab_scc_greedy_keeps_cycle
 #print axioms Blz.SlabScc.filter_rows_unchanged
+-- SgFilter: SG fallback degree-2 filter for clean sg and sg_ord (H2)
+#print axioms Blz.SgFilter.hasTwoDistinct_iff
+#print axioms Blz.SgFilter.pcsrDegree_ge2_of_two
+#print axioms Blz.SgFilter.ordInter_subset_unord
+#print axioms Blz.SgFilter.sg_filter_keeps_unordered
+#print axioms Blz.SgFilter.sg_filter_keeps_ordered
+#print axioms Blz.SgFilter.sg_filter_emits_unchanged
+#print axioms Blz.SgFilter.sg_trigger_filter_unchanged

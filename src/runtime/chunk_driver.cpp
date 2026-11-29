@@ -24,6 +24,8 @@ void add(CpuBlockTiming& a, const CpuBlockTiming& b) {
   a.slab_bindings_filtered += b.slab_bindings_filtered;
   a.slab_built += b.slab_built;
   a.slab_build_seconds += b.slab_build_seconds;
+  a.sg_triggers_filtered += b.sg_triggers_filtered;
+  a.sg_bindings_filtered += b.sg_bindings_filtered;
 }
 
 void add(CudaBlockTiming& a, const CudaBlockTiming& b) {

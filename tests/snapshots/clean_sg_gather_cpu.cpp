@@ -3,10 +3,91 @@
 
 namespace blz::gen {
 
+// clean_sg_gather_trigger with SG fallback degree-2 filtering (SPEC v3 §5.3 H2): the same rows, CPU only.
+template <class Sink>
+inline void clean_sg_gather_trigger_sg_filter(const GraphView& g, const Params& p, std::uint32_t e, Sink& out, std::uint64_t& trig_filt, std::uint64_t& bind_filt) {
+  const std::uint32_t v_X = g.src[e];
+  const std::uint32_t v_W = g.dst[e];
+  const std::int64_t t = g.ts[e];
+  const std::int64_t p_delta_sg = p.span;
+  // visibility (SPEC v2 §6.1), once per trigger: stream sees eid <= e, timestamp sees ts <= t
+  const std::uint32_t vis_e = p.ts_visibility ? kAnyEid : e;
+  const std::int64_t vis_t = p.ts_visibility ? t : kNoUpper;
+  if (v_X == v_W) return;
+  // stage sources (for_all, distinct)
+  // scan T-CSR X.in distinct-first: each S once, e1 = its earliest witness in range
+  // e1 in X.in: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+  const Range r_e1 = g.in.range(v_X, t - p_delta_sg + 1, vis_t, vis_e);
+  if (r_e1.lo == r_e1.hi) return;
+  // SG fallback trigger filter (SPEC v3 §5.3 H2): W.in needs >= 2 distinct window neighbours
+  if (g.pin.degree(v_W) < 2) {
+    ++trig_filt;
+    return;
+  }
+  const std::int64_t lo_e3 = t - p_delta_sg + 1, hi_e3 = vis_t;
+  const Range r_e3 = g.in.range(v_W, lo_e3, hi_e3, vis_e);
+  if (!g.in.has_two_distinct(r_e3)) {
+    ++trig_filt;
+    return;
+  }
+  for (std::uint32_t j_e1 = r_e1.lo; j_e1 < r_e1.hi; ++j_e1) {
+    if (!g.in.distinct_first(j_e1, r_e1.lo)) continue;
+    const std::uint32_t v_S = g.in.nbr[j_e1];
+    if (v_S == v_W) continue;
+    // SG fallback binding filter (SPEC v3 §5.3 H2): S.out needs >= 2 distinct window neighbours
+    if (g.pout.degree(v_S) < 2) {
+      ++bind_filt;
+      continue;
+    }
+    const std::int64_t lo_e2 = t - p_delta_sg + 1, hi_e2 = vis_t;
+    const Range r_e2 = g.out.range(v_S, lo_e2, hi_e2, vis_e);
+    if (!g.out.has_two_distinct(r_e2)) {
+      ++bind_filt;
+      continue;
+    }
+    // stage intermediates (intersection, check)
+    // intersection S.out ∩ W.in over distinct nodes: per trigger, scan the side with the smaller window (T-CSR, distinct-first) and probe the other (P-CSR)
+    // no materialization: I is used only through len(), so the common neighbours that pass the filters are counted
+    // e2 in S.out: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+    // e3 in W.in: ts >= t - delta_sg + 1, visible: eid <= eid(e0) (stream) or ts <= t (timestamp), set once per trigger
+    std::int64_t len_I = 0;
+    const bool scan_intermediates = r_e2.size() <= r_e3.size();  // scan S.out, probe W.in; else the mirror
+    const TCsrView& L_intermediates = scan_intermediates ? g.out : g.in;
+    const PCsrView& P_intermediates = scan_intermediates ? g.pin : g.pout;
+    const Range R_intermediates = scan_intermediates ? r_e2 : r_e3;
+    const std::uint32_t px_intermediates = scan_intermediates ? v_W : v_S;
+    const std::int64_t plo_intermediates = scan_intermediates ? lo_e3 : lo_e2, phi_intermediates = scan_intermediates ? hi_e3 : hi_e2;
+    for (std::uint32_t jx_intermediates = R_intermediates.lo; jx_intermediates < R_intermediates.hi; ++jx_intermediates) {
+      if (!L_intermediates.distinct_first(jx_intermediates, R_intermediates.lo)) continue;
+      const std::uint32_t v_Y = L_intermediates.nbr[jx_intermediates];
+      if (P_intermediates.pair_exists(px_intermediates, v_Y, plo_intermediates, phi_intermediates, vis_e) == kNoTs) continue;
+      ++len_I;
+    }
+    const bool ok_intermediates = len_I != 0;
+    if (ok_intermediates) out.emit(len_I, 2);
+  }
+}
+
 // Each trigger writes only its own row, so the loop needs no atomics.
 void clean_sg_gather_cpu(const GraphView& g, const Params& p, std::span<const std::uint32_t> triggers, BlockOut& out, int chunk) {
   const std::int64_t count = std::int64_t(triggers.size());
   std::uint64_t saturated = 0;
+  if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)
+    std::uint64_t trig_filt = 0, bind_filt = 0;
+    #pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated, trig_filt, bind_filt)
+    for (std::int64_t i = 0; i < count; ++i) {
+      const std::uint32_t e = triggers[std::size_t(i)];
+      RowSink sink = out.sink(e);
+      clean_sg_gather_trigger_sg_filter(g, p, e, sink, trig_filt, bind_filt);
+      saturated += sink.saturated;
+    }
+    if (p.sg_stats) {
+      p.sg_stats->triggers_filtered += trig_filt;
+      p.sg_stats->bindings_filtered += bind_filt;
+    }
+    out.saturated += saturated;
+    return;
+  }
   #pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated)
   for (std::int64_t i = 0; i < count; ++i) {
     const std::uint32_t e = triggers[std::size_t(i)];

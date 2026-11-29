@@ -56,6 +56,7 @@ struct BlockParams {
   std::uint64_t work_limit = kDefaultWorkLimit;
   bool reach_prune = false;  // the CPU's reachability pruning (SPEC v2 §8 S6): a speed option, same rows
   bool slab_scc = true;      // the CPU's slab SCC filter (SPEC v3 §5.3 H1): on by default for clean tcyc
+  bool sg_filter = true;     // the CPU's SG degree-2 filter (SPEC v3 §5.3 H2): on by default for clean sg / sg_ord
 };
 
 // A block's columns: a count block (SPEC v3 R7, no bins) has one, the count; a histogram block one

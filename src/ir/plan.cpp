@@ -335,6 +335,55 @@ std::optional<CycleEndpoints> slab_scc_cycle(const Pattern& p) {
   return CycleEndpoints{start, target};
 }
 
+bool expr_trigger_static(const Expr& e, const std::string& e0) {
+  if (e.k == Expr::K::EdgeT && e.name != e0) return false;
+  if (e.k == Expr::K::Len) return false;
+  if (e.k == Expr::K::Name && (e.sym == Sym::node || e.sym == Sym::int_var)) return false;
+  for (const Expr& k : e.kids)
+    if (!expr_trigger_static(k, e0)) return false;
+  return true;
+}
+
+bool operand_trigger_static(const Operand& o, const std::string& e0) {
+  for (const Expr& x : o.lo_incl)
+    if (!expr_trigger_static(x, e0)) return false;
+  for (const Expr& x : o.hi_incl)
+    if (!expr_trigger_static(x, e0)) return false;
+  return true;
+}
+
+// Whether p is a clean SG pattern eligible for the fallback degree-2 filter (SPEC v3 §5.3 H2):
+// clean family (loop-free index, open window, timestamp visibility), no work_limit, not a count
+// block, two levels (root empty, level 1 binds distinct neighbours of one trigger node and runs
+// a single intersection check emitting len(I) with min_size >= 2 between the other trigger node
+// and the bound node, both with trigger-static bounds). An order constraint (clean_sg_ord) only
+// shrinks I, so the same degree-2 conditions stay necessary for |I| >= 2.
+struct SgDeg2 {
+  bool fixed_is_a = false;
+  std::string fixed_node, var_node;
+  Dir fixed_dir = Dir::in, var_dir = Dir::out;
+};
+std::optional<SgDeg2> sg_deg2_plan(const Pattern& p) {
+  if (p.family != dsl::Family::clean || p.work_limit || p.one_instance || p.levels.size() != 2) return std::nullopt;
+  if (!p.levels[0].checks.empty() || !p.levels[1].binding || p.levels[1].checks.size() != 1) return std::nullopt;
+  const Stage& bind = *p.levels[1].binding;
+  if (bind.op != Op::for_all || bind.multiplicity != Mult::distinct || bind.latest_witness || bind.emit)
+    return std::nullopt;
+  const std::string& scan_node = bind.operands[0].node;
+  if (scan_node != p.src_var && scan_node != p.dst_var) return std::nullopt;
+  const std::string& fixed = scan_node == p.src_var ? p.dst_var : p.src_var;
+  const Stage& isect = p.levels[1].checks[0];
+  if (isect.op != Op::intersection || isect.binding || !isect.filters.empty() || !isect.emit) return std::nullopt;
+  if (isect.emit->min_size < 2 || isect.emit->size.k != Expr::K::Len || isect.emit->size.name != isect.output_var)
+    return std::nullopt;
+  const Operand& a = isect.operands[0];
+  const Operand& b = isect.operands[1];
+  if (!operand_trigger_static(a, p.e0) || !operand_trigger_static(b, p.e0)) return std::nullopt;
+  if (a.node == fixed && b.node == bind.bind_var) return SgDeg2{true, a.node, b.node, a.dir, b.dir};
+  if (b.node == fixed && a.node == bind.bind_var) return SgDeg2{false, b.node, a.node, b.dir, a.dir};
+  return std::nullopt;
+}
+
 template <class F>
 void for_each_stage(Pattern& p, F&& f) {
   for (Level& lv : p.levels) {
@@ -451,6 +500,22 @@ void plan(Pattern& p, const Opts& opts) {
         " in (t - delta, t], which lies inside slab graph G_k = [(k - 1) * delta, (k + 1) * delta); skip a "
         "trigger whose endpoints have different SCC labels and any binding whose node differs from " +
         cyc->target + "'s label");
+  }
+
+  if (opts.find_start) {
+    if (const auto sg = sg_deg2_plan(p)) {
+      pl.sg_deg2 = true;
+      pl.sg_fixed_is_a = sg->fixed_is_a;
+      pl.sg_fixed_node = sg->fixed_node;
+      pl.sg_fixed_dir = sg->fixed_dir;
+      pl.sg_var_node = sg->var_node;
+      pl.sg_var_dir = sg->var_dir;
+      pl.notes.push_back(
+          "SG fallback degree-2 filter (SPEC v3 §5.3 H2), CPU only, when Params::sg_filter: skip a trigger when " +
+          sg->fixed_node + "." + dir_name(sg->fixed_dir) +
+          " has < 2 distinct window neighbours, and skip a binding " + sg->var_node + " when " + sg->var_node + "." +
+          dir_name(sg->var_dir) + " has < 2 distinct window neighbours (necessary for |I| >= 2)");
+    }
   }
 
   if (const Stage* s = sweep_stage(p)) {

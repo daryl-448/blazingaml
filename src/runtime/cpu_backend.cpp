@@ -76,8 +76,9 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   for (std::uint32_t e : sel.eids)
     if (e < sel.first || e >= sel.last) throw std::invalid_argument("mine_cpu: sample eid outside its range");
   SlabSccStats slab_stats;
+  SgFilterStats sg_stats;
   const Params params{p.window, vis == Visibility::timestamp, p.work_limit, p.reach_prune, p.slab_scc, slab_cache,
-                      &slab_stats};
+                      &slab_stats, p.sg_filter, &sg_stats};
   BlockOut bo{out, sel.first, p.bins.data(), block_cols(p), p.bins.empty(), 0,
               sel.sampled ? sel.eids.data() : nullptr, sel.sampled ? sel.eids.size() : 0, sel.last};
   CpuBlockTiming timing;
@@ -122,6 +123,8 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   timing.slab_bindings_filtered = slab_stats.bindings_filtered;
   timing.slab_built = slab_stats.slabs_built;
   timing.slab_build_seconds = slab_stats.build_seconds;
+  timing.sg_triggers_filtered = sg_stats.triggers_filtered;
+  timing.sg_bindings_filtered = sg_stats.bindings_filtered;
   return timing;
 }
 

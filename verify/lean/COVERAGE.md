@@ -2,7 +2,7 @@
 
 L1 (SPEC v3 §4.3) proves T3 (§4.1) for all sizes: each algorithmic shortcut the generated code takes
 over the literal rule of §3.2 gives the rule's answer. `verify/algorithms.sh` builds this project
-from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 48 proof
+from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 61 proof
 mutants in `mutants.py` (ctest `verify_algorithms`, label `verify`). Toolchain: Lean 4.36.0, core
 only.
 
@@ -54,6 +54,7 @@ theorem, and the last section names the executable check that verifies it on the
 | A chunk's rows as `slice(sel, a, b)`: a sub-range, or a sample's eids a … b − 1 | `slice` (src/runtime/triggers.cpp) | `Chunks.slice_eids` |
 | The block's FNV-1a continued across puts, not taken over the whole block | `BlockStream::put` (src/runtime/block_sink.cpp) | `Chunks.stream_hash`, `Chunks.runBlock_hash` |
 | Slab SCC root and binding filter for clean tcyc (H1) | `clean_tcyc_trigger_slab`, `clean_tcyc_cpu` (tests/snapshots/clean_tcyc_cpu.cpp), `include/blz/slab_scc.hpp` | `SlabScc.cppFloorDiv_bounds`, `SlabScc.slab_contains_window`, `SlabScc.slab_contains_trigger`, `SlabScc.closed_walk_same_label`, `SlabScc.slab_scc_keeps_cycle`, `SlabScc.slab_scc_greedy_keeps_cycle`, `SlabScc.filter_rows_unchanged` |
+| SG fallback degree-2 root and binding filter for clean sg and sg_ord (H2) | `clean_sg_{gather,scatter,ord}_trigger_sg_filter`, `clean_sg_{gather,scatter,ord}_cpu` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp), `include/blz/primitives.hpp` | `SgFilter.hasTwoDistinct_iff`, `SgFilter.pcsrDegree_ge2_of_two`, `SgFilter.ordInter_subset_unord`, `SgFilter.sg_filter_keeps_unordered`, `SgFilter.sg_filter_keeps_ordered`, `SgFilter.sg_filter_emits_unchanged`, `SgFilter.sg_trigger_filter_unchanged` |
 
 ## Theorems
 
@@ -250,6 +251,35 @@ hop binding `c` when `comp[c] ≠ comp[U]`.
   `slab_scc`), the rolling-batch slab cache and OpenMP grouping (`SlabSccCache`, `for_each_slab_batch`;
   covered by L2 `cpu` and `cpu-chunks` and L3).
 
+### SgFilter.lean: SG fallback degree-2 filter for clean sg and sg_ord (H2)
+
+`clean_sg_{gather,scatter,ord}_trigger_sg_filter` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp)
+and `include/blz/primitives.hpp` (`PCsrView::degree`, `TCsrView::has_two_distinct`) skip a trigger
+when its fixed intersection endpoint (`W.in` in gather/ord, `S.out` in scatter) has fewer than 2
+distinct neighbours in the window, and skip a binding when its varying intersection endpoint
+(`S.out` in gather/ord, `W.in` in scatter) has fewer than 2 distinct neighbours in the window.
+The fixed-side window range is computed once per trigger and reused by every surviving binding's
+intersection. Because the filters consume only verified window primitives (`TCsrView::range`,
+`TCsrView::has_two_distinct`, `PCsrView::degree`), no runtime certificate is needed (§4.4 V-cert).
+
+- **`SgFilter.hasTwoDistinct_iff`**: `hasTwoDistinct xs = true` iff `xs` contains two distinct
+  elements (models `TCsrView::has_two_distinct`).
+- **`SgFilter.pcsrDegree_ge2_of_two`**: if window neighbours `win ⊆ all` contain two distinct
+  elements, then `all.eraseDups.length ≥ 2` (models `PCsrView::degree ≥ 2`).
+- **`SgFilter.ordInter_subset_unord`**: every R6b ordered intermediate is an R6a unordered
+  intermediate (`I_ord ⊆ I`).
+- **`SgFilter.sg_filter_keeps_unordered`** and **`SgFilter.sg_filter_keeps_ordered`**: any pair
+  `(S, W)` with `|I(S, W)| ≥ 2` (R6a) or `|I_ord(S, W)| ≥ 2` (R6b) passes both the trigger-level
+  and binding-level `degree ≥ 2` and `has_two_distinct` checks.
+- **`SgFilter.sg_filter_emits_unchanged`** and **`SgFilter.sg_trigger_filter_unchanged`**: skipping
+  triggers or bindings that fail a necessary condition for `|I| ≥ 2` leaves all emitted
+  `min_size = 2` histogram instances unchanged.
+- Generator: `sg_deg2_plan` (src/ir/plan.cpp), `CpuEmitter` (`sg_filter_`, src/codegen/cpu_emitter.cpp).
+- Generated functions: `clean_sg_{gather,scatter,ord}_trigger_sg_filter`, `clean_sg_{gather,scatter,ord}_cpu`.
+  Snapshots: tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp.
+- Contracts: `TCsrView::range`, `TCsrView::has_two_distinct` and `PCsrView::degree` (checked by
+  `blz index-contracts` contracts `range`, `list` and `sg_deg2`).
+
 ## Contracts and their executable checks
 
 | Lean hypothesis | What it says of the C++ | Executable check |
@@ -269,6 +299,7 @@ hop binding `c` when `comp[c] ≠ comp[U]`.
 | `hk` (Chunks) | `chunk_rows` ≥ 1 | `ChunkDriver`'s constructor throws `--chunk-rows must be > 0`; a sweep block's part is max(rows, 1) |
 | `Mono` (SlabScc) | `comp[e.dst] <= comp[e.src]` on every edge `e` of slab graph `G_k` | V-cert: `verify_slab_scc_cert` runs on every built slab in every run and throws `SlabCertError` on any violation; also checked by `blz index-contracts` (`slab_scc`) and `tests/unit/test_slab_scc.cpp` |
 | `slabEdges` (SlabScc) | `build_slab_runs` + `slab_edge_range` produce `{ e : (k - 1) * δ <= ts[e] < (k + 1) * δ }` for every run `r` with `k = slab_floor_div(ts, δ)` | `blz index-contracts`, contract `slab_scc` (all canonical graphs of bound A and SMOKE, windows 1..t); `L3 arithmetic` in `tests/unit/test_l3.cpp` (negative and INT32_MIN/INT32_MAX timestamps, windows 1..INT32_MAX); `tests/unit/test_slab_scc.cpp` |
+| `hsubS`, `hsubW`, `hasTwoDistinct`, `distinctCount` (SgFilter) | `TCsrView::range` is a subset of the node's full list (`list`, `range`), `PCsrView::degree` is the count of distinct neighbours in the full list, and `TCsrView::has_two_distinct` is true iff the range has >= 2 distinct neighbours | `blz index-contracts`, contracts `list`, `range` and `sg_deg2` (every subrange of every node's list in every canonical graph of SMOKE and bound A); L2 `cpu`, `cpu-alone` and `cpu-chunks` on `clean_all` (with `sg_filter` path hits) |
 
 ## Known gaps
 
