@@ -164,6 +164,10 @@ COVERS = {  # L2 check -> (target, what it covers)
     "cuda": ("T1, T2", "generated CUDA kernels at H = 0, 4, all (light, heavy and mixed)"),
     "cuda-fuse-pack": ("T2", "scan fusion (members at the same and at different windows) and packed D2H"),
     "cuda-limit1": ("T1", "R11 on CUDA: stop eids, each graph alone, limit 1"),
+    "cpu-chunks": ("T2", "the chunk driver (H7) on the CPU: chunks of 1 to 3 and of 3 and 1000 triggers, ranges, "
+                   "samples, vstats, sweep buffers put in chunks"),
+    "cuda-chunks": ("T2", "the chunk driver on CUDA: chunks of 1 to 3 triggers at H = 4, and of 1000"),
+    "cuda-fuse-pack-chunks": ("T2", "the chunk driver with scan fusion and packed D2H: each fused slot's stream"),
     "cpu-alone": ("T1", "ASan + UBSan: the CPU code with each graph alone (no batch)"),
     "index-contracts": ("T4", "index primitives against naive definitions"),
 }

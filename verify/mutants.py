@@ -74,12 +74,16 @@ LIMIT1 = ("--batch-edges", "1", "--work-limit", "1")
 # --smoke runs it: H = 2, small unions.
 CHUNKS = ("--chunk-rows", "1,2,3")
 CHUNKS_GPU = (*CHUNKS, "--heavy", "2", "--batch-edges", "256", "--profile", os.path.join(SRC, PROFILE))
+# clean_all's sweep blocks are count blocks of one cell; clean_e16_q8's are histograms (Q8), the only
+# sweep rows of more than one cell, put in chunks (D-79). 3 edges: about 0.1 s.
+CHUNKS_Q8 = (*CHUNKS, "--profile", os.path.join(SRC, "configs/profiles/clean_e16_q8.yaml"))
 LADDERS = {  # cheapest first; the smoke rungs take about a second each, L3 a few
     "cpu": [
         Check("t4-smoke", "T4", ("index-contracts", "--bound", BOUND["SMOKE"])),
         Check("l2-smoke-cpu", "L2", fd(BOUND["SMOKE"]), True),
         Check("l2-smoke-cpu-limit1", "L2", fd(BOUND["SMOKE"], *LIMIT1), True),
         Check("l2-smoke-cpu-chunks", "L2", fd(BOUND["SMOKE"], *CHUNKS), True),
+        Check("l2-smoke-q8-chunks", "L2", fd("m=3,n=3,t=2", *CHUNKS_Q8)),
         Check("l3", "L3"),
         Check("l2-a-cpu", "L2", fd(BOUND["A"]), True),
         Check("l2-a-cpu-limit1", "L2", fd(BOUND["A"], *LIMIT1), True),
@@ -171,7 +175,7 @@ MUTANTS = [
     Mutant("whole_offset_rows", DRIVER,
            "buf + (c - a) * cols,",
            "buf + (c - a),",
-           "cpu", "l2-smoke-cpu-chunks",
+           "cpu", "l2-smoke-q8-chunks",
            "a sweep block's whole buffer is put in chunks at an offset in rows, not cells (D-79)", "P15 U3b"),
     Mutant("hash_restarts", "src/runtime/block_sink.cpp",
            "tally_.fnv1a = fnv1a_cells(cells, tally_.fnv1a, tally_.instances);",
