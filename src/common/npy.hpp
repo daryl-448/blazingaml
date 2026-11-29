@@ -7,10 +7,8 @@
 
 namespace blz {
 
-// Writes `rows x cols` little-endian int64 values (C order) as a .npy v1.0 file.
-void write_npy_i64(const std::string& path, std::span<const std::int64_t> data,
-                   std::uint64_t rows, std::uint64_t cols);
-// Same for uint32 ('<u4'), the feature block format (SPEC §8).
+// Writes `rows x cols` little-endian uint32 values (C order) as a .npy v1.0 file ('<u4'), the
+// feature block format (SPEC §8).
 void write_npy_u32(const std::string& path, std::span<const std::uint32_t> data,
                    std::uint64_t rows, std::uint64_t cols);
 // Same for float64 ('<f8'): vertex statistics (SPEC v2 §8 S2).

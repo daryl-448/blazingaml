@@ -40,11 +40,6 @@ void write_npy(const std::string& path, const char* descr, std::span<const T> da
 
 }  // namespace
 
-void write_npy_i64(const std::string& path, std::span<const std::int64_t> data,
-                   std::uint64_t rows, std::uint64_t cols) {
-  write_npy(path, "<i8", data, rows, cols);
-}
-
 void write_npy_u32(const std::string& path, std::span<const std::uint32_t> data,
                    std::uint64_t rows, std::uint64_t cols) {
   write_npy(path, "<u4", data, rows, cols);
