@@ -12,17 +12,13 @@
 Configurations (features/e16/<dir>/, all rows of data/hi_small.blzg, `blz mine --backend oracle`):
 clean_e16 clean; clean_e16 with each oracle quirk alone (Q1-Q6, Q9, Q10) and with all of them;
 the profile variants clean_e16_q7 (no sg_ord) and clean_e16_q8 (fan and degree as histograms);
-clean_e16_q8 with every quirk, which must reproduce v1_e16 (SPEC v3 F6); and v1_e16 on the legacy
-oracle, with its vertex statistics from `blz vstats --window 86400` (cpu: legacy vstats have no
-oracle). `mine` skips a directory whose features.json exists.
+and clean_e16_q8 with every quirk. `mine` skips a directory whose features.json exists.
 
 `report`:
 - Per block and configuration, on the fit rows and the validation rows separately: instances,
   active rows, the share of positive rows that are active, and the rows that differ from clean.
-- The v1 check: every block of clean_e16_q8 under `--quirks all` against v1_e16's (and sg_ord
-  against sg_ordered_v1w, V2's legacy sg_ord), vstats bit for bit against `blz vstats`.
 - Validation fits: V2 R0's XGBoost settings (configs/xgb_default.yaml), fit on the fit rows, for
-  clean, each quirk alone, all oracle quirks, and v1_e16. Every fit has the same base columns, the
+  clean, each quirk alone and all oracle quirks. Every fit has the same base columns, the
   DG-2 ladder's carried ids and raw columns (v1 `src_id`, `dst_id`; S2), then vstats and the
   pattern blocks. Each is fitted once unweighted and TRAIN_REPLICATES times on block-bootstrapped
   fit rows (the same weights for every configuration), so a quirk's paired ΔF1 is read against the
@@ -31,10 +27,14 @@ oracle). `mine` skips a directory whose features.json exists.
   start a timestamp (SPEC v3 §6.3); the rows in between are scored nowhere. Test rows are never read.
 Writes results/e16_clean.{json,md}.
 
+The legacy parts of E16 were deleted at SPEC v3 D-108 with the legacy profiles, the legacy oracle
+and `blz vstats`: v1_e16's runs and fit, the v1 check (clean_e16_q8 under `--quirks all` against
+v1_e16, and sg_ord against V2's sg_ordered_v1w, SPEC v3 F6) and the DG-2 ledger reproduction
+(v1_default's features/p7_cpu_default). results/e16_clean*.{json,md} keep their recorded values.
+
 `--dataset transxion` (SPEC v3 §3.6, §7 P15): features/e16_transxion/, results/e16_clean_transxion.
 Every run mines only the fit and validation rows (`--triggers train`, [0, b_test)), and the splits
-are the .blzg's (`blz prepare`'s, §6.3). sg_ord is checked against sg_ordered_v1w mined here on the
-legacy oracle; the ledger reproduction and the AC-V2-0 hashes are HI-Small's and are not run.
+are the .blzg's (`blz prepare`'s, §6.3).
 `--smoke` mines and fits the prefix [0, SMOKE_ROWS) instead (fit the first 3/4, validate the rest),
 under build/e16_<dataset>_smoke/.
 """
@@ -53,7 +53,6 @@ import xgboost as xgb
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "dg2"))
 import ladder as Lad  # noqa: E402
-import ledger as L  # noqa: E402
 
 ROOT = Lad.ROOT
 FEAT = ROOT / "features/e16"
@@ -61,7 +60,6 @@ OUT = ROOT / "results/e16_clean.json"
 FIT = (0, 3_047_216)  # SPEC v2 §3.3
 VAL_END_LEGACY = 4_062_676
 VSTATS_WINDOW = 86_400  # V2 F1 (SPEC v2 §4.4 R7): one window, time_window = vertex_stats_tw = 86,400
-P10_SG_ORD = "features/p10_sg_ordered_v1w_oracle"  # V2's sg_ordered, stream visibility, v1 windows
 # The dataset (set by configure()): HI-Small mines every row; TransXion only its fit and validation rows.
 DATASETS = {
     "hi_small": {"name": "HI-Small", "graph": Lad.GRAPH, "blz": Lad.BLZ, "feat": "features/e16",
@@ -75,14 +73,13 @@ ROWS = None  # the eids every run mines, [a, b)
 SPLIT = None  # {"fit", "val"} when the .blzg's (or the smoke prefix's) splits are used, None on HI-Small
 SMOKE = False
 SMOKE_ROWS = 100_000  # TransXion: 52 fit and 20 validation positives
-REF_SG_ORD = ("sg_ordered_v1w", "sg_ordered_v1w")  # dir, profile: V2's legacy sg_ord, mined where P10's is not
 F32_MAX = float(np.finfo(np.float32).max)
 CHUNK = 1 << 20
 BOOT_CHUNKS, BOOT_RESAMPLES = 100, 10_000
 TRAIN_REPLICATES = 3  # refits on block-bootstrapped fit rows (chunk weights), R0's settings unchanged
 VAL_RANGE = None  # set by report(): SPEC v3 §6.3's end on HI-Small
 
-# name -> directory, profile, quirks ("" clean; None: the legacy path)
+# name -> directory, profile, quirks ("" clean)
 CONFIGS = {
     "clean": ("clean", "clean_e16", ""),
     **{q: (q.lower(), "clean_e16", q) for q in ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6")},
@@ -91,9 +88,8 @@ CONFIGS = {
     **{q: (q.lower(), "clean_e16", q) for q in ("Q9", "Q10")},
     "all": ("all", "clean_e16", "all"),
     "all+Q8": ("all_q8", "clean_e16_q8", "all"),
-    "v1_e16": ("v1_e16", "v1_e16", None),
 }
-FITS = ["clean", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "all", "v1_e16"]
+FITS = ["clean", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "all"]
 FIT_ORDER = ["vstats"] + Lad.BLOCK_ORDER + ["sg_ord", "lcyc"]  # the ladder's: vstats, v1's six, then the rest
 BASE = {"ids": "v1", "raw": "S2"}  # the DG-2 ladder's carried ids and raw columns (SPEC v2 P8)
 
@@ -153,11 +149,6 @@ def triggers_arg():
     return f"range:{ROWS[0]}:{ROWS[1]}" if SMOKE else DS["triggers"]
 
 
-def mined_configs():
-    """CONFIGS, plus V2's legacy sg_ord where features/p10_sg_ordered_v1w_oracle does not cover the rows."""
-    return CONFIGS if SPLIT is None else {**CONFIGS, REF_SG_ORD[0]: (*REF_SG_ORD, "")}
-
-
 class GraphData(Lad.Data):
     """Lad.Data on GRAPH with SPLIT's rows (Lad.Data itself requires HI-Small's SPEC v2 splits)."""
 
@@ -193,7 +184,7 @@ def timed(cmd, log):
 
 
 def mine_all(names):
-    cfg, tr = mined_configs(), triggers_arg()
+    cfg, tr = CONFIGS, triggers_arg()
     rows = ["--triggers", tr] if tr else []
     for name in names or cfg:
         d, prof, quirks = cfg[name]
@@ -206,13 +197,6 @@ def mine_all(names):
                "oracle", "--out", str(out.relative_to(ROOT))] + (["--quirks", quirks] if quirks else []) + rows
         print("+", " ".join(cmd), flush=True)
         print(f"{name}: {timed(cmd, FEAT / f'{d}.log')} s", flush=True)
-        if quirks is None:  # the legacy vertex statistics (Q9, Q10): blz vstats, GFP's window and guards
-            vs = FEAT / f"{d}_vstats"
-            log_load(FEAT / f"{d}_vstats.load")
-            cmd = [BLZ, "vstats", "--graph", GRAPH, "--window", str(VSTATS_WINDOW), "--backend", "cpu",
-                   "--out", str(vs.relative_to(ROOT))] + rows
-            print("+", " ".join(cmd), flush=True)
-            print(f"{name} vstats: {timed(cmd, FEAT / f'{d}_vstats.log')} s", flush=True)
 
 
 def time_log(log):
@@ -238,18 +222,15 @@ class Blocks:
     """A configuration's blocks (vstats included), each a read-only memory map of the mined rows."""
 
     def __init__(self, data, name):
-        cfg = mined_configs()
-        d0 = FEAT / cfg[name][0]
-        dirs = [d0] + ([FEAT / f"{d0.name}_vstats"] if cfg[name][2] is None else [])
+        d = FEAT / CONFIGS[name][0]
         self.arr, self.bins, self.cols, self.hash = {}, {}, {}, {}
-        for d in dirs:
-            m = json.loads((d / "features.json").read_text())
-            check_manifest(d, m, data)
-            for b, v in m["blocks"].items():
-                self.arr[b] = np.load(d / v["file"], mmap_mode="r")
-                self.bins[b] = v.get("bins", [])
-                self.cols[b] = v["columns"]
-                self.hash[b] = v.get("output_fnv1a", v.get("output_sha256"))
+        m = json.loads((d / "features.json").read_text())
+        check_manifest(d, m, data)
+        for b, v in m["blocks"].items():
+            self.arr[b] = np.load(d / v["file"], mmap_mode="r")
+            self.bins[b] = v.get("bins", [])
+            self.cols[b] = v["columns"]
+            self.hash[b] = v.get("output_fnv1a", v.get("output_sha256"))
         self._cache = {}
 
     def kind(self, b):
@@ -338,44 +319,6 @@ def block_stats(blocks, b, ref, y, parts):
             acc["active_ge2_pos_share"] = round(acc["active_ge2_pos"] / npos, 4)
         out[part] = {"rows": z - a, "positives": npos, **acc}
     return out
-
-
-# ---------------------------------------------------------------------------------------------
-# The v1 check (SPEC v3 F6): every quirk on and histogram bins give the legacy rows.
-
-def v1_check(data):
-    got, want = Blocks(data, "all+Q8"), Blocks(data, "v1_e16")
-    if SPLIT is None:
-        sgo = json.loads((ROOT / P10_SG_ORD / "features.json").read_text())
-        sg_ref = (np.load(ROOT / P10_SG_ORD / "sg_ord.npy", mmap_mode="r"), sgo["blocks"]["sg_ord"]["output_fnv1a"],
-                  f"{P10_SG_ORD} (sg_ordered_v1w, oracle)")
-    else:
-        sgo = Blocks(data, REF_SG_ORD[0])
-        sg_ref = (sgo.arr["sg_ord"], sgo.hash["sg_ord"], f"{(FEAT / REF_SG_ORD[0]).relative_to(ROOT)} (sg_ordered_v1w, oracle)")
-    res = {}
-    for b in got.arr:
-        if b == "sg_ord":
-            ref, rhash, rname = sg_ref
-        else:
-            ref, rhash, rname = want.arr[b], want.hash[b], "v1_e16" + (" (blz vstats)" if b == "vstats" else "")
-        x = got.arr[b]
-        if x.shape != ref.shape:
-            res[b] = {"against": rname, "equal": False, "why": f"shape {x.shape} vs {ref.shape}"}
-            continue
-        if b != "vstats" and got.hash[b] == rhash:
-            res[b] = {"against": rname, "equal": True, "by": "output_fnv1a", "hash": rhash}
-            continue
-        bad = 0
-        for i in range(0, x.shape[0], CHUNK):
-            xi, ri = np.asarray(x[i:i + CHUNK]), np.asarray(ref[i:i + CHUNK])
-            if b == "vstats":
-                xi, ri = xi.view(np.uint64), ri.view(np.uint64)
-            bad += int((xi != ri).any(axis=1).sum())
-        res[b] = {"against": rname, "equal": bad == 0, "by": "rows, bit for bit", "rows_differing": bad}
-    if SPLIT is None:  # AC-V2-0's hashes are of HI-Small's rows
-        v1_hashes = {b: want.hash[b] for b in Lad.V1_FNV1A}
-        res["v1_e16 six blocks vs v1_default (AC-V2-0 hashes)"] = {"equal": v1_hashes == Lad.V1_FNV1A}
-    return res
 
 
 # ---------------------------------------------------------------------------------------------
@@ -494,25 +437,6 @@ def run_replicates(data, name, cache):
     return out
 
 
-def reproduce_ledger(data):
-    """xgb_fit against the DG-2 ledger: v1_default's blocks with R3/S2 on the legacy validation
-    range must give the ledger's confusion counts."""
-    r = Lad.r0_recipe()
-    r["raw"] = "S2"
-    saved = data.splits["val"]
-    data.splits["val"] = (FIT[1], VAL_END_LEGACY)
-    try:
-        got = xgb_fit(data, Lad.recipe_columns(data, r, "all"))[2]
-    finally:
-        data.splits["val"] = saved
-    led = L.load(str(ROOT / L.LEDGER))
-    e = next(x for x in led["entries"] if x["rung"] == "R3" and x.get("candidate") == "S2" and x.get("set") == "all")
-    keys = ("tp", "fp", "fn", "tn")
-    return {"fit": "v1_default (features/p7_cpu_default) + R3/S2, validation [3,047,216, 4,062,676)",
-            "got": {k: got[k] for k in keys}, "ledger": {k: e["validation"][k] for k in keys},
-            "reproduces": all(got[k] == e["validation"][k] for k in keys)}
-
-
 def boot_delta(y, s0, s1, threshold):
     """Paired block bootstrap of F1(s1) - F1(s0) x100 over BOOT_CHUNKS contiguous chunks of the
     validation rows (laundering rows cluster in time, so rows are not resampled one by one)."""
@@ -559,12 +483,7 @@ def render(doc):
           f"nothing here changes a recipe, profile or default (E16 informs §3.5 only).", ""]
     L_ += [f"- Rows: fit [0, {sp['fit'][1]:,}) ({sp['fit_positives']:,} positives); validation "
            f"[{sp['val'][0]:,}, {sp['val'][1]:,}) ({sp['val_positives']:,} positives). {sp['note']}",
-           f"- Classifier: {doc['classifier']['note']}"]
-    if "reproduction" in doc:
-        L_.append(f"- Fit plumbing: {doc['reproduction']['fit']} gives {doc['reproduction']['got']}, the ledger "
-                  f"{doc['reproduction']['ledger']}: {'reproduces' if doc['reproduction']['reproduces'] else 'DIFFERS'}.")
-    L_.append("")
-    L_ += ["## The v1 check", "", doc["v1_check_summary"], ""]
+           f"- Classifier: {doc['classifier']['note']}", ""]
     L_ += ["## Quirks", "",
            "Rows changed = rows of the configuration that differ from clean_e16's (vstats bit for bit; Q8's "
            "histograms against clean's counts binned the same way). ΔF1 = validation F1 ×100 minus clean_e16's, "
@@ -589,31 +508,7 @@ def render(doc):
         L_.append(f"| {n} | {f['columns']} | {m['f1_x100']:.2f} | {m['precision']:.3f} | {m['recall']:.3f} | "
                   f"{m['pr_auc']:.3f} | {m['tp']} | {m['fp']} | {m['fn']} | {ci} | "
                   f"{replicate_f1s(f)} |")
-    L_ += ["", "## Blocks: clean_e16 against v1_e16", "",
-           "Instances, active rows and the share of positive rows that are active, fit / validation. Count blocks: "
-           "one instance per trigger with a count of at least 1; the `≥ 2` share is what a min-size-2 histogram "
-           "marks active.", "",
-           "| Block | clean kind | clean instances | clean active | clean pos. active | v1_e16 instances | v1_e16 active | "
-           "v1_e16 pos. active | rows changed (v1_e16 vs clean) |", "|---|---|---|---|---|---|---|---|---|"]
     bs = doc["blocks"]
-    for b in FIT_ORDER[1:] + ["vstats"]:
-        c, v = bs["clean"].get(b), bs["v1_e16"].get(b)
-        if not c:
-            continue
-
-        def cell(s, k):
-            return " / ".join(fmt_int(s[p].get(k)) for p in ("fit", "val")) if s else "—"
-
-        def share(s):
-            if not s:
-                return "—"
-            t = " / ".join(f"{s[p]['active_pos_share']:.3f}" for p in ("fit", "val"))
-            if s["kind"] == "count":
-                t += " (≥ 2: " + " / ".join(f"{s[p]['active_ge2_pos_share']:.3f}" for p in ("fit", "val")) + ")"
-            return t
-
-        L_.append(f"| {b} | {c['kind']} | {cell(c, 'instances')} | {cell(c, 'active')} | {share(c)} | "
-                  f"{cell(v, 'instances')} | {cell(v, 'active')} | {share(v)} | {cell(v, 'changed')} |")
     L_ += ["", "## Per-block effects", "",
            "Each block a configuration changes, against clean_e16, as fit / validation: instances, active rows, the "
            "share of positive rows that are active, and rows changed. A count block shows its rows with a count of at "
@@ -676,9 +571,9 @@ def evidence(data, y, parts):
                 "reinvestment_self_loops": int((loop & (f == fmt.index("Reinvestment"))).sum()),
                 "laundering_reinvestment": int((pos & (f == fmt.index("Reinvestment"))).sum())})
     (fa, fb), (va, vb) = parts["fit"], parts["val"]
-    for n in ("clean", "Q10", "v1_e16"):
+    for n in ("clean", "Q10"):
         b = Blocks(data, n)
-        col = b.cols["vstats"][3]  # u_out's time mean: the age (clean) or the absolute ts (Q10, legacy)
+        col = b.cols["vstats"][3]  # u_out's time mean: the age (clean) or the absolute ts (Q10)
         x = b.arr["vstats"]
         hi = float(np.asarray(x[fa:fb, 3]).max())
         ev["absolute_time"][n] = {"column": col, "fit_max": hi,
@@ -711,7 +606,7 @@ def report():
                           f"Eid 4,062,676 does not start a timestamp: ts {t:,} holds eids [{val_end:,}, {hi:,}), so "
                           f"clean validation ends at {val_end:,} (SPEC v3 §6.3). Its {VAL_END_LEGACY - val_end} "
                           f"rows below 4,062,676 ({int(y[val_end:VAL_END_LEGACY].sum())} positive) are scored "
-                          f"nowhere; every fit here, legacy ones included, uses the same range.")}
+                          f"nowhere; every fit here uses the same range.")}
     else:
         VAL_RANGE = SPLIT["val"]
         extra = {"mined": list(ROWS), "note": (
@@ -730,39 +625,18 @@ def report():
     if SMOKE:
         doc["smoke"] = True
     doc["runs"] = {}
-    feat, tr = FEAT.relative_to(ROOT), triggers_arg()
-    for n, (d, prof, q) in mined_configs().items():
-        r = {"dir": f"{feat}/{d}", "profile": prof, "quirks": "legacy path" if q is None else (q or "none"),
-             "profile_id": json.loads((FEAT / d / "features.json").read_text())["profile"]["id"], **time_log(FEAT / f"{d}.log")}
-        if q is None:
-            r["vstats"] = {"dir": f"{feat}/{d}_vstats", "command": f"blz vstats --window {VSTATS_WINDOW} --backend cpu"
-                                                                   + (f" --triggers {tr}" if tr else ""),
-                           **time_log(FEAT / f"{d}_vstats.log")}
-            r["wall_s"] = round(r["wall_s"] + r["vstats"]["wall_s"], 1)
-        doc["runs"][n] = r
+    feat = FEAT.relative_to(ROOT)
+    for n, (d, prof, q) in CONFIGS.items():
+        doc["runs"][n] = {"dir": f"{feat}/{d}", "profile": prof, "quirks": q or "none",
+                          "profile_id": json.loads((FEAT / d / "features.json").read_text())["profile"]["id"],
+                          **time_log(FEAT / f"{d}.log")}
     clean = Blocks(data, "clean")
     doc["blocks"] = {}
     for n in CONFIGS:
         bl = Blocks(data, n)
         doc["blocks"][n] = {b: block_stats(bl, b, None if n == "clean" else clean, y, parts) for b in bl.arr}
         print(f"stats {n}", flush=True)
-    doc["v1_check"] = v1_check(data)
-    bad = [b for b, v in doc["v1_check"].items() if not v["equal"]]
-    by_hash = [b for b, v in doc["v1_check"].items() if v.get("by") == "output_fnv1a" and b != "sg_ord"]
-    doc["v1_check_summary"] = (
-        f"MISMATCH in {bad}: see `v1_check` in the JSON." if bad else
-        "clean_e16_q8 under `--quirks all` (every oracle quirk, plus Q8's histograms) reproduces v1_e16 on every "
-        "block: the six v1 blocks and lcyc by output hash, the vertex statistics bit for bit against `blz vstats "
-        "--window 86400`, and sg_ord against V2's sg_ordered (sg_ordered_v1w, oracle). v1_e16's six blocks carry "
-        "v1_default's AC-V2-0 hashes." if SPLIT is None else
-        "clean_e16_q8 under `--quirks all` (every oracle quirk, plus Q8's histograms) reproduces v1_e16 on every "
-        f"block of these rows: {', '.join(by_hash) or 'no block'} against v1_e16 by output hash, the others row by row (the vertex "
-        f"statistics bit for bit against `blz vstats --window {VSTATS_WINDOW}`), and sg_ord against V2's sg_ordered "
-        f"(sg_ordered_v1w) mined on the same rows on the oracle. AC-V2-0's hashes are HI-Small's and are not checked.")
     doc["evidence"] = evidence(data, y, parts)
-    if SPLIT is None:  # the DG-2 ledger's fit is HI-Small's
-        doc["reproduction"] = reproduce_ledger(data)
-        print("reproduction:", doc["reproduction"], flush=True)
     cache = json.loads((FEAT / "fits.json").read_text()) if (FEAT / "fits.json").exists() else {}
     doc["validation"] = {n: run_fit(data, n, cache) for n in FITS}
     for n in FITS:
@@ -808,7 +682,7 @@ def report():
     OUT.write_text(json.dumps(doc, indent=1) + "\n")
     OUT.with_suffix(".md").write_text(render(doc))
     print(f"-> {OUT}, {OUT.with_suffix('.md')}")
-    return 0 if not bad and doc.get("reproduction", {"reproduces": True})["reproduces"] else 2
+    return 0
 
 
 def draws(f, k):
@@ -857,12 +731,11 @@ def notes(doc):
         f"on validation, against 0.500 for negatives). Under stream visibility a row's windows end at its file "
         f"position, so its features can encode that rank; R3 removes this.",
         f"Q10 (absolute timestamps) puts {100 * at['Q10']['val_share_above_fit_max']:.1f}% of validation rows above the "
-        f"fit maximum of u_out's time mean ({100 * at['v1_e16']['val_share_above_fit_max']:.1f}% for v1_e16; clean's "
-        f"ages: {100 * at['clean']['val_share_above_fit_max']:.1f}%), so the trees extrapolate on time. Its ΔF1 takes "
+        f"fit maximum of u_out's time mean (clean's ages: {100 * at['clean']['val_share_above_fit_max']:.1f}%), so the "
+        f"trees extrapolate on time. Its ΔF1 takes "
         f"both signs ({lst(d['Q10'])}); its PR-AUC is lower in {lower('Q10')} of 4 draws.",
         f"All the oracle quirks together score below clean in {sum(x < 0 for x in d['all'])} of 4 draws on F1 and "
-        f"{lower('all')} of 4 on PR-AUC, and v1_e16 in {sum(x < 0 for x in d['v1_e16'])} and {lower('v1_e16')}, even "
-        f"though Q2 alone raises both every time. The quirks do not add up, and which of them cancels Q2's gain was "
+        f"{lower('all')} of 4 on PR-AUC, even though Q2 alone raises both every time. The quirks do not add up, and which of them cancels Q2's gain was "
         f"not tested. The all-quirks unweighted fit predicts {V['all']['metrics']['fp']:,} false positives.",
         f"Q8 (histograms instead of counts) is information-preserving here (clean's counts, binned, equal Q8's rows "
         f"exactly), and its ΔF1 takes both signs ({lst(d['Q8'])}). So does Q9's ({lst(d['Q9'])}).",
@@ -908,8 +781,8 @@ def measured_notes(doc):
         f"{ev['file_order']['val']['mean_rank_positive']:.3f} on validation; negatives "
         f"{ev['file_order']['fit']['mean_rank_negative']:.3f} and {ev['file_order']['val']['mean_rank_negative']:.3f}).",
         f"u_out's time mean: {100 * at['Q10']['val_share_above_fit_max']:.1f}% of validation rows lie above its fit "
-        f"maximum under Q10 (absolute timestamps), {100 * at['v1_e16']['val_share_above_fit_max']:.1f}% under v1_e16 "
-        f"and {100 * at['clean']['val_share_above_fit_max']:.1f}% under clean's ages.",
+        f"maximum under Q10 (absolute timestamps) and {100 * at['clean']['val_share_above_fit_max']:.1f}% under clean's "
+        "ages.",
         f"No test label is read. Every run mines [{sp['mined'][0]:,}, {sp['mined'][1]:,}), labels are read for those "
         "rows only, and only validation rows are scored.",
         "R0's settings (`configs/xgb_default.yaml`), not a tuned recipe: only the paired differences are read.",
@@ -932,15 +805,14 @@ def clean_outputs():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("phase", choices=["mine", "report", "clean"])
-    ap.add_argument("names", nargs="*", help=f"mine: these configurations only, of {', '.join(CONFIGS)} "
-                                             f"(and {REF_SG_ORD[0]} off HI-Small)")
+    ap.add_argument("names", nargs="*", help=f"mine: these configurations only, of {', '.join(CONFIGS)}")
     ap.add_argument("--dataset", choices=sorted(DATASETS), default="hi_small")
     ap.add_argument("--smoke", action="store_true", help=f"the prefix [0, {SMOKE_ROWS:,}) under build/")
     a = ap.parse_args()
     configure(a.dataset, a.smoke)
     if a.phase == "mine":
-        if set(a.names) - set(mined_configs()):
-            ap.error(f"unknown configuration {sorted(set(a.names) - set(mined_configs()))}")
+        if set(a.names) - set(CONFIGS):
+            ap.error(f"unknown configuration {sorted(set(a.names) - set(CONFIGS))}")
         mine_all(a.names)
         return 0
     if a.phase == "clean":

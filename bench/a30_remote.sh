@@ -1,14 +1,15 @@
 #!/bin/bash
 # The A30 side of P13's AC-V3-1 campaign (SPEC v3 P13, AC-V3-1 on sm_80); bench/a30.sh uploads the
 # files and starts this with `jl run`. In $BLZ_WORK (default /home/blz) it expects repo.tgz (the
-# working tree, without .git) and hi_small.blzg, and the environment BLZ_GIT_SHA / BLZ_GIT_DIRTY (in
-# source.env). It:
+# working tree, without .git) and hi_small.blzg, and the environment BLZ_GIT_SHA, BLZ_GIT_DIRTY and
+# BLZ_RUN_TAG (in source.env). It:
 #   1. checks the toolchain (SPEC §2.2: GCC >= 12, CMake >= 3.28 + Ninja, CUDA >= 12.4) and
 #      installs what is missing;
 #   2. builds rel-cuda for sm_80 only and without XGBoost (nothing trains here, D-15);
 #   3. runs the fast tests;
 #   4. mines HI-Small under clean_default, clean_wc_hi_small and clean_all on the oracle, cpu and
-#      cuda, each block's hash equal to the oracle's (results/p13_a30.json);
+#      cuda, each block's hash equal to the oracle's, into a file of this run's own,
+#      results/a30_hashes_$BLZ_RUN_TAG.json (P13's record, results/p13_a30.json, is never touched);
 #   5. runs bench/ac_v3_1.sh (results/ac_v3_1_a30.json, its logs in results/ac_v3_1_a30_logs.tgz).
 # The V2 campaigns (P11's AC-V2-4, E11 and E12, and S7's) ran on the legacy profiles; they were last
 # runnable at 3f7b780 (SPEC v3 D-108). Exit status: non-zero on the first failure.
@@ -32,7 +33,7 @@ NP=$(nproc)
   free -m
   nvidia-smi
   cat /etc/os-release
-} > results/a30_p13_env.txt 2>&1 || true
+} > "results/a30_env_$BLZ_RUN_TAG.txt" 2>&1 || true
 
 # --- toolchain ---------------------------------------------------------------------------------
 # CMake and Ninja in a venv of their own (`jl run` may already run inside ~/.venv).
@@ -85,9 +86,11 @@ cmake --build build/rel-cuda -j"$NP"
 ctest --preset rel-cuda -j4
 BLZ=build/rel-cuda/blz
 
-# AC-V3-1 on sm_80: HI-Small under the clean profiles on the oracle, cpu and cuda
-# (output_fnv1a per block, vstats included, into results/p13_a30.json), then bench/ac_v3_1.sh.
-R=results/p13_a30.json
+# AC-V3-1 on sm_80: HI-Small under the clean profiles on the oracle, cpu and cuda (output_fnv1a per
+# block, vstats included, into this run's fresh file, so the verdict covers this run only), then
+# bench/ac_v3_1.sh.
+R=results/a30_hashes_$BLZ_RUN_TAG.json
+[ ! -e "$R" ] || { echo "$R exists: a run tag is used once" >&2; exit 1; }
 for p in clean_default clean_wc_hi_small clean_all; do
   for be in oracle cpu cuda; do
     t0=$(date +%s)
@@ -125,5 +128,5 @@ PY
 gates=0
 BLZ=$BLZ OUT=results/ac_v3_1_a30 bench/ac_v3_1.sh all || gates=$?
 tar -czf results/ac_v3_1_a30_logs.tgz -C results ac_v3_1_a30
-echo "a30_remote (p13): done in $(( ($(date +%s) - START) / 60 )) min, gates rc $gates"
+echo "a30_remote ($BLZ_RUN_TAG): done in $(( ($(date +%s) - START) / 60 )) min, gates rc $gates"
 exit $gates

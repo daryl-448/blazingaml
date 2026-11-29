@@ -3,10 +3,12 @@
 # profiles and were last runnable at 3f7b780, SPEC v3 D-108). From the repo root on `local`:
 #   1. creates an on-demand A30 container (or uses --id);
 #   2. uploads the working tree (tracked and untracked non-ignored files, without .git), the
-#      binary cache, and the commit it was taken from (BLZ_GIT_SHA, BLZ_GIT_DIRTY);
+#      binary cache, the commit it was taken from (BLZ_GIT_SHA, BLZ_GIT_DIRTY) and this run's tag
+#      (BLZ_RUN_TAG, the UTC start time);
 #   3. runs bench/a30_remote.sh there with `jl run` and waits for it, checking every minute;
-#   4. downloads results/{p13_a30.json,ac_v3_1_a30.json,ac_v3_1_a30_logs.tgz}, a30_p13_env.txt
-#      and the run log (results/a30_p13_run.log);
+#   4. downloads this run's own results/a30_hashes_<tag>.json and a30_env_<tag>.txt, the run log
+#      (results/a30_run_<tag>.log) and results/{ac_v3_1_a30.json,ac_v3_1_a30_logs.tgz}; P13's
+#      results/p13_a30.json is never overwritten;
 #   5. stops the instance: pause (default) or destroy (--destroy). On a failure it pauses too,
 #      unless --keep, so a broken run does not keep billing the GPU.
 # It runs for hours: set MAX_WAIT_MIN.
@@ -25,14 +27,15 @@ while [ $# -gt 0 ]; do
     *) echo "usage: $0 [--id MACHINE_ID] [--keep] [--destroy]" >&2; exit 2 ;;
   esac
 done
-OUTPUTS="p13_a30.json ac_v3_1_a30.json ac_v3_1_a30_logs.tgz a30_p13_env.txt"
+TAG=$(date -u +%Y%m%dT%H%M%SZ)
+OUTPUTS="a30_hashes_$TAG.json ac_v3_1_a30.json ac_v3_1_a30_logs.tgz a30_env_$TAG.txt"
 [ -f data/hi_small.blzg ] || {
   echo "missing data/hi_small.blzg (blz prepare --dataset configs/datasets/hi_small.yaml --out data/hi_small.blzg)" >&2
   exit 1
 }
 W=/home/blz
 TMP=$(mktemp -d)
-LOG=results/a30_p13_run.log
+LOG=results/a30_run_$TAG.log
 MAX_WAIT_MIN=${MAX_WAIT_MIN:-120}
 json() { python3 -c "import json,sys; d=json.load(sys.stdin); print(d$1)"; }
 
@@ -73,7 +76,7 @@ jl exec "$ID" -- mkdir -p "$W"
 git ls-files -co --exclude-standard -z | grep -zv '^\.claude/' | tar --null -czf "$TMP/repo.tgz" -T -
 dirty=0
 [ -n "$(git status --porcelain)" ] && dirty=1
-printf 'BLZ_GIT_SHA=%s\nBLZ_GIT_DIRTY=%s\n' "$(git rev-parse HEAD)" "$dirty" > "$TMP/source.env"
+printf 'BLZ_GIT_SHA=%s\nBLZ_GIT_DIRTY=%s\nBLZ_RUN_TAG=%s\n' "$(git rev-parse HEAD)" "$dirty" "$TAG" > "$TMP/source.env"
 jl upload "$ID" "$TMP/repo.tgz" "$W/repo.tgz"
 jl upload "$ID" "$TMP/source.env" "$W/source.env"
 jl upload "$ID" data/hi_small.blzg "$W/hi_small.blzg"
