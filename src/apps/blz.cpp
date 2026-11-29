@@ -1468,10 +1468,12 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
   const auto n = [](std::uint64_t x) { return std::to_string(x); };
   std::string line;
   if (backend == "cpu")
-    line = "sweep rows " + n(d.sweep_rows) + ", reach-pruned rows " + n(d.reach_rows) + ", slab-scc rows " +
-           n(d.slab_scc_rows) + " (filtered " + n(d.slab_scc_triggers_filtered) + " triggers, " +
-           n(d.slab_scc_bindings_filtered) + " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " +
-           n(d.sg_filter_triggers_filtered) + " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings)";
+    line = "sweep rows " + n(d.sweep_rows) + " (direct " + n(d.sweep_direct_writes) + ", tie-skipped " +
+           n(d.sweep_tie_skipped) + ", range-rank " + n(d.sweep_range_rank_rows) + "), reach-pruned rows " +
+           n(d.reach_rows) + ", slab-scc rows " + n(d.slab_scc_rows) + " (filtered " +
+           n(d.slab_scc_triggers_filtered) + " triggers, " + n(d.slab_scc_bindings_filtered) +
+           " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " + n(d.sg_filter_triggers_filtered) +
+           " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings)";
   else {
     line = "light-kernel triggers " + n(d.light_triggers) + ", heavy-kernel triggers " + n(d.heavy_triggers);
     if (fuse) line += ", fused rows " + n(d.fused_rows);
@@ -1484,6 +1486,9 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
   }
   std::printf("  optimised paths: %s\n", line.c_str());
   return {{"sweep_rows", d.sweep_rows},
+          {"sweep_direct_writes", d.sweep_direct_writes},
+          {"sweep_tie_skipped", d.sweep_tie_skipped},
+          {"sweep_range_rank_rows", d.sweep_range_rank_rows},
           {"reach_pruned_rows", d.reach_rows},
           {"slab_scc_rows", d.slab_scc_rows},
           {"slab_scc_triggers_filtered", d.slab_scc_triggers_filtered},
@@ -1850,11 +1855,17 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
   res["path_hits"] = path_hits(r.hits, r.nonzero_rows, prof, r.vstats_nonzero_rows, r.vstats_sides);
   if (be == blz::Backend::cpu) {
     const auto& f = r.filtered;
-    std::printf("  filtered: slab-scc %llu triggers, %llu bindings; sg-filter %llu triggers, %llu bindings\n",
+    std::printf("  filtered: slab-scc %llu triggers, %llu bindings; sg-filter %llu triggers, %llu bindings; "
+                "sweep direct %llu, tie-skipped %llu, range-rank %llu\n",
                 (unsigned long long)f.slab_triggers, (unsigned long long)f.slab_bindings,
-                (unsigned long long)f.sg_triggers, (unsigned long long)f.sg_bindings);
+                (unsigned long long)f.sg_triggers, (unsigned long long)f.sg_bindings,
+                (unsigned long long)f.sweep_direct_writes, (unsigned long long)f.sweep_tie_skipped,
+                (unsigned long long)f.sweep_range_rank_rows);
     res["path_hits"]["slab_scc"] = {{"triggers_filtered", f.slab_triggers}, {"bindings_filtered", f.slab_bindings}};
     res["path_hits"]["sg_filter"] = {{"triggers_filtered", f.sg_triggers}, {"bindings_filtered", f.sg_bindings}};
+    res["path_hits"]["sweep"] = {{"direct_writes", f.sweep_direct_writes},
+                                 {"tie_skipped", f.sweep_tie_skipped},
+                                 {"range_rank_rows", f.sweep_range_rank_rows}};
   }
   if (bad) std::printf("%s\n", res.dump(1).c_str());
   merge_report(report, name, res);
@@ -2083,6 +2094,10 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
         if (r.cpu.sg_triggers_filtered > 0 || r.cpu.sg_bindings_filtered > 0)
           jb[r.name]["sg_filter"] = {{"triggers_filtered", r.cpu.sg_triggers_filtered},
                                      {"bindings_filtered", r.cpu.sg_bindings_filtered}};
+        if (r.cpu.sweep_direct_writes > 0 || r.cpu.sweep_tie_skipped > 0 || r.cpu.sweep_range_rank_rows > 0)
+          jb[r.name]["sweep_h3"] = {{"direct_writes", r.cpu.sweep_direct_writes},
+                                    {"tie_skipped", r.cpu.sweep_tie_skipped},
+                                    {"range_rank_rows", r.cpu.sweep_range_rank_rows}};
         if (r.fusion) jb[r.name]["fused"] = r.fusion->name;  // `mine_seconds` is the fusion's
         if (r.out.rows != sel.rows()) ++rep_errors;
         char buf[160];

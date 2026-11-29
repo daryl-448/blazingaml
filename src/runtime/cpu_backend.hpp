@@ -42,6 +42,9 @@ struct CpuBlockTiming {
   double slab_build_seconds = 0;
   std::uint64_t sg_triggers_filtered = 0;    // SPEC v3 §5.3 H2 path-hit counters
   std::uint64_t sg_bindings_filtered = 0;
+  std::uint64_t sweep_direct_writes = 0;     // SPEC v3 §5.3 H3 path-hit counters
+  std::uint64_t sweep_tie_skipped = 0;
+  std::uint64_t sweep_range_rank_rows = 0;
 };
 
 // Mines one block with the patterns `pats` (a profile's list for the block, SPEC v2 §3.1; their
@@ -50,9 +53,11 @@ struct CpuBlockTiming {
 // belongs to sel.eid(r)); p without bins is a count block (SPEC v3 R7). Uses the current OpenMP
 // thread count. Throws if `pats` is empty. A pattern planned as a sweep (SPEC v2 §7.1) ignores
 // `schedule`: it walks every list entry, so its cost does not shrink with a trigger sample.
+// When `zeroed_out` is true, the caller guarantees `out` starts all zero, so a single-pattern
+// one_instance count block may write directly without reading row[0] first (H3).
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
                         Visibility vis, const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
-                        SlabSccCache* slab_cache = nullptr);
+                        SlabSccCache* slab_cache = nullptr, bool zeroed_out = false);
 
 // The v1 form: block b with every registered pattern of the block, triggers [first, last),
 // stream visibility.

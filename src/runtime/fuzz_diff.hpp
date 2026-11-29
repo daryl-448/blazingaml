@@ -146,6 +146,9 @@ struct FuzzDiff {
   std::uint64_t vstats_limited_graphs = 0;
   // Path hits of the optimised paths: the compared rows that each one computed (SPEC v3 §4.1 T2).
   std::uint64_t sweep_rows = 0;  // the CPU sweep drivers (SPEC v2 §7.1)
+  std::uint64_t sweep_direct_writes = 0;      // H3: triggers written via zeroed direct count store
+  std::uint64_t sweep_tie_skipped = 0;        // H3: tied-ts triggers reusing prior window count
+  std::uint64_t sweep_range_rank_rows = 0;    // H3: triggers counted via hi - lo (trivial keep, non-distinct)
   std::uint64_t reach_rows = 0;  // reachability pruning (SPEC v2 §8 S6), on the CPU or the hybrid's CPU side
   std::uint64_t slab_scc_rows = 0;               // slab SCC filter (SPEC v3 §5.3 H1), on CPU
   std::uint64_t slab_scc_triggers_filtered = 0;  // non-loop triggers skipped at root (comp[V] != comp[U])

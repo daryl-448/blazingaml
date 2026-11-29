@@ -70,21 +70,25 @@ int compiled_k_max() {
 
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
                         Visibility vis, const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
-                        SlabSccCache* slab_cache) {
+                        SlabSccCache* slab_cache, bool zeroed_out) {
   if (pats.empty()) throw std::runtime_error("mine_cpu: no pattern to run");
   if (sel.first > sel.last || sel.last > g.m) throw std::invalid_argument("mine_cpu: bad trigger range");
   for (std::uint32_t e : sel.eids)
     if (e < sel.first || e >= sel.last) throw std::invalid_argument("mine_cpu: sample eid outside its range");
   SlabSccStats slab_stats;
   SgFilterStats sg_stats;
+  SweepStats sweep_stats;
   const Params params{p.window, vis == Visibility::timestamp, p.work_limit, p.reach_prune, p.slab_scc, slab_cache,
-                      &slab_stats, p.sg_filter, &sg_stats};
+                      &slab_stats, p.sg_filter, &sg_stats, &sweep_stats};
   BlockOut bo{out, sel.first, p.bins.data(), block_cols(p), p.bins.empty(), 0,
               sel.sampled ? sel.eids.data() : nullptr, sel.sampled ? sel.eids.size() : 0, sel.last};
+  bo.zeroed = zeroed_out && bo.count && pats.size() == 1 && pats[0]->one_instance;
   CpuBlockTiming timing;
   const std::size_t count = sel.rows();
-  std::vector<std::uint32_t> triggers(count);
-  std::vector<std::uint32_t> work(schedule == Schedule::sorted ? count : 0);
+  const bool need_triggers =
+      std::any_of(pats.begin(), pats.end(), [](const PatternInfo* pat) { return !pat->cpu_sweep; });
+  std::vector<std::uint32_t> triggers(need_triggers ? count : 0);
+  std::vector<std::uint32_t> work(need_triggers && schedule == Schedule::sorted ? count : 0);
   bool listed = false;  // `triggers` holds the eid-order list
   for (const PatternInfo* pat : pats) {
     auto t0 = Clock::now();
@@ -125,6 +129,9 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   timing.slab_build_seconds = slab_stats.build_seconds;
   timing.sg_triggers_filtered = sg_stats.triggers_filtered;
   timing.sg_bindings_filtered = sg_stats.bindings_filtered;
+  timing.sweep_direct_writes = sweep_stats.direct_writes;
+  timing.sweep_tie_skipped = sweep_stats.tie_skipped;
+  timing.sweep_range_rank_rows = sweep_stats.range_rank_rows;
   return timing;
 }
 

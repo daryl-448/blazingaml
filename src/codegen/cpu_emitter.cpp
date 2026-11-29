@@ -298,10 +298,11 @@ class CpuEmitter {
            (s.filters.empty() ? std::string("true") : "!(" + any_of(s.filters) + ")") + "; };");
     w.line("// trigger e: its filters, then the emit of " + s.id + " with the window's count");
     const std::string n = id("i_", s.output_var);
-    w.open("const auto emit = [&](std::uint32_t e, std::int64_t " + n + ", RowSink& out) {");
-    w.line("[[maybe_unused]] const std::uint32_t " + node(p_.src_var) + " = g.src[e];");
-    w.line("[[maybe_unused]] const std::uint32_t " + node(p_.dst_var) + " = g.dst[e];");
-    w.line("[[maybe_unused]] const std::int64_t t = g.ts[e];");
+    const bool is_out = o.dir == Dir::out;
+    w.open("const auto emit = [&]([[maybe_unused]] std::uint32_t x, [[maybe_unused]] std::uint32_t nbr, "
+           "[[maybe_unused]] std::int64_t t, std::int64_t " + n + ", RowSink& out) {");
+    w.line("[[maybe_unused]] const std::uint32_t " + node(p_.src_var) + " = " + (is_out ? "x" : "nbr") + ";");
+    w.line("[[maybe_unused]] const std::uint32_t " + node(p_.dst_var) + " = " + (is_out ? "nbr" : "x") + ";");
     for (const Expr& f : p_.trigger_filters) w.line("if (" + cx(f) + ") return;");
     if (s.emit) {
       w.line("const bool " + id("ok_", s.id) + " = " + n + " != 0;");
@@ -311,8 +312,9 @@ class CpuEmitter {
       w.line("(void)out;");
     }
     w.close("};");
-    w.line("rows.saturated += sweep_count<" + std::string(s.multiplicity == Mult::distinct ? "true" : "false") + ">(g, " +
-           tcsr(o.dir) + ", p.ts_visibility, rows, lower, keep, emit);");
+    w.line("rows.saturated += sweep_count<" + std::string(s.multiplicity == Mult::distinct ? "true" : "false") + ", " +
+           std::string(s.filters.empty() ? "true" : "false") + ">(g, " + tcsr(o.dir) +
+           ", p.ts_visibility, rows, lower, keep, emit, p.sweep_stats);");
     w.close();
     w.line();
     w.line("}  // namespace blz::gen");

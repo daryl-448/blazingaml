@@ -68,6 +68,6 @@ TEST_CASE("codegen: blzc --disable variants are CPU-only and listed in the regis
   const std::string reg = codegen::emit_registry({off}, {"a"}).text;
   CHECK(reg.find("constexpr const char* kDisabled[] = {\"find_start\", \"sweep\"};") != std::string::npos);
   // The sweep plan replaces the OpenMP driver; --disable sweep restores v1's.
-  CHECK(codegen::emit_cpu(full, "a")[1].text.find("sweep_count<true>(g, g.in, p.ts_visibility") != std::string::npos);
+  CHECK(codegen::emit_cpu(full, "a")[1].text.find("sweep_count<true, false>(g, g.in, p.ts_visibility") != std::string::npos);
   CHECK(codegen::emit_cpu(off, "a")[1].text.find("#pragma omp parallel for schedule(dynamic, chunk)") != std::string::npos);
 }

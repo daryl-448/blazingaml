@@ -188,11 +188,13 @@ def missing(name, build, r):
             "hybrid": ["hybrid_cpu_triggers", "hybrid_gpu_triggers"] + ["reach_pruned_rows"] * legacy}
     slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"] * (not legacy)
     sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered"] * (not legacy and build != "rel-noopt")
-    need["cpu"] = ["sweep_rows"] * (build == "rel") + ["reach_pruned_rows"] * legacy + slab + sg
-    need["cpu-alone"] = ["sweep_rows"] + ["reach_pruned_rows"] * legacy + slab + sg
+    sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (not legacy and build != "rel-noopt")
+    sw_direct = ["sweep_direct_writes"] * (not legacy and build != "rel-noopt")
+    need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + ["reach_pruned_rows"] * legacy + slab + sg
+    need["cpu-alone"] = ["sweep_rows"] + sw_clean + ["reach_pruned_rows"] * legacy + slab + sg
     # Through the chunk driver (SPEC v3 H7): cpu runs dynamic without pruning, the hybrid sorted with
     # it; a sweep block on cpu or the hybrid is mined once and put in chunks (sweep_rows).
-    need["cpu-chunks"] = ["sweep_rows"] + slab + sg
+    need["cpu-chunks"] = ["sweep_rows"] + sw_clean + sw_direct + slab + sg
     need["cuda-chunks"] = need["cuda"]
     need["cuda-fuse-pack-chunks"] = need["cuda-fuse-pack"]
     need["hybrid-chunks"] = need["hybrid"] + ["sweep_rows"]

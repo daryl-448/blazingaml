@@ -421,4 +421,48 @@ theorem clear_zero {s : State} (hs : CountInv c s) (hd : c.distinct = true) : �
     intro hy
     exact h (List.mem_filter.1 hy).1
 
+/-! ### H3 fast paths: range-rank count and timestamp tie-group reuse -/
+
+/-- **Range-rank identity (SPEC v3 §5.3 H3)**: for a non-distinct sweep with no element filters
+(`TrivialKeep`, clean `deg_in` and `deg_out`), the window's count is `hi - lo` directly. -/
+theorem range_rank_count (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i ≤ c.ts k)
+    (hlower : ∀ a a', a ≤ a' → c.lower a ≤ c.lower a')
+    (hnd : c.distinct = false) (hkeep : ∀ y, c.keep y = true) :
+    ∀ j < c.b, (after c (j + 1)).count = Int.ofNat ((after c (j + 1)).hi - (after c (j + 1)).lo) := by
+  intro j hj
+  obtain ⟨hc, _⟩ := after_inv c hsorted hlower j hj
+  rw [hc.count, hnd]
+  simp only [Bool.false_eq_true, ↓reduceIte, win]
+  rw [List.filter_eq_self.2 (fun y _ => hkeep y), List.length_map, List.length_range']
+  rfl
+
+/-- **Timestamp tie-group reuse (SPEC v3 §5.3 H3)**: under timestamp visibility, every trigger `j'`
+in `[j, hi)` after `step j` has the same timestamp as `j`, hence the same window and count, and
+`j < hi` so advancing `j` to `hi` strictly progresses. -/
+theorem tie_group_same_count (hsorted : ∀ i k, i ≤ k → k < c.b → c.ts i ≤ c.ts k)
+    (heid : ∀ i k, i < k → k < c.b → c.eid i < c.eid k)
+    (hlower : ∀ a a', a ≤ a' → c.lower a ≤ c.lower a')
+    (hts : c.tsVis = true) :
+    ∀ j < c.b, j < (after c (j + 1)).hi ∧
+      ∀ j', j ≤ j' → j' < (after c (j + 1)).hi →
+        c.ts j' = c.ts j ∧ (after c (j' + 1)).count = (after c (j + 1)).count := by
+  intro j hj
+  obtain ⟨hc, hp⟩ := after_inv c hsorted hlower j hj
+  have hj_lt : j < (after c (j + 1)).hi := by
+    rw [hp.hi j hj]
+    simp [sees, hts]
+  refine ⟨hj_lt, fun j' hjj' hj'hi => ?_⟩
+  have hj'b : j' < c.b := Nat.lt_of_lt_of_le hj'hi hc.hi_le
+  have hle1 : c.ts j ≤ c.ts j' := hsorted j j' hjj' hj'b
+  have hle2 : c.ts j' ≤ c.ts j := by
+    have h := (hp.hi j' hj'b).1 hj'hi
+    simpa [sees, hts] using h
+  have hteq : c.ts j' = c.ts j := Int.le_antisymm hle2 hle1
+  refine ⟨hteq, ?_⟩
+  rw [sweep_correct c hsorted heid hlower j' hj'b, sweep_correct c hsorted heid hlower j hj]
+  have hwin : inWindow c j' = inWindow c j := by
+    funext k
+    simp [inWindow, hts, hteq]
+  simp [spec, windowNbrs, hwin]
+
 end Blz.Sweep

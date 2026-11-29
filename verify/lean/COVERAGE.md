@@ -44,7 +44,7 @@ theorem, and the last section names the executable check that verifies it on the
 | sg_ord compares one earliest and one latest witness, not every pair, in both scan branches | `intermediates` stage | `order_test` and its clean (R6b) and legacy forms |
 | No `y ∉ {s, w}` filter on sg_ord's intermediates under R1 | clean_sg_ord | out of L1: R1 (no self-loops in the clean index) means y ≠ s, w on any kept path. Checked by L2 clean_all |
 | gs: `count_distinct` twice, the a = 0 and b = 0 gate, A's `ts <= t` folded into the range, no `!= x` filters under R1 | clean_gs, gs | `gsRow_eq`, `clean_gs_row`, `legacy_gs_row` |
-| One forward sweep per list instead of a count per trigger, with incremental `count` and `seen` | fan and degree drivers | `Sweep.sweep_correct` |
+| One forward sweep per list instead of a count per trigger, with incremental `count` and `seen`, H3 range-rank `hi - lo` (`TrivialKeep`), and timestamp tie-group reuse | fan and degree drivers (`include/blz/sweep.hpp`, `CpuEmitter::sweep_driver`) | `Sweep.sweep_correct`, `Sweep.range_rank_count`, `Sweep.tie_group_same_count` |
 | Stream visibility as list position `<= j` instead of `eid <= e` | sweep under stream visibility | `Sweep.sweep_correct` (`heid`) |
 | Clearing `seen` over the last window only | `sweep_count`'s clearing loop | `Sweep.clear_zero` |
 | Reachability pruning of the trigger and of each binding (legacy only) | `tcyc_trigger_reach` | `root_kept`, `bindings_kept`, `greedy_bindings_kept` |
@@ -157,6 +157,13 @@ theorem. Its lemmas are about `Chain`.
 - **`Sweep.clear_zero`**: the clearing loop leaves `seen` all zero, so the next list starts from the
   empty state.
   - Contract: none beyond the invariant `sweep_correct` establishes.
+- **`Sweep.range_rank_count`** (H3): for a non-distinct sweep with `TrivialKeep` (`keep = true`:
+  clean `deg_in`, `deg_out`), the window's count equals `hi - lo` directly.
+- **`Sweep.tie_group_same_count`** (H3): under timestamp visibility, every trigger `j'` in `[j, hi)`
+  has the same timestamp as `j`, hence the same window and count, and `j < hi` so skipping to `hi`
+  strictly advances.
+  - Contracts: `hsorted`, `heid`, `hlower` (and `list` for passing `(x, l.nbr[j], l.ts[j])` in place
+    of `(g.src[e], g.dst[e], g.ts[e])`).
 
 ### Prune.lean: reachability pruning, legacy strict order only
 

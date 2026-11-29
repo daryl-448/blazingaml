@@ -26,6 +26,9 @@ void add(CpuBlockTiming& a, const CpuBlockTiming& b) {
   a.slab_build_seconds += b.slab_build_seconds;
   a.sg_triggers_filtered += b.sg_triggers_filtered;
   a.sg_bindings_filtered += b.sg_bindings_filtered;
+  a.sweep_direct_writes += b.sweep_direct_writes;
+  a.sweep_tie_skipped += b.sweep_tie_skipped;
+  a.sweep_range_rank_rows += b.sweep_range_rank_rows;
 }
 
 void add(CudaBlockTiming& a, const CudaBlockTiming& b) {
@@ -117,7 +120,7 @@ std::uint64_t ChunkDriver::mine_part(const ProfileBlock& pb, BlockRun& r, const 
                           : oracle_->mine(pb.block, p, part.first, part.last, out);
     case Backend::cpu: {
       const CpuBlockTiming tm =
-          mine_cpu(index_->view(), pb.patterns, p, prof_.visibility, part, o_.schedule, out, slab_cache);
+          mine_cpu(index_->view(), pb.patterns, p, prof_.visibility, part, o_.schedule, out, slab_cache, true);
       add(r.cpu, tm);
       return tm.saturated;
     }

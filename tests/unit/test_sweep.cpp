@@ -160,7 +160,9 @@ TEST_CASE("sweep: sweep_count equals the primitives with a closed bound and a ne
         for (bool distinct : {false, true}) {
           std::vector<std::uint32_t> got(m * nb, 0), want(m * nb, 0);
           BlockOut out{got.data(), 0, kBins.data(), nb, false, 0, nullptr, 0, m};
-          const auto emit = [](std::uint32_t, std::int64_t c, RowSink& s) { s.emit(c + 1, 2); };  // a size other than the count
+          const auto emit = [](std::uint32_t, std::uint32_t, std::int64_t, std::int64_t c, RowSink& s) {
+            s.emit(c + 1, 2);
+          };  // a size other than the count
           if (distinct) sweep_count<true>(g, g.in, tsvis, out, lower, keep, emit);
           else sweep_count<false>(g, g.in, tsvis, out, lower, keep, emit);
           for (std::uint32_t e = 0; e < m; ++e) {
@@ -185,6 +187,50 @@ TEST_CASE("sweep: sweep_order lists the non-empty lists, longest first, ties by 
   const GraphIndex index(src, dst, ts, 5);
   CHECK(sweep_order(index.view().out, 5) == std::vector<std::uint32_t>{3, 1, 0});
   CHECK(sweep_order(index.view().in, 5) == std::vector<std::uint32_t>{2, 0, 1});
+}
+
+TEST_CASE("sweep: heavy nodes (>= kHeavySweepLen) and direct zeroed writes equal per-trigger (H3)") {
+  const std::uint32_t n = 128;
+  const std::uint32_t hub = 100;
+  std::vector<std::uint32_t> src, dst;
+  std::vector<std::int32_t> ts;
+  const std::uint32_t heavy_edges = kHeavySweepLen + 150;
+  for (std::uint32_t i = 0; i < heavy_edges; ++i) {
+    src.push_back(hub);
+    dst.push_back((i % (n - 1)) + (i % (n - 1) >= hub ? 1u : 0u));
+    ts.push_back(std::int32_t(i / 3));  // 3-way timestamp ties
+  }
+  for (std::uint32_t i = 0; i < 400; ++i) {
+    src.push_back(i % 20);
+    dst.push_back(hub);
+    ts.push_back(std::int32_t(heavy_edges / 3 + i / 2));
+  }
+  const GraphIndex loop_free(src, dst, ts, n, SelfLoops::drop);
+  const std::uint64_t m = src.size();
+  const TriggerSel all = select_triggers("all", m, {});
+  const TriggerSel rng = select_triggers("range:500:" + std::to_string(m - 300), m, {});
+  for (const Pattern& pat : kPatterns) {
+    if (!pat.clean) continue;
+    for (const TriggerSel& sel : {all, rng}) {
+      SweepStats stats;
+      Params p{50, true};
+      p.sweep_stats = &stats;
+      std::vector<std::uint32_t> got(sel.rows(), 0), want(sel.rows(), 0);
+      BlockOut out{got.data(), sel.first, nullptr, 1, true, 0, nullptr, 0, sel.last};
+      out.zeroed = true;
+      pat.cpu(loop_free.view(), p, {}, out, 1);
+      for (std::uint64_t r = 0; r < sel.rows(); ++r) {
+        RowSink sink{want.data() + r, nullptr, 1, true};
+        pat.trigger(loop_free.view(), Params{50, true}, sel.eid(r), sink);
+      }
+      INFO(pat.name << " " << sel.spec);
+      REQUIRE(got == want);
+      CHECK(stats.direct_writes == sel.rows());
+      CHECK(stats.tie_skipped > 0);
+      if (std::string_view(pat.name).find("deg") != std::string_view::npos)
+        CHECK(stats.range_rank_rows == sel.rows());
+    }
+  }
 }
 
 TEST_CASE("ablation: DistinctSet inserts each id once and clears in O(size)") {

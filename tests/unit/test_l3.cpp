@@ -364,6 +364,7 @@ struct Hits {
   std::uint64_t row_checks = 0, limited = 0, reach = 0, sweep = 0, fused = 0, light = 0, heavy = 0;
   std::uint64_t slab_scc = 0, slab_trig_filt = 0, slab_bind_filt = 0;
   std::uint64_t sg_filter = 0, sg_trig_filt = 0, sg_bind_filt = 0;
+  std::uint64_t sweep_direct = 0, sweep_tie_skip = 0, sweep_range_rank = 0;
   std::uint64_t hybrid_cpu = 0, hybrid_gpu = 0, vstats_sides = 0;
   std::array<std::uint64_t, 3> packed{};
   std::array<std::uint64_t, kAllBlocks.size()> nonzero{};
@@ -372,6 +373,8 @@ struct Hits {
   void add(const FuzzDiff& d) {
     row_checks += d.row_checks;
     reach += d.reach_rows, sweep += d.sweep_rows, fused += d.fused_rows;
+    sweep_direct += d.sweep_direct_writes, sweep_tie_skip += d.sweep_tie_skipped,
+        sweep_range_rank += d.sweep_range_rank_rows;
     slab_scc += d.slab_scc_rows, slab_trig_filt += d.slab_scc_triggers_filtered,
         slab_bind_filt += d.slab_scc_bindings_filtered;
     sg_filter += d.sg_filter_rows, sg_trig_filt += d.sg_filter_triggers_filtered,
@@ -393,12 +396,13 @@ struct Hits {
     std::printf(
         "  hits: %llu rows, %llu limited, reach %llu, slab_scc %llu (filtered %llu triggers, %llu bindings), "
         "sg_filter %llu (filtered %llu triggers, %llu bindings), "
-        "sweep %llu, fused %llu, packed %llu/%llu/%llu, "
+        "sweep %llu (direct %llu, tie-skip %llu, range-rank %llu), fused %llu, packed %llu/%llu/%llu, "
         "light %llu, heavy %llu, hybrid cpu %llu gpu %llu, vstats sides %llu\n",
         (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)reach,
         (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
         (unsigned long long)sg_filter, (unsigned long long)sg_trig_filt, (unsigned long long)sg_bind_filt,
-        (unsigned long long)sweep, (unsigned long long)fused, (unsigned long long)packed[0],
+        (unsigned long long)sweep, (unsigned long long)sweep_direct, (unsigned long long)sweep_tie_skip,
+        (unsigned long long)sweep_range_rank, (unsigned long long)fused, (unsigned long long)packed[0],
         (unsigned long long)packed[1], (unsigned long long)packed[2], (unsigned long long)light,
         (unsigned long long)heavy, (unsigned long long)hybrid_cpu, (unsigned long long)hybrid_gpu,
         (unsigned long long)vstats_sides);
@@ -946,6 +950,9 @@ TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk si
   CHECK(multi > 0);
   CHECK(whole > 0);
   CHECK(at_m > 0);
+  CHECK(hits.sweep_direct > 0);
+  CHECK(hits.sweep_tie_skip > 0);
+  CHECK(hits.sweep_range_rank > 0);
   CHECK(hits.at("a cell past 255") > 0);
 #if defined(BLZ_WITH_CUDA)
   CHECK(fused > 0);
@@ -1007,6 +1014,8 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   CHECK(hits.sg_trig_filt > 0);
   CHECK(hits.sg_bind_filt > 0);
   CHECK(hits.sweep > 0);
+  CHECK(hits.sweep_tie_skip > 0);
+  CHECK(hits.sweep_range_rank > 0);
   CHECK(hits.vstats_sides > 0);
 #if defined(BLZ_WITH_CUDA)
   CHECK(hits.fused > 0);

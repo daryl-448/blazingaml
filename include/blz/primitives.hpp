@@ -202,6 +202,13 @@ struct SgFilterStats {
   std::uint64_t bindings_filtered = 0;
 };
 
+// Path-hit counters for the CPU count-block sweep fast paths (SPEC v3 §5.3 H3, §4.4 item 6).
+struct SweepStats {
+  std::uint64_t direct_writes = 0;      // triggers written via zeroed direct count store
+  std::uint64_t tie_skipped = 0;        // tied-ts triggers reusing the prior window count
+  std::uint64_t range_rank_rows = 0;    // triggers counted via hi - lo (trivial keep, non-distinct)
+};
+
 // A pattern's runtime parameters: its window span (seconds), taken from its block's config, and
 // the profile's visibility (SPEC v2 §6.1, D-22). Generated code turns the visibility into the
 // upper end of every range and probe once per trigger: eid <= e (stream) or ts <= t (timestamp).
@@ -220,6 +227,7 @@ struct Params {
   // SG fallback degree-2 filter (SPEC v3 §5.3 H2): on by default for clean sg / sg_ord on CPU; CUDA ignores it.
   bool sg_filter = true;
   SgFilterStats* sg_stats = nullptr;  // optional path-hit counters (host only)
+  SweepStats* sweep_stats = nullptr;  // optional H3 sweep path-hit counters (host only)
 };
 
 // count_distinct / count_edges (SPEC §5.3): the number of distinct neighbours, or of edges, in

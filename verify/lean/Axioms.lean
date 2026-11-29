@@ -26,9 +26,11 @@ any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` 
 #print axioms Blz.gsRow_eq
 #print axioms Blz.clean_gs_row
 #print axioms Blz.legacy_gs_row
--- Sweep: the sweep lowering
+-- Sweep: the sweep lowering (and H3 fast paths)
 #print axioms Blz.Sweep.sweep_correct
 #print axioms Blz.Sweep.clear_zero
+#print axioms Blz.Sweep.range_rank_count
+#print axioms Blz.Sweep.tie_group_same_count
 -- Prune: reachability pruning, legacy only
 #print axioms Blz.root_kept
 #print axioms Blz.bindings_kept

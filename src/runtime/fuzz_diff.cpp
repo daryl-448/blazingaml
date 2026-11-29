@@ -347,6 +347,9 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.vstats_nonzero_rows += b.vstats_nonzero_rows;
   a.vstats_sides += b.vstats_sides;
   a.sweep_rows += b.sweep_rows;
+  a.sweep_direct_writes += b.sweep_direct_writes;
+  a.sweep_tie_skipped += b.sweep_tie_skipped;
+  a.sweep_range_rank_rows += b.sweep_range_rank_rows;
   a.reach_rows += b.reach_rows;
   a.slab_scc_rows += b.slab_scc_rows;
   a.slab_scc_triggers_filtered += b.slab_scc_triggers_filtered;
@@ -493,7 +496,12 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
             stop_eid([&] { tm = mine_cpu(index.view(), pb.patterns, q, prof.visibility, all, s, got.data()); });
         if (r.stops(b, path, w, got_stop, stop)) continue;
         r.rows(b, path, w, got, want, nb);
-        if (sweep) r.d.sweep_rows += m;
+        if (sweep) {
+          r.d.sweep_rows += m;
+          r.d.sweep_direct_writes += tm.sweep_direct_writes;
+          r.d.sweep_tie_skipped += tm.sweep_tie_skipped;
+          r.d.sweep_range_rank_rows += tm.sweep_range_rank_rows;
+        }
         if (q.reach_prune) r.d.reach_rows += m;
         if (q.slab_scc) {
           r.d.slab_scc_rows += m;
@@ -833,6 +841,10 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
     if (br.whole) {
       ++r.d.whole_streams;
       r.d.sweep_rows += n;
+      const CpuBlockTiming& sw = d.options().backend == Backend::hybrid ? br.hybrid.cpu : br.cpu;
+      r.d.sweep_direct_writes += sw.sweep_direct_writes;
+      r.d.sweep_tie_skipped += sw.sweep_tie_skipped;
+      r.d.sweep_range_rank_rows += sw.sweep_range_rank_rows;
     }
     if (br.fusion) {
       ++r.d.fused_streams;

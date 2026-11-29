@@ -51,10 +51,11 @@ struct MetamorphicResult {
   // computed for them (the oracle: none).
   std::array<std::uint64_t, kMetaTests.size()> vstats_mismatched_rows{};
   std::uint64_t vstats_nonzero_rows = 0, vstats_sides = 0;
-  // cpu: the triggers and bindings the slab SCC filter (H1) and the SG filter (H2) skipped on the
+  // cpu: path-hit counters for H1 (slab SCC), H2 (SG filter) and H3 (sweep fast paths) on the
   // untransformed graphs (SPEC v3 §4.4 item 6).
   struct {
     std::uint64_t slab_triggers = 0, slab_bindings = 0, sg_triggers = 0, sg_bindings = 0;
+    std::uint64_t sweep_direct_writes = 0, sweep_tie_skipped = 0, sweep_range_rank_rows = 0;
   } filtered;
   std::vector<std::uint64_t> bad_seeds;  // ascending
 };

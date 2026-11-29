@@ -27,9 +27,19 @@ struct RowSink {
   std::uint64_t saturated = 0;
   std::uint64_t work = 0;
   bool aborted = false;
+  bool zeroed = false;  // true only when row[0] == 0 and one single-emit pattern writes it (H3)
 
   BLZ_HD void emit(std::int64_t size, std::int64_t min_size) {
     if (count) {
+      if (zeroed) {
+        if (size > UINT32_MAX) {
+          row[0] = UINT32_MAX;
+          ++saturated;
+        } else {
+          row[0] = std::uint32_t(size);
+        }
+        return;
+      }
       const std::uint64_t sum = std::uint64_t(row[0]) + std::uint64_t(size);
       if (sum > UINT32_MAX) {
         row[0] = UINT32_MAX;
@@ -68,8 +78,10 @@ struct BlockOut {
   // The smallest eid whose trigger exceeded the work limit (SPEC v2 §8 S3), or UINT64_MAX. Set
   // by the drivers of `work_limit` patterns, which then skip the triggers not yet started.
   std::uint64_t aborted = UINT64_MAX;
+  // True only when `data` starts zeroed and a single one_instance count pattern writes it (H3).
+  bool zeroed = false;
 
-  RowSink sink(std::uint32_t e) const { return {data + row_of(e) * nbins, bins, nbins, count}; }
+  RowSink sink(std::uint32_t e) const { return {data + row_of(e) * nbins, bins, nbins, count, 0, 0, false, zeroed}; }
   // Whether trigger e has a row (the sweep driver walks every list entry, SPEC v2 §7.1).
   bool selects(std::uint32_t e) const {
     if (!rows) return e >= first && e < last;

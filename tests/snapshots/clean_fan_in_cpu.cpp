@@ -12,15 +12,14 @@ void clean_fan_in_cpu(const GraphView& g, const Params& p, std::span<const std::
   // the element filters: whether entry v_X of v_V's list enters the count
   const auto keep = [&]([[maybe_unused]] std::uint32_t v_V, [[maybe_unused]] std::uint32_t v_X) { return true; };
   // trigger e: its filters, then the emit of in_nbrs with the window's count
-  const auto emit = [&](std::uint32_t e, std::int64_t i_n, RowSink& out) {
-    [[maybe_unused]] const std::uint32_t v_U = g.src[e];
-    [[maybe_unused]] const std::uint32_t v_V = g.dst[e];
-    [[maybe_unused]] const std::int64_t t = g.ts[e];
+  const auto emit = [&]([[maybe_unused]] std::uint32_t x, [[maybe_unused]] std::uint32_t nbr, [[maybe_unused]] std::int64_t t, std::int64_t i_n, RowSink& out) {
+    [[maybe_unused]] const std::uint32_t v_U = nbr;
+    [[maybe_unused]] const std::uint32_t v_V = x;
     if (v_U == v_V) return;
     const bool ok_in_nbrs = i_n != 0;
     if (ok_in_nbrs) out.emit(i_n, 2);
   };
-  rows.saturated += sweep_count<true>(g, g.in, p.ts_visibility, rows, lower, keep, emit);
+  rows.saturated += sweep_count<true, true>(g, g.in, p.ts_visibility, rows, lower, keep, emit, p.sweep_stats);
 }
 
 }  // namespace blz::gen

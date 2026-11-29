@@ -271,6 +271,27 @@ MUTANTS = [
            'w.open("if (" + tcsr(var_op.dir) + ".has_two_distinct(" + rv + ")) {");',
            "cpu", "l2-smoke-cpu", "clean_sg_*_trigger_sg_filter skips bindings whose varying side has >= 2 distinct neighbours",
            "P16 H2"),
+    # CPU count-block sweep fast paths (SPEC v3 §5.3 H3, §4.4 V-mut).
+    Mutant("sweep_range_rank_off1", "include/blz/sweep.hpp",
+           "if constexpr (!Distinct && TrivialKeep) count = std::int64_t(hi - lo);",
+           "if constexpr (!Distinct && TrivialKeep) count = std::int64_t(hi - lo - 1);",
+           "cpu", "l2-smoke-cpu", "H3 range-rank count undercounts clean deg_in/deg_out by 1",
+           "P16 H3"),
+    Mutant("sweep_tie_skip_overstep", "include/blz/sweep.hpp",
+           "const std::uint32_t j_end = ts_visibility ? hi : j + 1;",
+           "const std::uint32_t j_end = ts_visibility ? std::min(hi + 1, b) : j + 1;",
+           "cpu", "l2-smoke-cpu", "H3 tie-skip reuses count one entry past the timestamp tie group",
+           "P16 H3"),
+    Mutant("sweep_direct_wrong_val", "include/blz/registry.hpp",
+           "row[0] = std::uint32_t(size);",
+           "row[0] = std::uint32_t(size > 0 ? size - 1 : 0);",
+           "cpu", "l2-smoke-cpu-chunks", "H3 zeroed direct count-block write undercounts by 1",
+           "P16 H3"),
+    Mutant("sweep_direct_offset", "include/blz/sweep.hpp",
+           "RowSink sink{data + (e - first), nullptr, 1, true, 0, 0, false, true};",
+           "RowSink sink{data + e, nullptr, 1, true, 0, 0, false, true};",
+           "cpu", "l2-smoke-cpu-chunks", "H3 sub-range direct count write ignores out.first offset",
+           "P16 H3"),
 ]
 
 
