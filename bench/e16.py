@@ -327,7 +327,7 @@ def block_stats(blocks, b, ref, y, parts):
 
 def recipe():
     r = Lad.r0_recipe()  # XGBoost: V2 R0's settings, configs/xgb_default.yaml (spw 1, depth 6, 100 rounds)
-    r.update({"raw": BASE["raw"], "features": None})
+    r.update({"raw": BASE["raw"]})
     return r
 
 
@@ -396,7 +396,7 @@ def run_fit(data, name, cache):
     up = log_load(FEAT / f"fit_{CONFIGS[name][0]}.load")
     t0 = time.time()
     Lad.reset_peak_rss()
-    cols = Lad.recipe_columns(data, recipe(), "xgb_only") + blocks.columns()
+    cols = Lad.recipe_columns(data, recipe()) + blocks.columns()
     names = [c for c, _ in cols]
     bst, score, met = xgb_fit(data, cols)
     gain = {}
@@ -429,7 +429,7 @@ def run_replicates(data, name, cache):
         if not (hit and hit["key"] == key):
             log_load(FEAT / f"fit_{CONFIGS[name][0]}_r{r}.load")
             t0 = time.time()
-            cols = Lad.recipe_columns(data, recipe(), "xgb_only") + blocks.columns()
+            cols = Lad.recipe_columns(data, recipe()) + blocks.columns()
             met = xgb_fit(data, cols, fit_weights(r))[2]
             hit = cache[tag] = {"key": key, "metrics": met, "seconds": round(time.time() - t0, 1)}
             (FEAT / "fits.json").write_text(json.dumps(cache, indent=1))
@@ -658,7 +658,7 @@ def report():
     doc["classifier"] = {
         "xgb_config": Lad.XGB_CONFIG, "xgb": "V2 R0's settings: scale_pos_weight 1, max_depth 6, 100 rounds, eta 0.3, "
                                              "hist, base_score estimated from the fit labels",
-        "base_columns": [c for c, _ in Lad.recipe_columns(data, recipe(), "xgb_only")],
+        "base_columns": [c for c, _ in Lad.recipe_columns(data, recipe())],
         "column_order": ["ids", "raw"] + FIT_ORDER,
         "note": ("V2 R0's XGBoost settings (`configs/xgb_default.yaml`: library defaults, 100 rounds, threshold 0.5), "
                  "fit on the fit rows. Every fit has the same base, the DG-2 ladder's carried ids and raw columns: "

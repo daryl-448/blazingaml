@@ -151,7 +151,7 @@ class Features:
         if t.get("sampled") or t["first"] != 0 or t["last"] != edges:
             raise SystemExit(f"{d}: not a mining of every row of its graph ({t}, edges {edges})")
         self.first, self.last, self.profile_id = 0, edges, m["profile"]["id"]
-        if m.get("smoke_stand_in") is None and csv_sha256_of(m) != data.csv_sha256:
+        if csv_sha256_of(m) != data.csv_sha256:
             raise SystemExit(f"{d}: mined from another CSV")
         self.blocks, self._cache = {}, {}
         for name, b in m["blocks"].items():
@@ -194,10 +194,8 @@ class Features:
         return self.first <= a and b <= self.last
 
 
-def recipe_columns(data, recipe, set_name):
-    """The (name, getter(a, b)) columns of `recipe` for set xgb_only or all (§4.4, §4.5 step 3):
-    ids, raw columns and vertex statistics form the base; `all` adds the pattern blocks in
-    v1's order (§10.1), then lcyc (R7 F2)."""
+def recipe_columns(data, recipe):
+    """The (name, getter(a, b)) base columns of `recipe` (SPEC v2 §4.4): its ids and raw columns."""
     g = data.g
     ids = recipe["ids"]
     if ids in ("v1", "I3"):
@@ -218,15 +216,6 @@ def recipe_columns(data, recipe, set_name):
                "Received Currency": lambda a, b: mg["ccy"][g.recv_ccy[a:b]],
                "Payment Format": lambda a, b: mg["fmt"][g.format[a:b]]}
         cols += [(n, raw[n]) for n in RAW[recipe["raw"]]]
-    fam = recipe.get("family")
-    if fam and fam["id"] == "F1":
-        cols += Features(data, fam["dir"]).columns("vstats")
-    if set_name == "all":
-        f = Features(data, recipe["features"]["dir"])
-        for b in BLOCK_ORDER:
-            cols += f.columns(b)
-        if fam and fam["id"] == "F2":
-            cols += Features(data, fam["dir"]).columns("lcyc")
     names = [c for c, _ in cols]
     if len(set(names)) != len(names):
         raise SystemExit(f"duplicate column names in {names}")
@@ -295,6 +284,4 @@ def resolved_base_score(config_json):
 
 
 def r0_recipe():
-    return {"ids": "v1", "base_score": None, "raw": None,
-            "features": None,
-            "family": None, "xgb": {"scale_pos_weight": 1, "max_depth": 6, "num_boost_round": 100}}
+    return {"ids": "v1", "base_score": None, "raw": None, "xgb": {"scale_pos_weight": 1, "max_depth": 6, "num_boost_round": 100}}

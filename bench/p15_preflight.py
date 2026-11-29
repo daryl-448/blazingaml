@@ -223,7 +223,7 @@ def fit_child(key):
     fb = fa + int((fb - fa) * share)
     data.splits["fit"] = (fa, fb)
     feats = Lad.Features(data, d)
-    cols = Lad.recipe_columns(data, {"ids": "v1", "raw": "S2", "family": None}, "xgb_only") + \
+    cols = Lad.recipe_columns(data, {"ids": "v1", "raw": "S2"}) + \
         [c for b in feats.blocks for c in feats.columns(b)]
     params, rounds, threshold, batch_rows = Lad.xgb_setup({"xgb": {}})
     Lad.reset_peak_rss()
