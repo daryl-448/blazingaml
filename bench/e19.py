@@ -29,8 +29,9 @@ a regression blocks a keep, as §5.1 has it. The verdict: INVALID; REGRESSED; KE
 workloads were measured, none regressed and a primary cell is faster; otherwise SCREEN-FASTER,
 SCREEN-NOISE or NOISE. `keep` needs KEEP and a committed HEAD whose code tree is the measured one, then
 moves the incumbent; `rebase` does the same for a re-measure of committed code that changed without an
-attempt (a subtraction), and needs all nine cells valid and none regressed instead of KEEP; `reject`
-logs a reverted attempt. None edits the tree. BLZ_P16_STATE moves the
+attempt (a subtraction, or the same code later in the session), and needs both primary cells, every
+measured cell valid and none regressed instead of KEEP, and moves only the cells it measured (each
+cell's `from` names its record); `reject` logs a reverted attempt. None edits the tree. BLZ_P16_STATE moves the
 state directory, to test judge, keep and status on copied records.
 """
 import argparse
@@ -253,9 +254,9 @@ def keep(aid, a, rebase=False):
         sys.exit(f"attempt {aid} is already in {LOG}")
     cells = judge_cells(aid)
     v = verdict(cells)
-    if rebase and (v in ("INVALID", "REGRESSED") or set(CELLS) - set(cells)):
-        sys.exit(f"attempt {aid}'s verdict is {v} on {len(cells)} of {len(CELLS)} cells: a rebase needs all nine, "
-                 "valid and not regressed")
+    if rebase and (v in ("INVALID", "REGRESSED") or set(PRIMARY) - set(cells)):
+        sys.exit(f"attempt {aid}'s verdict is {v} on {sorted(cells)}: a rebase needs both primary cells, "
+                 "every measured cell valid and none regressed")
     if not rebase and v != "KEEP":
         sys.exit(f"attempt {aid}'s verdict is {v}, not KEEP: run `judge {aid}`")
     if git("status", "--porcelain", "--", *CODE):
@@ -266,7 +267,7 @@ def keep(aid, a, rebase=False):
     log_attempt(aid, a, "rebased" if rebase else "kept")
     inc = incumbent()
     res = results(aid)
-    for c in CELLS:
+    for c in cells:
         inc["cells"][c] = {"m_seconds": res[c]["m_seconds"], "block_hash": res[c]["block_hash"], "from": aid}
     inc.update({"id": aid, "commit": git("rev-parse", "HEAD"), "since": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
     PF.save(INCUMBENT, inc)
