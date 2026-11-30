@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <omp.h>
 #include <string>
 #include <vector>
 
@@ -181,4 +183,106 @@ TEST_CASE("slab_scc: sparse-time fuzz graphs filter triggers and bindings with z
   }
   CHECK(trig_filt > 0);
   CHECK(bind_filt > 0);
+}
+
+TEST_CASE("slab_scc: multi-slab multi-thread batch schedule is byte-identical to single-slab single-thread") {
+  // Deterministic 12-slab graph with uneven slab sizes (exercising LPT reordering) and >16,384
+  // edges per multi-slab batch so SlabSccCache takes the multi-thread path. Vertices change role
+  // across slabs (source/cycle -> sink/untouched) so slot reuse catches stale-clear bugs.
+  constexpr std::uint32_t n = 2048;
+  constexpr std::int64_t span = 100;
+  constexpr std::size_t kSlabs = 12;
+  const std::array<std::uint32_t, kSlabs> slab_edges = {
+      800, 5200, 1200, 900, 1500, 4600, 700, 3800, 1100, 900, 4400, 600};
+
+  std::vector<std::uint32_t> src, dst;
+  std::vector<std::int32_t> ts;
+  std::uint64_t rng = 0x9e3779b97f4a7c15ULL;
+  auto next_u32 = [&]() -> std::uint32_t {
+    rng ^= rng << 13;
+    rng ^= rng >> 7;
+    rng ^= rng << 17;
+    return std::uint32_t(rng);
+  };
+  for (std::size_t s = 0; s < kSlabs; ++s) {
+    const std::int32_t base_t = std::int32_t(s) * std::int32_t(span);
+    const std::uint32_t cnt = slab_edges[s];
+    for (std::uint32_t k = 0; k < cnt; ++k) {
+      std::uint32_t u = 0, v = 0;
+      if (k < 60) {
+        // Planted role-flip edges: in even slabs 0..29 are sources (u -> 30+u); in odd slabs they
+        // become sinks (60+u -> u) so stale labels from a prior batch break monotonicity or labels.
+        const std::uint32_t a = k % 30u;
+        if ((s & 1u) == 0u) {
+          u = a;
+          v = 30u + a;
+        } else {
+          u = 60u + a;
+          v = a;
+        }
+      } else if (k < 180) {
+        // Planted cycles of length 3..6 spanning slab-local vertex ranges.
+        const std::uint32_t base = 100u + std::uint32_t(s) * 120u;
+        const std::uint32_t clen = 3u + (k % 4u);
+        const std::uint32_t off = (k - 60u) % 100u;
+        u = (base + off) % n;
+        v = (base + (off + 1u) % clen + (off / clen) * clen) % n;
+      } else {
+        u = next_u32() % n;
+        v = next_u32() % n;
+        if (u == v) v = (v + 1u) % n;
+      }
+      src.push_back(u);
+      dst.push_back(v);
+      ts.push_back(base_t + std::int32_t((k * (span - 1)) / std::max(cnt, 1u)));
+    }
+  }
+
+  const GraphIndex idx(src, dst, ts, n, SelfLoops::drop);
+  const GraphView g = idx.view();
+  const std::vector<SlabRun> runs = build_slab_runs(g, span);
+  REQUIRE(runs.size() == kSlabs);
+
+  // Fresh per-slab reference (no slot reuse, single-threaded).
+  std::vector<std::vector<std::uint32_t>> fresh_ref(kSlabs);
+  for (std::size_t r = 0; r < kSlabs; ++r) {
+    SlabSccScratch sc(g.n);
+    const auto [e_lo, e_hi] = slab_edge_range(runs, r);
+    std::uint32_t plo = 0, phi = 0;
+    sc.build(g, e_lo, e_hi, runs[r].id, fresh_ref[r], plo, phi);
+  }
+
+  // Old-style schedule: 1 slab per batch, 1 thread.
+  SlabSccCache serial_cache(g, span, 0, g.m, /*comp_budget=*/1);
+  REQUIRE(serial_cache.batch_cap() == 1);
+  std::vector<std::vector<std::uint32_t>> serial_labels(kSlabs);
+  for (std::size_t r = 0; r < kSlabs; ++r) {
+    const std::uint32_t* p = serial_cache.labels(r);
+    serial_labels[r].assign(p, p + g.n);
+    REQUIRE(std::memcmp(serial_labels[r].data(), fresh_ref[r].data(), g.n * sizeof(std::uint32_t)) == 0);
+  }
+  CHECK(serial_cache.max_threads_used() == 1);
+  CHECK(serial_cache.slabs_built() == kSlabs);
+
+  // Production default schedule: all slabs in one parallel batch with >1 thread.
+  REQUIRE(omp_get_max_threads() > 1);
+  SlabSccCache prod_cache(g, span, 0, g.m);
+  REQUIRE(prod_cache.batch_cap() == kSlabs);
+  for (std::size_t r = 0; r < kSlabs; ++r) {
+    const std::uint32_t* p = prod_cache.labels(r);
+    REQUIRE(std::memcmp(p, serial_labels[r].data(), g.n * sizeof(std::uint32_t)) == 0);
+  }
+  CHECK(prod_cache.max_threads_used() > 1);
+  CHECK(prod_cache.slabs_built() == kSlabs);
+
+  // Rolling multi-batch parallel schedule (4 slabs per batch, 3 batches, slot reuse across batches).
+  const std::uint64_t four_slab_budget = 4ULL * std::uint64_t(g.n) * sizeof(std::uint32_t);
+  SlabSccCache rolling_cache(g, span, 0, g.m, four_slab_budget);
+  REQUIRE(rolling_cache.batch_cap() == 4);
+  for (std::size_t r = 0; r < kSlabs; ++r) {
+    const std::uint32_t* p = rolling_cache.labels(r);
+    REQUIRE(std::memcmp(p, serial_labels[r].data(), g.n * sizeof(std::uint32_t)) == 0);
+  }
+  CHECK(rolling_cache.max_threads_used() > 1);
+  CHECK(rolling_cache.slabs_built() == kSlabs);
 }

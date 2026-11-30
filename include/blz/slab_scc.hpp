@@ -19,6 +19,8 @@
 #include <cstdint>
 #include <exception>
 #include <limits>
+#include <memory>
+#include <numeric>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -260,9 +262,25 @@ struct SlabSccScratch {
 // every slab touched by the trigger selection is built at most once.
 class SlabSccCache {
  public:
+  // Memory bound (SPEC v3 §5.3 H9, §4.4):
+  //   - Cached label arrays (`slots_`): capped at `comp_budget` (default 256 MiB, <= 64 slots),
+  //     so `slots_` holds at most `max(comp_budget, 4 * g.n)` bytes.
+  //   - Per-thread scratch (`scratches_`): capped at `large_graph_max_threads` (default 6, the
+  //     physical core count on the local Ryzen 5 3600; profiling showed SMT 7..12 threads thrash
+  //     L3/DRAM and slow Tarjan) when `g.n > 262,144`. Each scratch holds `5 * g.n` bytes fixed
+  //     (`flags` + `local_id`) plus `4 * |V_touched| + 36 * nc + 4 * |E_core|` dynamic arrays
+  //     (loose worst case `45 * g.n + 4 * max|E_k|` per thread if every vertex enters the core).
+  //   - At HI-Medium (`n = 2,077,023`, 7.92 MiB/slab, 6 threads): <= 32 slots (253.5 MiB labels;
+  //     28 slots / 221.8 MiB on clean_default, 5 slots / 39.6 MiB on clean_wc) + 59.4 MiB fixed
+  //     scratch + ~145 MiB dynamic scratch (~426 MiB total on clean_default, +158 MiB vs 64 MiB).
+  static constexpr std::uint64_t kDefaultCompBudget = 256ULL << 20;
+  static constexpr std::size_t kMaxBatchSlots = 64;
+  static constexpr int kDefaultLargeGraphMaxThreads = 6;
+
   SlabSccCache(const GraphView& g, std::int64_t span, std::uint32_t trig_first = 0,
-               std::uint32_t trig_last = UINT32_MAX)
-      : g_(g), span_(span), runs_(build_slab_runs(g, span)) {
+               std::uint32_t trig_last = UINT32_MAX, std::uint64_t comp_budget = kDefaultCompBudget,
+               int large_graph_max_threads = kDefaultLargeGraphMaxThreads)
+      : g_(g), span_(span), runs_(build_slab_runs(g, span)), large_graph_max_threads_(large_graph_max_threads) {
     if (runs_.empty()) return;
     const std::uint32_t last = std::min(trig_last, g.m);
     if (trig_first >= last) {
@@ -271,15 +289,15 @@ class SlabSccCache {
     }
     run_first_ = slab_run_of(runs_, trig_first);
     run_last_ = slab_run_of(runs_, last - 1) + 1;
-    // Cap cached label arrays to 64 MiB (and at most 64 slots) to stay well within host RAM caps.
-    constexpr std::uint64_t kCompBudget = 64ULL << 20;
     const std::uint64_t per_slab = std::max<std::uint64_t>(std::uint64_t(g.n) * sizeof(std::uint32_t), 1);
-    const std::size_t by_mem = std::size_t(std::max<std::uint64_t>(1, kCompBudget / per_slab));
-    batch_cap_ = std::min<std::size_t>({by_mem, std::size_t(64), run_last_ - run_first_});
+    const std::size_t by_mem = std::size_t(std::max<std::uint64_t>(1, comp_budget / per_slab));
+    batch_cap_ = std::min<std::size_t>({by_mem, kMaxBatchSlots, run_last_ - run_first_});
   }
 
   const std::vector<SlabRun>& runs() const { return runs_; }
   std::int64_t span() const { return span_; }
+  std::size_t batch_cap() const { return batch_cap_; }
+  int max_threads_used() const { return max_threads_used_; }
   std::uint64_t slabs_built() const { return slabs_built_; }
   double build_seconds() const { return build_seconds_; }
 
@@ -312,39 +330,61 @@ class SlabSccCache {
     const std::size_t count = hi - lo;
     if (slots_.size() < count) slots_.resize(count);
     std::uint64_t total_edges = 0;
+    std::vector<std::size_t> order(count);
+    std::iota(order.begin(), order.end(), std::size_t(0));
     for (std::size_t i = 0; i < count; ++i) {
       const auto [e_lo, e_hi] = slab_edge_range(runs_, lo + i);
       total_edges += e_hi - e_lo;
     }
-    // Cap worker scratch threads for large graphs (6 physical cores) to keep peak RSS bounded;
+    // Dispatch heaviest slabs first (LPT) so a late large slab does not create a barrier tail.
+    if (count > 1) {
+      std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        const auto [a0, a1] = slab_edge_range(runs_, lo + a);
+        const auto [b0, b1] = slab_edge_range(runs_, lo + b);
+        const std::uint32_t ea = a1 - a0, eb = b1 - b0;
+        return ea != eb ? ea > eb : a < b;
+      });
+    }
+    // Cap worker scratch threads for large graphs to avoid SMT L3/DRAM thrashing and bound RSS;
     // run single-threaded on tiny graphs or inside an outer parallel region (e.g. L2 fuzz_diff).
     const int max_t = omp_in_parallel() ? 1 : omp_get_max_threads();
-    const int cap_t = g_.n > 262144u ? 6 : max_t;
+    const int cap_t = g_.n > 262144u ? std::max(1, large_graph_max_threads_) : max_t;
     const int nthreads = (count <= 1 || total_edges < 16384u || max_t <= 1) ? 1 : std::min({max_t, cap_t, int(count)});
 
-    if (scratches_.size() < std::size_t(nthreads)) {
-      scratches_.reserve(std::size_t(nthreads));
-      while (scratches_.size() < std::size_t(nthreads)) scratches_.emplace_back(g_.n);
-    }
+    if (scratches_.size() < std::size_t(nthreads)) scratches_.resize(std::size_t(nthreads));
 
+    int actual_threads = 1;
     std::exception_ptr err;
 #pragma omp parallel num_threads(nthreads) if (nthreads > 1)
     {
       const int tid = nthreads > 1 ? omp_get_thread_num() : 0;
-      SlabSccScratch& scratch = scratches_[std::size_t(tid)];
-#pragma omp for schedule(dynamic, 1)
-      for (std::int64_t i = 0; i < std::int64_t(count); ++i) {
+      if (tid == 0) actual_threads = omp_get_num_threads();
+      SlabSccScratch* scratch = scratches_[std::size_t(tid)].get();
+      if (!scratch) {
         try {
-          const std::size_t r = lo + std::size_t(i);
+          scratches_[std::size_t(tid)] = std::make_unique<SlabSccScratch>(g_.n);
+          scratch = scratches_[std::size_t(tid)].get();
+        } catch (...) {
+#pragma omp critical
+          if (!err) err = std::current_exception();
+        }
+      }
+#pragma omp for schedule(dynamic, 1)
+      for (std::int64_t idx = 0; idx < std::int64_t(count); ++idx) {
+        if (!scratch) continue;
+        try {
+          const std::size_t i = order[std::size_t(idx)];
+          const std::size_t r = lo + i;
           const auto [e_lo, e_hi] = slab_edge_range(runs_, r);
-          Slot& sl = slots_[std::size_t(i)];
-          scratch.build(g_, e_lo, e_hi, runs_[r].id, sl.comp, sl.prev_lo, sl.prev_hi);
+          Slot& sl = slots_[i];
+          scratch->build(g_, e_lo, e_hi, runs_[r].id, sl.comp, sl.prev_lo, sl.prev_hi);
         } catch (...) {
 #pragma omp critical
           if (!err) err = std::current_exception();
         }
       }
     }
+    if (actual_threads > max_threads_used_) max_threads_used_ = actual_threads;
     if (err) {
       batch_lo_ = batch_hi_ = 0;
       scratches_.clear();
@@ -359,10 +399,12 @@ class SlabSccCache {
   GraphView g_;
   std::int64_t span_ = 0;
   std::vector<SlabRun> runs_;
+  int large_graph_max_threads_ = kDefaultLargeGraphMaxThreads;
   std::size_t run_first_ = 0, run_last_ = 0, batch_cap_ = 1;
   std::size_t batch_lo_ = 0, batch_hi_ = 0;
   std::vector<Slot> slots_;
-  std::vector<SlabSccScratch> scratches_;
+  std::vector<std::unique_ptr<SlabSccScratch>> scratches_;
+  int max_threads_used_ = 0;
   std::uint64_t slabs_built_ = 0;
   double build_seconds_ = 0;
 };
