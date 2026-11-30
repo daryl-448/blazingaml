@@ -300,6 +300,19 @@ CPU runs only.
   `min_size = 2` instances unchanged (its scan binds nothing, or by
   `SgFilter.sg_trigger_filter_unchanged` no candidate reaches size 2).
 
+- Generator: `window_only` and `plan` (`sg_marks`, src/ir/plan.cpp), `CpuEmitter::sg_marks_fn` and
+  the `marks_skip` of the sg_filter loops (src/codegen/cpu_emitter.cpp).
+- Generated functions: `clean_sg_{gather,scatter,ord}_sg_marks`, `clean_sg_{gather,scatter,ord}_cpu`,
+  `fused_clean_sg_gather__clean_sg_ord_cpu`. Snapshots: tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp
+  and tests/snapshots/fused_cpu.cpp.
+- Contracts: `hsorted` and `htsorted` (a node's lists are sorted by ts; `blz index-contracts`
+  contract `list`), `hlower` (lower(t) = t − δ + 1, the generated lambdas, `blzc_snapshots`).
+- Out of the model: the eid-range clipping (uint32 wrap of `eid − first`), the trigger and window
+  list each call takes, and OpenMP. T4's `sg_marks` contract checks `sg_mark_sweep` itself against a
+  naive per-trigger test, every direction pair, both tests, windows 1..t and three eid ranges; L2
+  `cpu`, `cpu-alone`, `cpu-chunks` and L3 check the lists the generated calls pass (`sg_marks`
+  path hits).
+
 ### SgBits.lean: SG binding bits (H13)
 
 GraphIndex keeps one bit per in-list position, `GraphView::in_src_deg2`: bit j is set iff
@@ -321,18 +334,15 @@ anything that emits.
   from a per-scan hash set (`blzc --disable distinct_first`, tests/snapshots_disable/distinct_first).
   The bit is a function of the node, so the scan drops all of a node's positions or none, and the set
   agrees on every node it visits.
-- Generator: `window_only` and `plan` (`sg_marks`, src/ir/plan.cpp), `CpuEmitter::sg_marks_fn` and
-  the `marks_skip` of the sg_filter loops (src/codegen/cpu_emitter.cpp).
-- Generated functions: `clean_sg_{gather,scatter,ord}_sg_marks`, `clean_sg_{gather,scatter,ord}_cpu`,
-  `fused_clean_sg_gather__clean_sg_ord_cpu`. Snapshots: tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp
-  and tests/snapshots/fused_cpu.cpp.
-- Contracts: `hsorted` and `htsorted` (a node's lists are sorted by ts; `blz index-contracts`
-  contract `list`), `hlower` (lower(t) = t − δ + 1, the generated lambdas, `blzc_snapshots`).
-- Out of the model: the eid-range clipping (uint32 wrap of `eid − first`), the trigger and window
-  list each call takes, and OpenMP. T4's `sg_marks` contract checks `sg_mark_sweep` itself against a
-  naive per-trigger test, every direction pair, both tests, windows 1..t and three eid ranges; L2
-  `cpu`, `cpu-alone`, `cpu-chunks` and L3 check the lists the generated calls pass (`sg_marks`
-  path hits).
+- Generator: `plan` (`sg_bits`, src/ir/plan.cpp); `CpuEmitter::bits_scan`, `binding` and `level`
+  (src/codegen/cpu_emitter.cpp); the bits from `GraphIndex` (src/graph/index.cpp).
+- Generated functions: `clean_sg_{gather,ord}_trigger_sg_filter`,
+  `fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter`. Snapshots:
+  tests/snapshots/clean_sg_{gather,ord}_cpu.cpp, tests/snapshots/fused_cpu.cpp, and
+  tests/snapshots_disable/distinct_first/clean_sg_gather_cpu.cpp for the hashed form.
+- Contracts: `NextSetBit`, `hbits` and `hbitsH` (`blz index-contracts` contract `sg_bits`).
+- Out of the model: `next_set_bit`'s word arithmetic and the bits' construction, which T4's `sg_bits`
+  contract checks on the real code, and the uint32 positions.
 
 ## Contracts and their executable checks
 
