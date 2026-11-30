@@ -1391,7 +1391,11 @@ int index_contracts(const std::string& bound_opt, const std::string& report, con
                         {"seconds", seconds}, {"threads", omp_get_max_threads()}, {"git", git_info()}};
   if (bad) {
     std::printf("  first violation: %s\n", r.first.c_str());
-    res["first_violation"] = {{"graph", r.first_graph}, {"edges", gs.edges(r.first_graph)}, {"text", r.first}};
+    res["first_violation"] = {{"text", r.first}};
+    if (r.first_graph != UINT64_MAX) {  // else sg_bits' word patterns, which no graph holds
+      res["first_violation"]["graph"] = r.first_graph;
+      res["first_violation"]["edges"] = gs.edges(r.first_graph);
+    }
   }
   merge_report(report, name, res);
   return bad == 0 ? 0 : 2;

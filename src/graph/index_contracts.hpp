@@ -62,7 +62,8 @@ struct IndexContracts {
   std::array<std::uint64_t, kContracts> checks{};      // queries compared, per contract
   std::array<std::uint64_t, kContracts> violations{};  // of them, answers that differ
   std::uint64_t slab_scc_filtered = 0;  // path hit of `slab_scc`: non-loop triggers with comp[V] != comp[U]
-  // The first violation of the graph with the smallest index, in the code's terms.
+  // The first violation of the graph with the smallest index, in the code's terms; with no graph's,
+  // first_graph stays UINT64_MAX and `first` is sg_bits' word-pattern check's, if it has one.
   std::uint64_t first_graph = UINT64_MAX;
   std::string first;
 };
