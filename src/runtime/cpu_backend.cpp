@@ -168,47 +168,11 @@ CpuFusedTiming mine_cpu_fused(const GraphView& g, const FusionInfo& f, std::span
   res.fused.cpu_fuse_triggers = fuse_stats.triggers;
   res.fused.cpu_fuse_bindings = fuse_stats.bindings;
   res.fused.cpu_fuse_seconds = res.fused.schedule_seconds + res.fused.loop_seconds;
-  res.slots[0].saturated = bo0.saturated;
-  res.slots[1].saturated = bo1.saturated;
-
-  // Run each slot's unfused remainder patterns (e.g. clean_sg_scatter into slot 0).
-  for (std::size_t sl = 0; sl < 2; ++sl) {
-    if (extra[sl].empty()) continue;
-    BlockOut& bo = sl == 0 ? bo0 : bo1;
-    const std::uint64_t sat_before = bo.saturated;
-    SgFilterStats sg_stats;
-    SweepStats sweep_stats;
-    const BlockParams& bp = *params[sl];
-    const Params ep{bp.window, bp.work_limit, bp.slab_scc, nullptr, nullptr, bp.sg_filter, &sg_stats, &sweep_stats};
-    for (const PatternInfo* pat : extra[sl]) {
-      auto ts0 = Clock::now();
-      if (!pat->cpu_sweep && schedule == Schedule::sorted) {
-        std::uint32_t max_work = 0;
-#pragma omp parallel for schedule(static) reduction(max : max_work)
-        for (std::int64_t i = 0; i < std::int64_t(count); ++i) {
-          work[std::size_t(i)] = pat->work(g, ep, sel.eid(std::uint64_t(i)));
-          max_work = std::max(max_work, work[std::size_t(i)]);
-        }
-        std::vector<std::uint64_t> start(std::size_t(max_work) + 2, 0);
-        for (std::uint32_t w : work) ++start[max_work - w + 1];
-        std::partial_sum(start.begin(), start.end(), start.begin());
-        for (std::size_t i = 0; i < count; ++i) triggers[start[max_work - work[i]]++] = sel.eid(i);
-      }
-      res.slots[sl].schedule_seconds += since(ts0);
-      auto ts1 = Clock::now();
-      pat->cpu(g, ep, triggers, bo, chunk);
-      res.slots[sl].loop_seconds += since(ts1);
-      if (bo.aborted != UINT64_MAX)
-        throw WorkLimitExceeded(std::string("cpu, pattern ") + pat->name, bo.aborted, bp.work_limit);
-      if (pat->cpu_sweep) res.slots[sl].sweep_seconds += since(ts1);
-    }
-    res.slots[sl].saturated += bo.saturated - sat_before;
-    res.slots[sl].sg_triggers_filtered += sg_stats.triggers_filtered;
-    res.slots[sl].sg_bindings_filtered += sg_stats.bindings_filtered;
-    res.slots[sl].sweep_direct_writes += sweep_stats.direct_writes;
-    res.slots[sl].sweep_tie_skipped += sweep_stats.tie_skipped;
-    res.slots[sl].sweep_range_rank_rows += sweep_stats.range_rank_rows;
-  }
+  // Each slot's unfused patterns (clean_sg_scatter in sg's slot) add to that slot's rows.
+  for (std::size_t sl = 0; sl < 2; ++sl)
+    if (!extra[sl].empty()) res.slots[sl] = mine_cpu(g, extra[sl], *params[sl], sel, schedule, outs[sl]);
+  res.slots[0].saturated += bo0.saturated;
+  res.slots[1].saturated += bo1.saturated;
   return res;
 }
 

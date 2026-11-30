@@ -943,6 +943,7 @@ TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk si
   CHECK(fused > 0);
   CHECK(hits.at("a cell past 255") > 0);
 #if defined(BLZ_WITH_CUDA)
+  CHECK(hits.fused > 0);  // fused counts CPU streams too
   CHECK(hits.packed[1] > 0);  // 2 bytes a cell
   CHECK(hits.heavy > 0);
 #endif

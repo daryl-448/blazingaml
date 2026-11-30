@@ -121,17 +121,24 @@ TEST_CASE("fusion: blzc auto-detects CPU SG+sg_ord fusion and refuses drifted sp
   CHECK(code.find("out0.emit(len_I_u, 2);") != std::string::npos);
   CHECK(code.find("out1.emit(len_I_o, 2);") != std::string::npos);
 
-  // If sg_ord diverges (e.g. an extra filter or dropped order constraint), blzc emits no CPU fusion.
+  // If sg_ord drifts from sg's gather in any way but its order constraint, blzc emits no CPU
+  // fusion. Each drift keeps both plans eligible for the degree-2 filter, so only the structural
+  // comparison can refuse it.
   const std::string ord_text =
       ir::read_text_file(std::string(BLZ_SOURCE_DIR) + "/patterns/clean/clean_sg_ord.yaml");
-  const std::string no_order = [&] {
+  const auto drifted = [&](const std::string& from, const std::string& to) {
     std::string s = ord_text;
-    const auto pos = s.find("skip_if: \"e2.t > e3.t\"");
+    const auto pos = s.find(from);
     REQUIRE(pos != std::string::npos);
-    s.replace(pos, std::string("skip_if: \"e2.t > e3.t\"").size(), "skip_if: \"Y == W\"");
-    return s;
-  }();
-  CHECK(codegen::plan_cpu_fusions({pats[0], ir::compile_text(no_order, "drifted.yaml")}).empty());
+    s.replace(pos, from.size(), to);
+    const ir::Pattern o = ir::compile_text(s, "drifted.yaml");
+    REQUIRE(o.plan.sg_deg2);
+    return o;
+  };
+  REQUIRE(pats[0].plan.sg_deg2);
+  const std::string order = "constraints:\n      - skip_if: \"e2.t > e3.t\"";
+  CHECK(codegen::plan_cpu_fusions({pats[0], drifted("skip_if: \"S == W\"", "skip_if: \"S == X\"")}).empty());
+  CHECK(codegen::plan_cpu_fusions({pats[0], drifted(order, "constraints: []")}).empty());
 
   // With --disable find_start, no CPU fusion is emitted.
   const auto off_u = ir::compile_file(std::string(BLZ_SOURCE_DIR) + "/patterns/clean/clean_sg_gather.yaml", {},
@@ -163,13 +170,13 @@ TEST_CASE("fusion: cpu_units fuses sg and sg_ord iff windows and sg_filter match
   CHECK(u.extra.size() == 2);
   CHECK(u.extra[0] == std::vector<const PatternInfo*>{pattern("clean_sg_scatter")});
   CHECK(u.extra[1].empty());
-  CHECK(u.profile_order == std::vector<std::size_t>{0, 1});
 
-  // Reversed profile order: still fuses, and profile_order preserves [sg_ord, sg].
-  const auto rev = cpu_units(std::vector<const ProfileBlock*>{prof.find(Block::sg_ord), prof.find(Block::sg)}, true);
-  REQUIRE(rev.size() == 1);
-  REQUIRE(rev[0].fusion != nullptr);
-  CHECK(rev[0].profile_order == std::vector<std::size_t>{1, 0});
+  // The streams keep the selection's order, so the pair fuses only when adjacent in slot order.
+  CHECK(names(cpu_units(std::vector<const ProfileBlock*>{prof.find(Block::sg_ord), prof.find(Block::sg)}, true)) ==
+        std::vector<std::string>{"sg_ord", "sg"});
+  CHECK(names(cpu_units(std::vector<const ProfileBlock*>{prof.find(Block::sg), prof.find(Block::tcyc),
+                                                         prof.find(Block::sg_ord)},
+                        true)) == std::vector<std::string>{"sg", "tcyc", "sg_ord"});
 
   // Different windows: must not fuse.
   ProfileBlock sg_diff_w = *prof.find(Block::sg);

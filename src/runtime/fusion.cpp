@@ -1,7 +1,6 @@
 #include "runtime/fusion.hpp"
 
 #include <algorithm>
-#include <numeric>
 
 namespace blz {
 
@@ -62,16 +61,13 @@ std::vector<MiningUnit> mining_units(std::span<const ProfileBlock* const> blocks
     if (is_cpu) {
       bool compat = true;
       for (std::size_t s = 1; s < nslots; ++s) {
+        if (at[s] != at[0] + s) compat = false;
         if (blocks[at[s]]->params.window != blocks[at[0]]->params.window) compat = false;
         if (blocks[at[s]]->params.sg_filter != blocks[at[0]]->params.sg_filter) compat = false;
       }
       if (!compat) continue;
     }
-    MiningUnit u{&f, {}, std::move(extra), {}};
-    u.profile_order.resize(nslots);
-    std::iota(u.profile_order.begin(), u.profile_order.end(), std::size_t(0));
-    std::sort(u.profile_order.begin(), u.profile_order.end(),
-              [&](std::size_t a, std::size_t b) { return at[a] < at[b]; });
+    MiningUnit u{&f, {}, std::move(extra)};
     for (std::size_t i : at) {
       used[i] = true;
       u.blocks.push_back(blocks[i]);
@@ -79,7 +75,7 @@ std::vector<MiningUnit> mining_units(std::span<const ProfileBlock* const> blocks
     units.emplace_back(*std::min_element(at.begin(), at.end()), std::move(u));
   }
   for (std::size_t i = 0; i < blocks.size(); ++i)
-    if (!used[i]) units.emplace_back(i, MiningUnit{nullptr, {blocks[i]}, {}, {0}});
+    if (!used[i]) units.emplace_back(i, MiningUnit{nullptr, {blocks[i]}, {}});
   std::stable_sort(units.begin(), units.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
   std::vector<MiningUnit> out;
   for (auto& [pos, u] : units) out.push_back(std::move(u));

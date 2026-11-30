@@ -181,10 +181,8 @@ std::vector<BlockRun> ChunkDriver::run_fused(const MiningUnit& unit, const Trigg
     r.params.work_limit = o_.work_limit;
     r.fusion = unit.fusion;
     params[sl] = &r.params;
+    streams[sl] = sink.open({r.name, Cell::u32, rows, block_cols(r.params)});
   }
-  const std::vector<std::size_t>& order = unit.profile_order;
-  for (const std::size_t sl : order)
-    streams[sl] = sink.open({runs[sl].name, Cell::u32, rows, block_cols(runs[sl].params)});
   std::vector<std::uint32_t*> outs(nslots);
   std::vector<std::uint64_t> sat(nslots, 0);
   for (std::uint64_t a = 0; a < rows; a += o_.chunk_rows) {
@@ -226,22 +224,19 @@ std::vector<BlockRun> ChunkDriver::run_fused(const MiningUnit& unit, const Trigg
         sat[sl] = own.saturated;
       }
     }
-    for (const std::size_t sl : order) {
+    for (std::size_t sl = 0; sl < nslots; ++sl) {
       BlockRun& r = runs[sl];
       const auto t1 = Clock::now();
       streams[sl]->put(std::span<const std::uint32_t>(outs[sl], (b - a) * block_cols(r.params)), sat[sl]);
       r.sink_seconds += since(t1);
     }
   }
-  std::vector<BlockRun> ordered;
-  ordered.reserve(nslots);
-  for (const std::size_t sl : order) {
+  for (std::size_t sl = 0; sl < nslots; ++sl) {
     const auto t1 = Clock::now();
     runs[sl].out = streams[sl]->finish();
     runs[sl].sink_seconds += since(t1);
-    ordered.push_back(std::move(runs[sl]));
   }
-  return ordered;
+  return runs;
 }
 
 BlockRun ChunkDriver::run_vstats(const TriggerSel& sel, BlockSink& sink) {
