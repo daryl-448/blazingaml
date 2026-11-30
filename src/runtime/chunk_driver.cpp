@@ -32,6 +32,7 @@ void add(CpuBlockTiming& a, const CpuBlockTiming& b) {
   a.sweep_direct_writes += b.sweep_direct_writes;
   a.sweep_tie_skipped += b.sweep_tie_skipped;
   a.sweep_range_rank_rows += b.sweep_range_rank_rows;
+  a.sweep_batched_rows += b.sweep_batched_rows;
   a.cpu_fuse_triggers += b.cpu_fuse_triggers;
   a.cpu_fuse_bindings += b.cpu_fuse_bindings;
   a.cpu_fuse_seconds += b.cpu_fuse_seconds;
@@ -141,6 +142,7 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
   r.params = pb.params;
   r.params.work_limit = o_.work_limit;
   r.params.sg_marks = r.params.sg_marks && o_.sg_marks;
+  r.params.sweep_batch_rows = o_.sweep_batch_rows;
   const std::uint32_t cols = block_cols(r.params);
   const std::uint64_t rows = sel.rows();
   std::unique_ptr<BlockStream> stream = sink.open({r.name, Cell::u32, rows, cols});
@@ -200,6 +202,7 @@ std::vector<BlockRun> ChunkDriver::run_fused(const MiningUnit& unit, const Trigg
     r.params = unit.blocks[sl]->params;
     r.params.work_limit = o_.work_limit;
     r.params.sg_marks = r.params.sg_marks && o_.sg_marks;
+    r.params.sweep_batch_rows = o_.sweep_batch_rows;
     r.fusion = unit.fusion;
     params[sl] = &r.params;
     streams[sl] = sink.open({r.name, Cell::u32, rows, block_cols(r.params)});

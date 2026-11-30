@@ -42,8 +42,12 @@ enum class Contract {
   // Parallel bucketed index builder (src/graph/index.cpp, SPEC v3 §5.5 H8): every T-CSR and P-CSR
   // array and bytes() from IndexBuild::parallel is byte-identical to IndexBuild::serial.
   parallel_build,
+  // Batched row scatter (include/blz/row_scatter.hpp, SPEC v3 §5.3 H12): putting each list entry's
+  // row of three eid ranges in list order, as a sweep does, leaves every row a plain store per
+  // entry leaves, and the rows of no entry unchanged.
+  row_scatter,
 };
-inline constexpr std::size_t kContracts = 12;
+inline constexpr std::size_t kContracts = 13;
 const char* contract_name(Contract c);
 
 struct IndexContracts {

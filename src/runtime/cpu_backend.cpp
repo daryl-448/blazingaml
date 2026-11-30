@@ -100,6 +100,7 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   BlockOut bo{out, sel.first, p.bins.data(), block_cols(p), p.bins.empty(), 0,
               sel.sampled ? sel.eids.data() : nullptr, sel.sampled ? sel.eids.size() : 0, sel.last};
   bo.zeroed = zeroed_out && bo.count && !sel.sampled && pats.size() == 1 && pats[0]->one_instance && pats[0]->cpu_sweep;
+  bo.batch = bo.zeroed && sel.rows() >= p.sweep_batch_rows;
   CpuBlockTiming timing;
   const std::size_t count = sel.rows();
   const bool need_triggers =
@@ -159,6 +160,7 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   timing.sweep_direct_writes = sweep_stats.direct_writes;
   timing.sweep_tie_skipped = sweep_stats.tie_skipped;
   timing.sweep_range_rank_rows = sweep_stats.range_rank_rows;
+  timing.sweep_batched_rows = sweep_stats.batched_rows;
   return timing;
 }
 

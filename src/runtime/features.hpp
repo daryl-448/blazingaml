@@ -33,6 +33,12 @@ inline bool closed_lower_bound(Block b) {
 // the same triggers. No other block counts work.
 inline constexpr std::uint64_t kDefaultWorkLimit = 100'000'000;
 
+// The selected rows from which a CPU sweep count block's direct stores go through RowScatter (SPEC
+// v3 §5.3 H12): 2^23 rows, 32 MiB of uint32 counts, the size of the Ryzen 5 3600's L3. Below it
+// the rows stay in cache and one store each is faster (HI-Small, 5.1M rows: 0.030 s against 0.035 s
+// for a fan and a degree block).
+inline constexpr std::uint64_t kSweepBatchRows = std::uint64_t(1) << 23;
+
 struct BlockParams {
   std::int32_t window = 0;           // delta, seconds (> 0)
   std::vector<std::uint32_t> bins;   // strictly increasing, last bin open-ended
@@ -40,6 +46,9 @@ struct BlockParams {
   bool slab_scc = true;      // the CPU's slab SCC filter (SPEC v3 §5.3 H1): on by default for clean tcyc
   bool sg_filter = true;     // the CPU's SG degree-2 filter (SPEC v3 §5.3 H2): on by default for clean sg / sg_ord
   bool sg_marks = true;      // under sg_filter, the CPU's SG trigger marks (SPEC v3 §5.3 H11) for a contiguous selection
+  // The CPU sweep's batched row scatter (SPEC v3 §5.3 H12) from this many selected rows: 0 always,
+  // UINT64_MAX never.
+  std::uint64_t sweep_batch_rows = kSweepBatchRows;
 };
 
 // A block's columns: a count block (SPEC v3 R7, no bins) has one, the count; a histogram block one

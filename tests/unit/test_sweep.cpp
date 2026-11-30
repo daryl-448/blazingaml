@@ -2,7 +2,7 @@
 // the library's fan and degree patterns against their per-trigger plan (<pattern>_trigger, the
 // body CUDA runs) as count rows (SPEC v3 R7) on the loop-free index (R1), for trigger ranges and
 // samples, and sweep_count against the §5.3 primitives on lists with ties, repeated neighbours
-// and self-loops, under both visibilities.
+// and self-loops, under both visibilities; and the batched row scatter (SPEC v3 §5.3 H12).
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <cstring>
@@ -13,6 +13,7 @@
 #include <omp.h>
 
 #include "blz/ablation.hpp"
+#include "blz/row_scatter.hpp"
 #include "blz/sweep.hpp"
 #include "clean_deg_in.hpp"
 #include "clean_deg_out.hpp"
@@ -67,12 +68,15 @@ const Pattern kPatterns[] = {
     {"clean_deg_out", &gen::clean_deg_out_cpu, &gen::clean_deg_out_trigger<RowSink>},
 };
 
-// Rows of the selected triggers: by the sweep driver, and by the per-trigger plan.
+// Rows of the selected triggers: by the sweep driver, and by the per-trigger plan. `batch`: into
+// zeroed rows through RowScatter (H12; a range only).
 std::pair<std::vector<std::uint32_t>, std::vector<std::uint32_t>> both(const Pattern& pat, const GraphView& g,
-                                                                       const Params& params, const TriggerSel& sel) {
+                                                                       const Params& params, const TriggerSel& sel,
+                                                                       bool batch = false) {
   std::vector<std::uint32_t> sweep(sel.rows(), 0), each(sel.rows(), 0);
   BlockOut out{sweep.data(), sel.first, nullptr, 1, true, 0, sel.sampled ? sel.eids.data() : nullptr,
                sel.sampled ? sel.eids.size() : 0, sel.last};
+  out.zeroed = out.batch = batch;
   pat.cpu(g, params, {}, out, 1);
   for (std::uint64_t r = 0; r < sel.rows(); ++r) {
     RowSink sink{each.data() + r, nullptr, 1, true};
@@ -117,13 +121,15 @@ TEST_CASE("sweep: the drivers equal the per-trigger plan, every window, ranges a
                                 std::int64_t(1) << 40})
         for (const Pattern& pat : kPatterns)
           for (const TriggerSel& sel : sels)
-            for (int t : {1, 3}) {
-              omp_set_num_threads(t);
-              const auto [sweep, each] = both(pat, loop_free.view(), Params{span}, sel);
-              INFO(pat.name << " seed " << seed << (which ? " fuzz" : " dense") << " span " << span << " triggers "
-                            << sel.spec << " threads " << t);
-              REQUIRE(sweep == each);
-            }
+            for (int t : {1, 3})
+              for (const bool batch : {false, true}) {
+                if (batch && sel.sampled) continue;
+                omp_set_num_threads(t);
+                const auto [sweep, each] = both(pat, loop_free.view(), Params{span}, sel, batch);
+                INFO(pat.name << " seed " << seed << (which ? " fuzz" : " dense") << " span " << span << " triggers "
+                              << sel.spec << " threads " << t << (batch ? " batched" : ""));
+                REQUIRE(sweep == each);
+              }
     }
   }
   omp_set_num_threads(threads);
@@ -200,27 +206,85 @@ TEST_CASE("sweep: heavy nodes (>= kHeavySweepLen) and direct zeroed writes equal
   const std::uint64_t m = src.size();
   const TriggerSel all = select_triggers("all", m, {});
   const TriggerSel rng = select_triggers("range:500:" + std::to_string(m - 300), m, {});
+  // A fixed team of 4 threads (H12: their buffers fill and flush concurrently), whatever the limit.
+  const int threads = omp_get_max_threads();
+  omp_set_num_threads(4);
   for (const Pattern& pat : kPatterns) {
     for (const TriggerSel& sel : {all, rng}) {
-      SweepStats stats;
-      Params p{50};
-      p.sweep_stats = &stats;
-      std::vector<std::uint32_t> got(sel.rows(), 0), want(sel.rows(), 0);
-      BlockOut out{got.data(), sel.first, nullptr, 1, true, 0, nullptr, 0, sel.last};
-      out.zeroed = true;
-      pat.cpu(loop_free.view(), p, {}, out, 1);
-      for (std::uint64_t r = 0; r < sel.rows(); ++r) {
-        RowSink sink{want.data() + r, nullptr, 1, true};
-        pat.trigger(loop_free.view(), Params{50}, sel.eid(r), sink);
+      for (const bool batch : {false, true}) {
+        SweepStats stats;
+        Params p{50};
+        p.sweep_stats = &stats;
+        std::vector<std::uint32_t> got(sel.rows(), 0), want(sel.rows(), 0);
+        BlockOut out{got.data(), sel.first, nullptr, 1, true, 0, nullptr, 0, sel.last};
+        out.zeroed = true;
+        out.batch = batch;
+        pat.cpu(loop_free.view(), p, {}, out, 1);
+        for (std::uint64_t r = 0; r < sel.rows(); ++r) {
+          RowSink sink{want.data() + r, nullptr, 1, true};
+          pat.trigger(loop_free.view(), Params{50}, sel.eid(r), sink);
+        }
+        INFO(pat.name << " " << sel.spec << (batch ? " batched" : ""));
+        REQUIRE(got == want);
+        CHECK(stats.direct_writes == sel.rows());
+        CHECK(stats.batched_rows == (batch ? sel.rows() : 0));
+        CHECK(stats.tie_skipped > 0);
+        if (std::string_view(pat.name).find("deg") != std::string_view::npos)
+          CHECK(stats.range_rank_rows == sel.rows());
       }
-      INFO(pat.name << " " << sel.spec);
-      REQUIRE(got == want);
-      CHECK(stats.direct_writes == sel.rows());
-      CHECK(stats.tie_skipped > 0);
-      if (std::string_view(pat.name).find("deg") != std::string_view::npos)
-        CHECK(stats.range_rank_rows == sel.rows());
     }
   }
+  omp_set_num_threads(threads);
+}
+
+TEST_CASE("sweep: RowScatter leaves each put row its value and the rest unchanged, on 4 threads (H12)") {
+  const int threads = omp_get_max_threads();
+  omp_set_num_threads(4);
+  std::uint64_t s = 7;
+  const auto next = [&] {
+    s ^= s >> 12, s ^= s << 25, s ^= s >> 27;
+    return s * 2685821657736338717ull;
+  };
+  for (const std::uint32_t rows : {0u, 1u, 5u, 64u, 1000u, 70'000u, 300'000u}) {
+    // Every third row stays unput; the others are put once, in a random order split across threads.
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t r = 0; r < rows; ++r)
+      if (r % 3 != 2) order.push_back(r);
+    for (std::size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[next() % i]);
+    std::vector<std::uint32_t> got(rows, 9), want(rows, 9);
+    for (const std::uint32_t r : order) want[r] = r * 7 + 1;
+    RowScatter scatter(got.data(), rows);
+#pragma omp parallel
+    {
+      RowScatter::Writer w(scatter);
+#pragma omp for schedule(dynamic, 97)
+      for (std::int64_t i = 0; i < std::int64_t(order.size()); ++i) w.put(order[std::size_t(i)], order[std::size_t(i)] * 7 + 1);
+      w.flush();
+#pragma omp barrier
+#pragma omp for schedule(dynamic, 1)
+      for (std::int64_t p = 0; p < std::int64_t(scatter.parts()); ++p) scatter.apply(std::uint32_t(p));
+    }
+    INFO("rows " << rows << " shift " << RowScatter::part_shift(rows));
+    CHECK(scatter.ok());
+    REQUIRE(got == want);
+  }
+  CHECK(RowScatter::part_shift(31'898'238) == 17);  // HI-Medium: 244 partitions of 2^17 rows
+  // A row put twice overflows its partition: nothing is written and ok() is false.
+  for (const std::uint32_t rows : {1u, 40u, 5000u}) {
+    std::vector<std::uint32_t> got(rows, 9);
+    RowScatter scatter(got.data(), rows);
+    {
+      RowScatter::Writer w(scatter);
+      for (std::uint32_t r = 0; r < rows; ++r) w.put(r, 1);
+      w.put(rows - 1, 2);
+      w.flush();
+    }
+    for (std::uint32_t p = 0; p < scatter.parts(); ++p) scatter.apply(p);
+    INFO("rows " << rows);
+    CHECK(!scatter.ok());
+    CHECK(got == std::vector<std::uint32_t>(rows, 9));
+  }
+  omp_set_num_threads(threads);
 }
 
 TEST_CASE("ablation: DistinctSet inserts each id once and clears in O(size)") {

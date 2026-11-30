@@ -352,6 +352,7 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.sweep_direct_writes += b.sweep_direct_writes;
   a.sweep_tie_skipped += b.sweep_tie_skipped;
   a.sweep_range_rank_rows += b.sweep_range_rank_rows;
+  a.sweep_batched_rows += b.sweep_batched_rows;
   a.slab_scc_rows += b.slab_scc_rows;
   a.slab_scc_triggers_filtered += b.slab_scc_triggers_filtered;
   a.slab_scc_bindings_filtered += b.slab_scc_bindings_filtered;
@@ -900,6 +901,7 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
       r.d.sweep_direct_writes += br.cpu.sweep_direct_writes;
       r.d.sweep_tie_skipped += br.cpu.sweep_tie_skipped;
       r.d.sweep_range_rank_rows += br.cpu.sweep_range_rank_rows;
+      r.d.sweep_batched_rows += br.cpu.sweep_batched_rows;
     }
     if (br.fusion) {
       ++r.d.fused_streams;
@@ -946,6 +948,7 @@ std::string chunk_path(const MineOptions& o, std::uint64_t k, const TriggerSel& 
   p += " chunks of " + std::to_string(k);
   if (o.fuse) p += " fused";
   if (o.pack) p += " packed";
+  if (o.backend == Backend::cpu && o.sweep_batch_rows == 0) p += " sweep_batch";
   return p + ", " + sel.spec;
 }
 
@@ -976,8 +979,9 @@ FuzzDiff fuzz_diff_chunks(const Profile& prof, const DiffSource& src, std::span<
       for (const ProfileBlock& pb : prof.blocks)
         r.reference(pb.block, want[wi].stop[int(pb.block)], want[wi].rows[int(pb.block)],
                     block_cols(run.bins[int(pb.block)]));
-      for (const std::uint64_t k : chunk_rows)
+      for (std::size_t ki = 0; ki < chunk_rows.size(); ++ki)
         for (const std::uint32_t h : hs) {
+          const std::uint64_t k = chunk_rows[ki];
           MineOptions o;
           o.backend = backend;
           o.heavy_threshold = h;
@@ -985,6 +989,9 @@ FuzzDiff fuzz_diff_chunks(const Profile& prof, const DiffSource& src, std::span<
           o.pack = opts.pack;
           o.work_limit = work_limit;
           o.chunk_rows = k;
+          // H12: the small cases' sweep blocks take the batched row scatter at every other chunk
+          // size, from the first, and one store per row at the rest (their rows are below the default).
+          o.sweep_batch_rows = ki % 2 == 0 ? 0 : kSweepBatchRows;
           ChunkDriver d(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount, pw, o);
           for (const TriggerSel& sel : sels) chunked_run(r, d, pw, want[wi], m, w, sel, k, chunk_path(o, k, sel));
         }

@@ -1107,7 +1107,8 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
   std::string line;
   if (backend == "cpu")
     line = "sweep rows " + n(d.sweep_rows) + " (direct " + n(d.sweep_direct_writes) + ", tie-skipped " +
-           n(d.sweep_tie_skipped) + ", range-rank " + n(d.sweep_range_rank_rows) + "), slab-scc rows " +
+           n(d.sweep_tie_skipped) + ", range-rank " + n(d.sweep_range_rank_rows) + ", batched " +
+           n(d.sweep_batched_rows) + "), slab-scc rows " +
            n(d.slab_scc_rows) + " (filtered " +
            n(d.slab_scc_triggers_filtered) + " triggers, " + n(d.slab_scc_bindings_filtered) +
            " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " + n(d.sg_filter_triggers_filtered) +
@@ -1125,6 +1126,7 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
           {"sweep_direct_writes", d.sweep_direct_writes},
           {"sweep_tie_skipped", d.sweep_tie_skipped},
           {"sweep_range_rank_rows", d.sweep_range_rank_rows},
+          {"sweep_batched_rows", d.sweep_batched_rows},
           {"slab_scc_rows", d.slab_scc_rows},
           {"slab_scc_triggers_filtered", d.slab_scc_triggers_filtered},
           {"slab_scc_bindings_filtered", d.slab_scc_bindings_filtered},
@@ -1667,6 +1669,7 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
                           {"pack", o.pack},
                           {"cpu_fuse", o.cpu_fuse},
                           {"sg_marks", o.sg_marks},
+                          {"sweep_batch_rows", o.sweep_batch_rows},
                           {"work_limit", o.work_limit},
                           {"disabled_optimizations", disabled_json()}}},
                         {"chunk_rows", o.chunk_rows},
@@ -1722,7 +1725,8 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
         if (r.cpu.sweep_direct_writes > 0 || r.cpu.sweep_tie_skipped > 0 || r.cpu.sweep_range_rank_rows > 0)
           jb[r.name]["sweep_h3"] = {{"direct_writes", r.cpu.sweep_direct_writes},
                                     {"tie_skipped", r.cpu.sweep_tie_skipped},
-                                    {"range_rank_rows", r.cpu.sweep_range_rank_rows}};
+                                    {"range_rank_rows", r.cpu.sweep_range_rank_rows},
+                                    {"batched_rows", r.cpu.sweep_batched_rows}};
         if (r.fusion) {
           jb[r.name]["fused"] = r.fusion->name;
           if (o.backend == blz::Backend::cpu)
@@ -1820,7 +1824,7 @@ int main(int argc, char** argv) {
   int threads = 0;
   std::uint64_t edges = 0;  // mine --edges (0: every edge)
   std::uint32_t heavy = blz::kDefaultHeavyThreshold;
-  bool fuse = false, pack = false, no_cpu_fuse = false, no_sg_marks = false;
+  bool fuse = false, pack = false, no_cpu_fuse = false, no_sg_marks = false, no_sweep_batch = false;
   std::uint64_t work_limit = blz::kDefaultWorkLimit, chunk_rows = blz::kDefaultChunkRows;
   // The flags of mine and measure that choose the backend and its options (blz::MineOptions).
   const auto add_backend_flags = [&](CLI::App* sub) {
@@ -1837,6 +1841,8 @@ int main(int argc, char** argv) {
     sub->add_flag("--no-cpu-fuse", no_cpu_fuse,
                   "cpu backend: disable SG+sg_ord one-pass fusion (SPEC v3 §5.3 H10)");
     sub->add_flag("--no-sg-marks", no_sg_marks, "cpu backend: disable the SG trigger marks (SPEC v3 §5.3 H11)");
+    sub->add_flag("--no-sweep-batch", no_sweep_batch,
+                  "cpu backend: one store per sweep row, never the batched row scatter (SPEC v3 §5.3 H12)");
     sub->add_option("--chunk-rows", chunk_rows, "triggers per chunk: rows reach the sink in chunks (SPEC v3 H7, §5.1)");
   };
   const auto mine_options = [&](const std::string& quirks) {
@@ -1848,6 +1854,7 @@ int main(int argc, char** argv) {
     o.pack = pack;
     o.cpu_fuse = !no_cpu_fuse;
     o.sg_marks = !no_sg_marks;
+    if (no_sweep_batch) o.sweep_batch_rows = UINT64_MAX;
     o.work_limit = work_limit;
     o.quirks = blz::parse_quirks(quirks);
     o.chunk_rows = chunk_rows;

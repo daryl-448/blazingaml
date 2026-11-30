@@ -209,6 +209,7 @@ struct SweepStats {
   std::uint64_t direct_writes = 0;      // triggers written via zeroed direct count store
   std::uint64_t tie_skipped = 0;        // tied-ts triggers reusing the prior window count
   std::uint64_t range_rank_rows = 0;    // triggers counted via hi - lo (trivial keep, non-distinct)
+  std::uint64_t batched_rows = 0;       // direct writes that went through RowScatter (H12)
 };
 
 // Path-hit counters for CPU SG+sg_ord fusion (SPEC v3 §5.3 H10, §4.4 item 6).

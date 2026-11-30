@@ -137,7 +137,7 @@ def at(path):
 BLOCKS = {"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc", "lcyc", "tchain", "gs", "fan_oneway_out",
           "fan_total"}
 CONTRACTS = {"list", "prev_same", "range", "head_range", "distinct_first", "distinct_first_ts", "pair_exists",
-             "pair_latest", "slab_scc", "sg_deg2", "sg_marks", "parallel_build"}
+             "pair_latest", "slab_scc", "sg_deg2", "sg_marks", "parallel_build", "row_scatter"}
 def missing(name, build, r):
     """What a passing check's report does not show ran (SPEC v3 §4.4 item 6), or None."""
     if not r:
@@ -166,7 +166,7 @@ def missing(name, build, r):
           "sg_marks_rows", "sg_marks_skipped"] * (build != "rel-noopt")
     cpu_fuse = ["cpu_fused_rows", "cpu_fused_triggers", "cpu_fused_bindings"] * (build != "rel-noopt")
     sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (build != "rel-noopt")
-    sw_direct = ["sweep_direct_writes"] * (build != "rel-noopt")
+    sw_direct = ["sweep_direct_writes", "sweep_batched_rows"] * (build != "rel-noopt")  # H12: batched at every other chunk size
     need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + slab + sg + cpu_fuse
     need["cpu-alone"] = ["sweep_rows"] + sw_clean + slab + sg + cpu_fuse
     # Through the chunk driver (SPEC v3 H7): cpu runs dynamic; a sweep block on cpu is mined once

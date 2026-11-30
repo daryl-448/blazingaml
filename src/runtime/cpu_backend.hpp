@@ -41,6 +41,7 @@ struct CpuBlockTiming {
   std::uint64_t sweep_direct_writes = 0;     // SPEC v3 §5.3 H3 path-hit counters
   std::uint64_t sweep_tie_skipped = 0;
   std::uint64_t sweep_range_rank_rows = 0;
+  std::uint64_t sweep_batched_rows = 0;      // SPEC v3 §5.3 H12 path-hit counter
   std::uint64_t cpu_fuse_triggers = 0;       // SPEC v3 §5.3 H10 path-hit counters
   std::uint64_t cpu_fuse_bindings = 0;
   double cpu_fuse_seconds = 0;               // shared fused pass time (recorded on both fused blocks)

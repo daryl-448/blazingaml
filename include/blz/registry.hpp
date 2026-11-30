@@ -73,6 +73,8 @@ struct BlockOut {
   // True only when `data` starts zeroed, the selection is not sampled and a single one_instance sweep
   // count pattern writes it (H3).
   bool zeroed = false;
+  // With `zeroed`: the sweep's direct stores go through RowScatter (SPEC v3 §5.3 H12, host only).
+  bool batch = false;
 
   RowSink sink(std::uint32_t e) const { return {data + row_of(e) * nbins, bins, nbins, count, 0, 0, false, zeroed}; }
   // Whether trigger e has a row (the sweep driver walks every list entry, SPEC v2 §7.1).

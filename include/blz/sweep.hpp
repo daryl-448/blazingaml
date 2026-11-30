@@ -14,14 +14,18 @@
 // ts == t_j and shares the same window [lo, hi) and count (H3 tie-skip).
 // Emit receives (x, l.nbr[j], t, count, sink) directly from the sequential list arrays without
 // random reads of g.src[e], g.dst[e] or g.ts[e]. When BlockOut::zeroed holds for a contiguous
-// single-column count block, RowSink writes row[0] directly without a read-modify-write. The dense
-// array is cleared by walking the last window, so a list costs O(length).
+// single-column count block, RowSink writes row[0] directly without a read-modify-write, and when
+// BlockOut::batch also holds, the rows go through RowScatter (H12) instead of one store each. The
+// dense array is cleared by walking the last window, so a list costs O(length).
 #include <algorithm>
 #include <cstdint>
+#include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include "blz/primitives.hpp"
 #include "blz/registry.hpp"
+#include "blz/row_scatter.hpp"
 
 namespace blz {
 
@@ -49,15 +53,38 @@ std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, const BlockOut&
   });
   const std::int64_t heavy_n = std::int64_t(heavy.size());
   std::uint64_t saturated = 0, direct_writes = 0, tie_skipped = 0, range_rank_rows = 0;
+  const bool direct = out.zeroed && out.count && !out.rows && out.nbins == 1;
+  std::optional<RowScatter> scatter;  // H12: the direct stores of a batched block
+  if (direct && out.batch) scatter.emplace(out.data, out.last - out.first);
 
-  const auto run_all = [&](auto direct_tag) {
+  const auto run_all = [&](auto direct_tag, auto batch_tag) {
     constexpr bool kDirect = decltype(direct_tag)::value;
+    constexpr bool kBatch = decltype(batch_tag)::value;
+    static_assert(kDirect || !kBatch);
     std::uint32_t* const data = out.data;
     const std::uint64_t first = out.first, last = out.last;
     [[maybe_unused]] const bool all_selected = kDirect && first == 0 && last == g.m;
 #pragma omp parallel reduction(+ : saturated, direct_writes, tie_skipped, range_rank_rows)
     {
       std::vector<std::uint32_t> seen(Distinct ? g.n : 0);  // per-neighbour counts in the window
+      std::optional<RowScatter::Writer> writer;
+      if constexpr (kBatch) writer.emplace(*scatter);
+      // Trigger e's row, at offset r = e - first of the selected range: emit into it, directly or
+      // (kBatch) through a cell that this thread's writer puts unless it stayed 0, as the row is.
+      [[maybe_unused]] const auto store = [&](std::uint32_t r, std::uint32_t x, std::uint32_t nbr, std::int64_t t,
+                                              std::int64_t count) {
+        if constexpr (kBatch) {
+          std::uint32_t cell = 0;
+          RowSink sink{&cell, nullptr, 1, true, 0, 0, false, true};
+          emit(x, nbr, t, count, sink);
+          saturated += sink.saturated;
+          if (cell != 0) writer->put(r, cell);
+        } else {
+          RowSink sink{data + r, nullptr, 1, true, 0, 0, false, true};
+          emit(x, nbr, t, count, sink);
+          saturated += sink.saturated;
+        }
+      };
       const auto run_node = [&](std::uint32_t x) {
         const std::uint32_t a = l.off[x], b = l.off[x + 1];
         std::uint32_t lo = a, hi = a;  // the window [lo, hi); its entries are in the state
@@ -92,18 +119,12 @@ std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, const BlockOut&
           tie_skipped += std::uint64_t(j_end - j - 1);
           if constexpr (kDirect) {
             if (all_selected) {
-              for (; j < j_end; ++j) {
-                RowSink sink{data + l.eid[j], nullptr, 1, true, 0, 0, false, true};
-                emit(x, l.nbr[j], t, count, sink);
-                saturated += sink.saturated;
-              }
+              for (; j < j_end; ++j) store(l.eid[j], x, l.nbr[j], t, count);
             } else {
               for (; j < j_end; ++j) {
                 const std::uint32_t e = l.eid[j];
                 if (e < first || e >= last) continue;
-                RowSink sink{data + (e - first), nullptr, 1, true, 0, 0, false, true};
-                emit(x, l.nbr[j], t, count, sink);
-                saturated += sink.saturated;
+                store(std::uint32_t(e - first), x, l.nbr[j], t, count);
                 ++direct_writes;
                 if constexpr (!Distinct && TrivialKeep) ++range_rank_rows;
               }
@@ -124,22 +145,31 @@ std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, const BlockOut&
       };
 #pragma omp for schedule(dynamic, 1) nowait
       for (std::int64_t i = 0; i < heavy_n; ++i) run_node(heavy[std::size_t(i)]);
-#pragma omp for schedule(dynamic, kLightSweepChunk)
+#pragma omp for schedule(dynamic, kLightSweepChunk) nowait
       for (std::int64_t xi = 0; xi < std::int64_t(g.n); ++xi) {
         const std::uint32_t x = std::uint32_t(xi);
         const std::uint32_t len = l.off[x + 1] - l.off[x];
         if (len > 0 && len < kHeavySweepLen) run_node(x);
       }
+      if constexpr (kBatch) {
+        writer->flush();
+#pragma omp barrier
+#pragma omp for schedule(dynamic, 1)
+        for (std::int64_t p = 0; p < std::int64_t(scatter->parts()); ++p) scatter->apply(std::uint32_t(p));
+      }
     }
   };
 
-  if (out.zeroed && out.count && !out.rows && out.nbins == 1) run_all(std::true_type{});
-  else run_all(std::false_type{});
+  if (scatter) run_all(std::true_type{}, std::true_type{});
+  else if (direct) run_all(std::true_type{}, std::false_type{});
+  else run_all(std::false_type{}, std::false_type{});
+  if (scatter && !scatter->ok()) throw std::logic_error("sweep_count: a list holds a trigger twice");
 
   if (stats) {
     stats->direct_writes += direct_writes;
     stats->tie_skipped += tie_skipped;
     stats->range_rank_rows += range_rank_rows;
+    if (scatter) stats->batched_rows += direct_writes;
   }
   return saturated;
 }

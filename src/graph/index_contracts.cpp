@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "blz/row_scatter.hpp"
 #include "blz/sg_marks.hpp"
 #include "blz/slab_scc.hpp"
 
@@ -24,6 +25,7 @@ const char* contract_name(Contract c) {
     case Contract::sg_deg2: return "sg_deg2";
     case Contract::sg_marks: return "sg_marks";
     case Contract::parallel_build: return "parallel_build";
+    case Contract::row_scatter: return "row_scatter";
   }
   return "?";
 }
@@ -360,6 +362,47 @@ void check_sg_marks(const EdgeList& g, const GraphView& v, std::uint64_t id, Sel
           }
 }
 
+// row_scatter (SPEC v3 §5.3 H12): RowScatter over the rows of eid range [first, last), each list
+// entry's row (e - first) put in list order with a value of its eid, against one store per entry.
+// Rows start at a sentinel no value takes, which the rows of no entry (outside the range, or a
+// dropped self-loop) keep.
+void check_row_scatter(const EdgeList& g, const GraphView& v, std::uint64_t id, SelfLoops mode, IndexContracts& res) {
+  const std::uint32_t m = std::uint32_t(g.src.size());
+  constexpr std::uint32_t kSentinel = 0xA5A5A5A5u;
+  const auto value = [](std::uint32_t e) { return 2 * e + 1; };  // odd, never kSentinel for e < 2^31
+  std::vector<std::uint32_t> got, want;
+  for (const bool out : {true, false}) {
+    const TCsrView& l = out ? v.out : v.in;
+    for (const auto [first, last] : {std::pair<std::uint32_t, std::uint32_t>{0, m}, {m > 0, m}, {0, m - (m > 0)}}) {
+      got.assign(last - first, kSentinel);
+      want.assign(last - first, kSentinel);
+      RowScatter scatter(got.data(), last - first);
+      {
+        RowScatter::Writer w(scatter);
+        for (std::uint32_t j = 0; j < l.off[g.n]; ++j)
+          if (const std::uint32_t e = l.eid[j]; e >= first && e < last) {
+            w.put(e - first, value(e));
+            want[e - first] = value(e);
+          }
+        w.flush();
+      }
+      for (std::uint32_t p = 0; p < scatter.parts(); ++p) scatter.apply(p);
+      for (std::uint32_t r = 0; r < last - first; ++r) {
+        ++res.checks[std::size_t(Contract::row_scatter)];
+        if (scatter.ok() && got[r] == want[r]) continue;
+        ++res.violations[std::size_t(Contract::row_scatter)];
+        if (res.first.empty())
+          res.first = "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " +
+                      edges_text(g) + "), self-loops " + (mode == SelfLoops::drop ? "dropped" : "kept") +
+                      ": row_scatter: " + (out ? "out" : "in") + "-lists, rows [" + std::to_string(first) + ", " +
+                      std::to_string(last) + ") (shift " + std::to_string(RowScatter::part_shift(last - first)) +
+                      "): row " + std::to_string(r) + " is " + std::to_string(got[r]) + ", want " +
+                      std::to_string(want[r]) + (scatter.ok() ? "" : " (a partition overflowed)");
+      }
+    }
+  }
+}
+
 std::string Direction::where() const {
   return "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " + edges_text(g) +
          "), self-loops " + (mode == SelfLoops::drop ? "dropped" : "kept") + ", " + (out ? "out" : "in") + "-lists";
@@ -390,6 +433,7 @@ void check_index_contracts(const EdgeList& g, std::uint64_t id, SelfLoops mode, 
     if (!out) d.check_slab_scc(v, windows);
   }
   check_sg_marks(g, v, id, mode, windows, res);
+  check_row_scatter(g, v, id, mode, res);
   if (!had && !res.first.empty()) res.first_graph = id;
 }
 

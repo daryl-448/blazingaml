@@ -148,6 +148,7 @@ struct FuzzDiff {
   std::uint64_t sweep_direct_writes = 0;      // H3: triggers written via zeroed direct count store
   std::uint64_t sweep_tie_skipped = 0;        // H3: tied-ts triggers reusing prior window count
   std::uint64_t sweep_range_rank_rows = 0;    // H3: triggers counted via hi - lo (trivial keep, non-distinct)
+  std::uint64_t sweep_batched_rows = 0;       // H12: direct writes through the batched row scatter
   std::uint64_t slab_scc_rows = 0;               // slab SCC filter (SPEC v3 §5.3 H1), on CPU
   std::uint64_t slab_scc_triggers_filtered = 0;  // non-loop triggers skipped at root (comp[V] != comp[U])
   std::uint64_t slab_scc_bindings_filtered = 0;  // bindings skipped (comp[C] != comp[U])
