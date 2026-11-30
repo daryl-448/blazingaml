@@ -5,6 +5,7 @@
 // planner: CUDA heavy kernel: no root checks; the lanes stride over the scan of sources and each runs every stage nested in its own bindings; lane bin counts are summed across the warp
 // planner: SG fallback degree-2 filter (SPEC v3 §5.3 H2), CPU only, when Params::sg_filter: skip a trigger when W.in has < 2 distinct window neighbours, and skip a binding S when S.out has < 2 distinct window neighbours (necessary for |I| >= 2)
 // planner: SG trigger marks (SPEC v3 §5.3 H11), CPU only, when Params::sg_marks is set: one pass per node over the triggers whose X is that node marks those whose X.in window is non-empty, and one over the triggers whose W is that node those whose W.in window has >= 2 distinct neighbours; the sg_filter driver skips an unmarked trigger, which emits nothing
+// planner: SG binding bits (SPEC v3 §5.3 H13), CPU only, when Params::sg_bits is set: the scan of X.in visits only the positions whose source has >= 2 distinct out-neighbours (GraphView::in_src_deg2); every other position's S fails the binding filter's degree test on S.out. Out-list scans visit every position: their bound nodes almost all pass that test (D-115)
 #pragma once
 #include <cstdint>
 #include <span>

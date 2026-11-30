@@ -2,7 +2,7 @@
 
 L1 (SPEC v3 §4.3) proves T3 (§4.1) for all sizes: each algorithmic shortcut the generated code takes
 over the literal rule of §3.2 gives the rule's answer. `verify/algorithms.sh` builds this project
-from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 63 proof
+from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 70 proof
 mutants in `mutants.py` (ctest `verify_algorithms`, label `verify`). Toolchain: Lean 4.36.0, core
 only.
 
@@ -55,6 +55,7 @@ theorem, and the last section names the executable check that verifies it on the
 | SG fallback degree-2 root and binding filter for clean sg and sg_ord (H2) | `clean_sg_{gather,scatter,ord}_trigger_sg_filter`, `clean_sg_{gather,scatter,ord}_cpu` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp), `include/blz/primitives.hpp` | `SgFilter.hasTwoDistinct_iff`, `SgFilter.pcsrDegree_ge2_of_two`, `SgFilter.ordInter_subset_unord`, `SgFilter.sg_filter_keeps_unordered`, `SgFilter.sg_filter_keeps_ordered`, `SgFilter.sg_filter_emits_unchanged`, `SgFilter.sg_trigger_filter_unchanged` |
 | CPU SG + sg_ord one-pass fusion (H10) | `fused_clean_sg_gather__clean_sg_ord_trigger{,_sg_filter}`, `fused_clean_sg_gather__clean_sg_ord_cpu` (tests/snapshots/fused_cpu.cpp), `plan_cpu_fusions` (src/codegen/cpu_emitter.cpp), `mining_units` (src/runtime/fusion.cpp) | `SgFuse.sameSupport_of_earliest_latest`, `SgFuse.fused_inter_counts_eq`, `SgFuse.fused_binding_loop_eq` |
 | SG trigger marks: one forward pass per node gives every trigger's sg_filter tests, and the driver skips a trigger whose mark is 0 (H11) | `clean_sg_{gather,scatter,ord}_sg_marks` and the `marks` skip in `clean_sg_{gather,scatter,ord}_cpu` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp) and `fused_clean_sg_gather__clean_sg_ord_cpu` (tests/snapshots/fused_cpu.cpp), `sg_mark_sweep` (include/blz/sg_marks.hpp), `SgMarkCache` (src/runtime/cpu_backend.cpp) | `SgMarks.marks_nonempty`, `SgMarks.marks_two_distinct`, `SgMarks.marks_two_distinct_eq`, `SgMarks.marks_store_zero`, `SgMarks.marks_skip_unchanged` |
+| SG binding bits: the binding scan of X.in visits only the positions whose source has pout.degree >= 2 (H13) | the `next_set_bit` loop in `clean_sg_{gather,ord}_trigger_sg_filter` (tests/snapshots/clean_sg_{gather,ord}_cpu.cpp) and `fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter` (tests/snapshots/fused_cpu.cpp), `next_set_bit` (include/blz/sg_marks.hpp), `GraphView::in_src_deg2` (src/graph/index.cpp) | `SgBits.loop_visits_set`, `SgBits.loop_terminates`, `SgBits.guarded_skips_unset`, `SgBits.body_skips_unset`, `SgBits.bits_rows_unchanged`, `SgBits.hashed_filter`, `SgBits.bits_rows_unchanged_hashed` |
 
 ## Theorems
 
@@ -298,6 +299,28 @@ CPU runs only.
 - **`SgMarks.marks_skip_unchanged`**: skipping a trigger whose mark is 0 leaves the emitted
   `min_size = 2` instances unchanged (its scan binds nothing, or by
   `SgFilter.sg_trigger_filter_unchanged` no candidate reaches size 2).
+
+### SgBits.lean: SG binding bits (H13)
+
+GraphIndex keeps one bit per in-list position, `GraphView::in_src_deg2`: bit j is set iff
+`pout.degree(in.nbr[j]) >= 2`, and the bits past `in.off[n]` are 0. For a pattern planned with
+`sg_bits` (`plan`, the scan of X.in in gather and sg_ord; never an out-list scan), the sg_filter
+driver's binding scan is `for (j = next_set_bit(bits, lo, hi); j < hi; j = next_set_bit(bits, j + 1,
+hi))`, with `bits` null when `Params::sg_bits` is off, which makes `next_set_bit` return j. Its body
+starts with distinct-first, `v_S == v_W` and H2's `pout.degree(v_S) < 2`, each a `continue`, before
+anything that emits.
+
+- **`SgBits.loop_visits_set`**: given `next_set_bit`'s contract (`NextSetBit`), every run of the loop
+  (`Run`, the loop's semantics as an inductive relation) from `next_set_bit(bits, j, hi)` visits the
+  positions of [j, hi) whose bit is set, in order. **`SgBits.loop_terminates`**: a run exists.
+- **`SgBits.guarded_skips_unset`** and **`SgBits.body_skips_unset`**: the guards, and the body with
+  the default distinct-first (a test of the position against lo through prev_same), emit nothing at
+  an unset position.
+- **`SgBits.bits_rows_unchanged`**: the loop emits the rows of `for (j = lo; j < hi; ++j) body(j)`.
+- **`SgBits.hashed_filter`** and **`SgBits.bits_rows_unchanged_hashed`**: the same with distinct-first
+  from a per-scan hash set (`blzc --disable distinct_first`, tests/snapshots_disable/distinct_first).
+  The bit is a function of the node, so the scan drops all of a node's positions or none, and the set
+  agrees on every node it visits.
 - Generator: `window_only` and `plan` (`sg_marks`, src/ir/plan.cpp), `CpuEmitter::sg_marks_fn` and
   the `marks_skip` of the sg_filter loops (src/codegen/cpu_emitter.cpp).
 - Generated functions: `clean_sg_{gather,scatter,ord}_sg_marks`, `clean_sg_{gather,scatter,ord}_cpu`,
@@ -331,6 +354,7 @@ CPU runs only.
 | `hsubS`, `hsubW`, `hasTwoDistinct`, `distinctCount` (SgFilter) | `TCsrView::range` is a subset of the node's full list (`list`, `range`), `PCsrView::degree` is the count of distinct neighbours in the full list, and `TCsrView::has_two_distinct` is true iff the range has >= 2 distinct neighbours | `blz index-contracts`, contracts `list`, `range` and `sg_deg2` (every subrange of every node's list in every canonical graph of SMOKE and bound A); L2 `cpu`, `cpu-alone` and `cpu-chunks` on `clean_all` (with `sg_filter` path hits) |
 | `SameSupport`, `htrig`, `hbind` (SgFuse) | `pair_latest != kNoTs` iff `pair_exists != kNoTs` (`sameSupport_of_earliest_latest` from `IsEarliest`/`IsLatest`), and both fused passes share identical trigger and binding guards (equal windows and `sg_filter`, structurally matched plans) | `blz index-contracts`, contracts `pair_exists` and `pair_latest`; `test_fusion.cpp` (`plan_cpu_fusions`, `cpu_units`); L2 `cpu`, `cpu-alone` and `cpu-chunks` (equal-window fused and different-window fallback, `cpu_fused` path hits); `L3 H10` and `L3 random` |
 | `hsorted`, `htsorted`, `hlower` (SgMarks) | a node's trigger and window lists are sorted by ts, and the driver's lower(t) is t − δ + 1, non-decreasing; `sg_mark_sweep` with its eid clipping gives each listed trigger in [first, last) the test's value and leaves the others at 1 | `blz index-contracts`, contracts `list` and `sg_marks` (every canonical graph of SMOKE and bound A, all four direction pairs, both tests, windows 1..t, three eid ranges); the generated `lower` lambdas (`blzc_snapshots`); L2 `cpu`, `cpu-alone` and `cpu-chunks` on `clean_all` (`sg_marks` path hits); `L3 random` (`sg_marks` hits and skips) |
+| `NextSetBit`, `hbits`, `hbitsH` (SgBits) | `next_set_bit(bits, j, hi)` for j ≤ hi is the first set position in [j, hi), or hi, and j for null bits; bit k of `in_src_deg2` is `pout.degree(in.nbr[k]) >= 2` from both index builders | `blz index-contracts`, contract `sg_bits`: every bit of every canonical graph of SMOKE and bound A (padding included) from the serial and parallel builders against a naive count of distinct out-neighbours, `next_set_bit` against a naive scan over every [j, hi] of every in-list, and on fixed and random 4-word patterns for every 0 ≤ j ≤ hi ≤ 256; the unit test "index: SG binding bits are the in-list sources' out-degree test, from both builders (H13)"; L2 `cpu`, `cpu-alone` and `cpu-chunks` on `clean_all` (`sg_bits` path hits); `L3 random` (`sg_bits` hits and skips) |
 
 ## Known gaps
 

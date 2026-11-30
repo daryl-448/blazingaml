@@ -106,6 +106,18 @@ GraphIndex::GraphIndex(std::span<const std::uint32_t> src, std::span<const std::
   view_.in = tv(in_);
   view_.pout = pv(pout_);
   view_.pin = pv(pin_);
+
+  // SG binding bits (SPEC v3 §5.3 H13): bit j iff in-list position j's source has pout.degree >= 2.
+  const std::uint64_t words = (in_.len + 63) / 64;
+  in_src_deg2_ = std::make_unique_for_overwrite<std::uint64_t[]>(words);
+#pragma omp parallel for schedule(static) if (use_par)
+  for (std::int64_t k = 0; k < std::int64_t(words); ++k) {
+    const std::uint64_t j0 = std::uint64_t(k) * 64, j1 = std::min(in_.len, j0 + 64);
+    std::uint64_t x = 0;
+    for (std::uint64_t j = j0; j < j1; ++j) x |= std::uint64_t(view_.pout.degree(view_.in.nbr[j]) >= 2) << (j - j0);
+    in_src_deg2_[std::size_t(k)] = x;
+  }
+  view_.in_src_deg2 = in_src_deg2_.get();
 }
 
 // Counting sort of the edges by `key` (src for out-lists, dst for in-lists). Edges are visited in
@@ -476,7 +488,7 @@ std::uint64_t GraphIndex::bytes() const {
   for (const PCsr* p : {&pout_, &pin_})
     b += (p->n + 1) * sizeof(std::uint32_t) + p->pairs * sizeof(std::uint32_t) + (p->pairs + 1) * sizeof(std::uint32_t) +
          p->len * (sizeof(std::uint32_t) + sizeof(std::int32_t));
-  return b;
+  return b + (in_.len + 63) / 64 * sizeof(std::uint64_t);
 }
 
 }  // namespace blz

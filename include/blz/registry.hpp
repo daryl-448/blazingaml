@@ -155,6 +155,7 @@ struct PatternInfo {
   bool cpu_sg_filter;        // the CPU driver filters SG by degree-2 when Params::sg_filter (SPEC v3 §5.3 H2)
   bool one_instance;         // at most one emit per trigger, at the root: may fill a count block (SPEC v3 R7)
   SgMarksFn cpu_sg_marks;    // the SG trigger marks for the sg_filter driver (SPEC v3 §5.3 H11), or null
+  bool cpu_sg_bits;          // the sg_filter driver's binding scan takes the SG binding bits (SPEC v3 §5.3 H13)
 };
 
 // Every pattern blzc compiled into this build, in the order of its spec arguments.

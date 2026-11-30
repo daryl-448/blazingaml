@@ -460,6 +460,14 @@ void plan(Pattern& p, const Opts& opts) {
             fixed.node + "." + dir_name(fixed.dir) +
             " window has >= 2 distinct neighbours; the sg_filter driver skips an unmarked trigger, which emits nothing");
       }
+      if (scan.dir == Dir::in && sg->var_dir == Dir::out) {
+        pl.sg_bits = true;
+        pl.notes.push_back(
+            "SG binding bits (SPEC v3 §5.3 H13), CPU only, when Params::sg_bits is set: the scan of " + scan.node +
+            ".in visits only the positions whose source has >= 2 distinct out-neighbours (GraphView::in_src_deg2); "
+            "every other position's " + sg->var_node + " fails the binding filter's degree test on " + sg->var_node +
+            ".out. Out-list scans visit every position: their bound nodes almost all pass that test (D-115)");
+      }
     }
   }
 

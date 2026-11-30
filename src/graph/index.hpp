@@ -20,7 +20,8 @@ enum class IndexBuild { auto_select, serial, parallel };
 inline constexpr std::uint64_t kParallelIndexEdges = 8192;
 
 // Owns the T-CSR and P-CSR arrays of both directions (SPEC §5.1, §5.2), built once from an edge
-// stream in stream order, and exposes them as a GraphView. The edge arrays themselves are not
+// stream in stream order, and the SG binding bits over the in-lists (SPEC v3 §5.3 H13), and exposes
+// them as a GraphView. The edge arrays themselves are not
 // copied: the view points into `src`, `dst` and `ts`, which must outlive the index. A list's
 // length is off[n] of its direction: m, less the self-loops under SelfLoops::drop.
 class GraphIndex {
@@ -32,7 +33,7 @@ class GraphIndex {
   GraphIndex& operator=(const GraphIndex&) = delete;
 
   const GraphView& view() const { return view_; }
-  std::uint64_t bytes() const;  // index arrays only
+  std::uint64_t bytes() const;  // index arrays and the SG binding bits only
   bool built_parallel() const { return built_parallel_; }
 
   // Byte-for-byte equality of every T-CSR and P-CSR array (both directions), and FNV-1a over those
@@ -60,6 +61,7 @@ class GraphIndex {
 
   TCsr out_, in_;
   PCsr pout_, pin_;
+  std::unique_ptr<std::uint64_t[]> in_src_deg2_;  // GraphView::in_src_deg2 (SPEC v3 §5.3 H13)
   GraphView view_;
   bool built_parallel_ = false;
 };

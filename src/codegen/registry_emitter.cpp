@@ -83,7 +83,8 @@ GeneratedFile emit_registry(const std::vector<ir::Pattern>& patterns, const std:
            (p.plan.sweep ? "true" : "false") + ", " +
            (p.plan.slab_scc ? "true" : "false") + ", " + (p.plan.sg_deg2 ? "true" : "false") + ", " +
            (p.one_instance ? "true" : "false") + ", " +
-           (p.plan.sg_marks ? "&gen::" + p.name + "_sg_marks" : std::string("nullptr")) + "},");
+           (p.plan.sg_marks ? "&gen::" + p.name + "_sg_marks" : std::string("nullptr")) + ", " +
+           (p.plan.sg_bits ? "true" : "false") + "},");
   }
   w.close("};");
   // blzc --disable applies to the whole library (SPEC v2 §7.2).

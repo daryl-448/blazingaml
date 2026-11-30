@@ -26,6 +26,7 @@ const char* contract_name(Contract c) {
     case Contract::sg_marks: return "sg_marks";
     case Contract::parallel_build: return "parallel_build";
     case Contract::row_scatter: return "row_scatter";
+    case Contract::sg_bits: return "sg_bits";
   }
   return "?";
 }
@@ -412,6 +413,60 @@ void check_row_scatter(const EdgeList& g, const GraphView& v, std::uint64_t id, 
   }
 }
 
+// sg_bits (SPEC v3 §5.3 H13): each builder's GraphView::in_src_deg2 against the source's distinct
+// out-neighbours counted from the edge list, the padding bits after the in-lists, and next_set_bit on
+// those bits against a naive scan for every [j, hi) inside each node's in-list (hi up to the list's
+// end), with null bits giving j.
+void check_sg_bits(const EdgeList& g, const GraphIndex& serial, const GraphIndex& par, std::uint64_t id,
+                   SelfLoops mode, IndexContracts& res) {
+  const std::uint32_t m = std::uint32_t(g.src.size());
+  const auto listed = [&](std::uint32_t e) { return mode == SelfLoops::keep || g.src[e] != g.dst[e]; };
+  std::vector<std::uint32_t> fanout(g.n, 0);  // distinct out-neighbours per node
+  for (std::uint32_t x = 0; x < g.n; ++x) {
+    std::vector<std::uint32_t> nbrs;
+    for (std::uint32_t e = 0; e < m; ++e)
+      if (listed(e) && g.src[e] == x && std::find(nbrs.begin(), nbrs.end(), g.dst[e]) == nbrs.end())
+        nbrs.push_back(g.dst[e]);
+    fanout[x] = std::uint32_t(nbrs.size());
+  }
+  const auto fail = [&](const std::string& what) {
+    ++res.violations[std::size_t(Contract::sg_bits)];
+    if (res.first.empty())
+      res.first = "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " +
+                  edges_text(g) + "), self-loops " + (mode == SelfLoops::drop ? "dropped" : "kept") +
+                  ": sg_bits: " + what;
+  };
+  const auto bit = [](const std::uint64_t* w, std::uint64_t j) { return (w[j >> 6] >> (j & 63)) & 1; };
+  for (const GraphIndex* index : {&serial, &par}) {
+    const GraphView& v = index->view();
+    const std::uint32_t len = v.in.off[g.n];
+    const char* who = index == &serial ? "serial" : "parallel";
+    for (std::uint64_t j = 0; j < (std::uint64_t(len) + 63) / 64 * 64; ++j) {
+      ++res.checks[std::size_t(Contract::sg_bits)];
+      const bool want = j < len && fanout[v.in.nbr[j]] >= 2;
+      if (bool(bit(v.in_src_deg2, j)) != want)
+        fail(std::string(who) + " builder: in_src_deg2 bit " + std::to_string(j) + " is " +
+             std::to_string(bit(v.in_src_deg2, j)) + ", want " + std::to_string(want) +
+             (j < len ? " (source " + std::to_string(v.in.nbr[j]) + ", " + std::to_string(fanout[v.in.nbr[j]]) +
+                            " distinct out-neighbours)"
+                      : " (past the in-lists)"));
+    }
+    for (std::uint32_t x = 0; x < g.n; ++x)
+      for (std::uint32_t j = v.in.off[x]; j <= v.in.off[x + 1]; ++j)
+        for (std::uint32_t hi = j; hi <= v.in.off[x + 1]; ++hi) {
+          std::uint32_t want = j;
+          while (want < hi && !bit(v.in_src_deg2, want)) ++want;
+          res.checks[std::size_t(Contract::sg_bits)] += 2;
+          if (const std::uint32_t got = next_set_bit(v.in_src_deg2, j, hi); got != want)
+            fail(std::string(who) + " builder: next_set_bit(in_src_deg2, " + std::to_string(j) + ", " +
+                 std::to_string(hi) + ") = " + std::to_string(got) + ", want " + std::to_string(want));
+          if (const std::uint32_t got = next_set_bit(nullptr, j, hi); got != j)
+            fail("next_set_bit(nullptr, " + std::to_string(j) + ", " + std::to_string(hi) + ") = " +
+                 std::to_string(got) + ", want " + std::to_string(j));
+        }
+  }
+}
+
 std::string Direction::where() const {
   return "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " + edges_text(g) +
          "), self-loops " + (mode == SelfLoops::drop ? "dropped" : "kept") + ", " + (out ? "out" : "in") + "-lists";
@@ -443,11 +498,53 @@ void check_index_contracts(const EdgeList& g, std::uint64_t id, SelfLoops mode, 
   }
   check_sg_marks(g, v, id, mode, windows, res);
   check_row_scatter(g, v, id, mode, res);
+  check_sg_bits(g, index, par, id, mode, res);
   if (!had && !res.first.empty()) res.first_graph = id;
+}
+
+// sg_bits' word-crossing half (SPEC v3 §5.3 H13), once per run: an exhaustive bound's in-lists fit in
+// one word, so next_set_bit also runs on 4-word patterns (none, all, each single bit next to a word
+// boundary, and pseudo-random fills of three densities) for every 0 <= j <= hi <= 256.
+static void check_next_set_bit(IndexContracts& res) {
+  constexpr std::uint32_t kBits = 256;
+  std::vector<std::array<std::uint64_t, kBits / 64>> patterns = {{0, 0, 0, 0}, {~0ull, ~0ull, ~0ull, ~0ull}};
+  for (const std::uint32_t b : {0u, 1u, 62u, 63u, 64u, 65u, 127u, 128u, 191u, 192u, 254u, 255u}) {
+    std::array<std::uint64_t, kBits / 64> w{};
+    w[b >> 6] = 1ull << (b & 63);
+    patterns.push_back(w);
+  }
+  std::uint64_t s = 0x9E3779B97F4A7C15ull;
+  for (const int keep : {1, 8, 32})  // a bit is set with probability keep / 64
+    for (int rep = 0; rep < 4; ++rep) {
+      std::array<std::uint64_t, kBits / 64> w{};
+      for (std::uint32_t j = 0; j < kBits; ++j) {
+        s = s * 6364136223846793005ull + 1442695040888963407ull;
+        if (int(s >> 58) < keep) w[j >> 6] |= 1ull << (j & 63);
+      }
+      patterns.push_back(w);
+    }
+  for (std::size_t p = 0; p < patterns.size(); ++p) {
+    const std::uint64_t* w = patterns[p].data();
+    for (std::uint32_t j = 0; j <= kBits; ++j)
+      for (std::uint32_t hi = j; hi <= kBits; ++hi) {
+        std::uint32_t want = j;
+        while (want < hi && !((w[want >> 6] >> (want & 63)) & 1)) ++want;
+        ++res.checks[std::size_t(Contract::sg_bits)];
+        if (const std::uint32_t got = next_set_bit(w, j, hi); got != want) {
+          ++res.violations[std::size_t(Contract::sg_bits)];
+          if (res.first.empty())
+            res.first = "sg_bits: next_set_bit on pattern " + std::to_string(p) + " (words " + std::to_string(w[0]) +
+                        ", " + std::to_string(w[1]) + ", " + std::to_string(w[2]) + ", " + std::to_string(w[3]) +
+                        "), [" + std::to_string(j) + ", " + std::to_string(hi) + ") = " + std::to_string(got) +
+                        ", want " + std::to_string(want);
+        }
+      }
+  }
 }
 
 IndexContracts check_index_contracts(const ExhaustiveGraphs& gs) {
   IndexContracts res;
+  check_next_set_bit(res);
   std::exception_ptr error;
 #pragma omp parallel
   {

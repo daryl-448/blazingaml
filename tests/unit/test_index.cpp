@@ -1,11 +1,13 @@
 // T-CSR / P-CSR construction and every §5.3 primitive against naive scans (SPEC §13.1), on fuzz
 // graphs: random multigraphs with ties, parallel edges and self-loops.
+#include <algorithm>
 #include <catch2/catch_test_macros.hpp>
 #include <limits>
 #include <map>
 #include <set>
 #include <vector>
 
+#include "blz/sg_marks.hpp"
 #include "graph/fuzz_gen.hpp"
 #include "graph/index.hpp"
 
@@ -254,4 +256,53 @@ TEST_CASE("index: parallel builder is byte-identical to serial on fuzz graphs, s
       REQUIRE(s.bytes() == p.bytes());
     }
   }
+}
+
+// SG binding bits (SPEC v3 §5.3 H13): bit j of in_src_deg2 is set iff in.nbr[j] has >= 2 distinct
+// out-neighbours, counted naively from the stream; the padding past in.off[n] is 0; both builders
+// agree; and next_set_bit over the bits gives the naive first set position of every [j, hi).
+TEST_CASE("index: SG binding bits are the in-list sources' out-degree test, from both builders (H13)") {
+  const auto check = [](const std::vector<std::uint32_t>& src, const std::vector<std::uint32_t>& dst,
+                        const std::vector<std::int32_t>& ts, std::uint64_t n, SelfLoops sl) {
+    std::vector<std::set<std::uint32_t>> outs(n);
+    for (std::size_t e = 0; e < src.size(); ++e)
+      if (!(sl == SelfLoops::drop && src[e] == dst[e])) outs[src[e]].insert(dst[e]);
+    for (IndexBuild b : {IndexBuild::serial, IndexBuild::parallel}) {
+      const GraphIndex idx(src, dst, ts, n, sl, b);
+      const GraphView& g = idx.view();
+      const std::uint32_t len = g.in.off[n];
+      REQUIRE(g.in_src_deg2 != nullptr);
+      for (std::uint32_t j = 0; j < (len + 63) / 64 * 64; ++j) {
+        const bool bit = (g.in_src_deg2[j / 64] >> (j % 64)) & 1;
+        INFO("j " << j << " len " << len << " parallel " << (b == IndexBuild::parallel));
+        REQUIRE(bit == (j < len && outs[g.in.nbr[j]].size() >= 2));
+      }
+      for (std::uint32_t x = 0; x < n; ++x) {
+        const std::uint32_t a = g.in.off[x], z = g.in.off[x + 1];
+        std::vector<std::uint32_t> next(z - a + 1, z);  // next[j - a]: the first set position >= j in x's list, or z
+        for (std::uint32_t j = z; j-- > a;) next[j - a] = outs[g.in.nbr[j]].size() >= 2 ? j : next[j + 1 - a];
+        for (std::uint32_t hi = a; hi <= z; ++hi)
+          for (std::uint32_t j = a; j <= hi; ++j) {
+            REQUIRE(next_set_bit(g.in_src_deg2, j, hi) == std::min(next[j - a], hi));
+            REQUIRE(next_set_bit(nullptr, j, hi) == j);
+          }
+      }
+    }
+  };
+  for (std::uint64_t seed = 0; seed < 200; ++seed)
+    for (FuzzSetting st : {FuzzSetting::dense, FuzzSetting::sparse}) {
+      const FuzzGraph fg = fuzz_graph(seed, st);
+      for (SelfLoops sl : {SelfLoops::keep, SelfLoops::drop}) check(fg.src, fg.dst, fg.ts, fg.n, sl);
+    }
+  // A hub's in-list spans many words; most other sources have one out-edge, so the bits are mixed.
+  const std::uint32_t n = 5000, hub = 4097;
+  std::vector<std::uint32_t> src, dst;
+  std::vector<std::int32_t> ts;
+  Lcg r{7};
+  for (std::uint32_t i = 0; i < 3000; ++i) {
+    src.push_back(i % 7 == 0 ? r.below(40) : r.below(n));
+    dst.push_back(i % 2 == 0 ? hub : r.below(n));
+    ts.push_back(std::int32_t(i / 3));
+  }
+  for (SelfLoops sl : {SelfLoops::keep, SelfLoops::drop}) check(src, dst, ts, n, sl);
 }

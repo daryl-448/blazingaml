@@ -357,6 +357,7 @@ struct Hits {
   std::uint64_t row_checks = 0, limited = 0, sweep = 0, fused = 0, light = 0, heavy = 0;
   std::uint64_t slab_scc = 0, slab_trig_filt = 0, slab_bind_filt = 0;
   std::uint64_t sg_filter = 0, sg_trig_filt = 0, sg_bind_filt = 0, sg_marks = 0, sg_marks_skipped = 0;
+  std::uint64_t sg_bits = 0, sg_bits_skipped = 0;
   std::uint64_t cpu_fused = 0, cpu_fused_triggers = 0, cpu_fused_bindings = 0;
   std::uint64_t sweep_direct = 0, sweep_tie_skip = 0, sweep_range_rank = 0;
   std::uint64_t vstats_sides = 0;
@@ -374,6 +375,7 @@ struct Hits {
     sg_filter += d.sg_filter_rows, sg_trig_filt += d.sg_filter_triggers_filtered,
         sg_bind_filt += d.sg_filter_bindings_filtered;
     sg_marks += d.sg_marks_rows, sg_marks_skipped += d.sg_marks_skipped;
+    sg_bits += d.sg_bits_rows, sg_bits_skipped += d.sg_bits_skipped;
     cpu_fused += d.cpu_fused_rows, cpu_fused_triggers += d.cpu_fused_triggers,
         cpu_fused_bindings += d.cpu_fused_bindings;
     light += d.light_triggers, heavy += d.heavy_triggers;
@@ -392,12 +394,14 @@ struct Hits {
     std::printf(
         "  hits: %llu rows, %llu limited, slab_scc %llu (filtered %llu triggers, %llu bindings), "
         "sg_filter %llu (filtered %llu triggers, %llu bindings), sg_marks %llu (skipped %llu triggers), "
+        "sg_bits %llu (skipped %llu positions), "
         "cpu_fused %llu (%llu triggers, %llu bindings), "
         "sweep %llu (direct %llu, tie-skip %llu, range-rank %llu), fused %llu, packed %llu/%llu/%llu, "
         "light %llu, heavy %llu, vstats sides %llu\n",
         (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
         (unsigned long long)sg_filter, (unsigned long long)sg_trig_filt, (unsigned long long)sg_bind_filt,
         (unsigned long long)sg_marks, (unsigned long long)sg_marks_skipped,
+        (unsigned long long)sg_bits, (unsigned long long)sg_bits_skipped,
         (unsigned long long)cpu_fused, (unsigned long long)cpu_fused_triggers, (unsigned long long)cpu_fused_bindings,
         (unsigned long long)sweep, (unsigned long long)sweep_direct, (unsigned long long)sweep_tie_skip,
         (unsigned long long)sweep_range_rank, (unsigned long long)fused, (unsigned long long)packed[0],
@@ -1004,6 +1008,8 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   CHECK(hits.sg_bind_filt > 0);
   CHECK(hits.sg_marks > 0);
   CHECK(hits.sg_marks_skipped > 0);
+  CHECK(hits.sg_bits > 0);
+  CHECK(hits.sg_bits_skipped > 0);
   CHECK(hits.cpu_fused > 0);
   CHECK(hits.cpu_fused_triggers > 0);
   CHECK(hits.cpu_fused_bindings > 0);

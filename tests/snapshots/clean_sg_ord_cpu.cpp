@@ -8,7 +8,7 @@ namespace blz::gen {
 
 // clean_sg_ord_trigger with SG fallback degree-2 filtering (SPEC v3 §5.3 H2): the same rows, CPU only.
 template <class Sink>
-inline void clean_sg_ord_trigger_sg_filter(const GraphView& g, const Params& p, std::uint32_t e, Sink& out, std::uint64_t& trig_filt, std::uint64_t& bind_filt) {
+inline void clean_sg_ord_trigger_sg_filter(const GraphView& g, const Params& p, std::uint32_t e, Sink& out, std::uint64_t& trig_filt, std::uint64_t& bind_filt, std::uint64_t& bits_skip) {
   const std::uint32_t v_X = g.src[e];
   const std::uint32_t v_W = g.dst[e];
   const std::int64_t t = g.ts[e];
@@ -33,7 +33,11 @@ inline void clean_sg_ord_trigger_sg_filter(const GraphView& g, const Params& p, 
     ++trig_filt;
     return;
   }
-  for (std::uint32_t j_e1 = r_e1.lo; j_e1 < r_e1.hi; ++j_e1) {
+  // SG binding bits (SPEC v3 §5.3 H13): visit only the positions whose S has >= 2 distinct out-neighbours; at the others the degree test below fails
+  const std::uint64_t* const bits_e1 = p.sg_bits ? g.in_src_deg2 : nullptr;
+  std::uint32_t nb_e1 = 0;  // positions visited
+  for (std::uint32_t j_e1 = next_set_bit(bits_e1, r_e1.lo, r_e1.hi); j_e1 < r_e1.hi; j_e1 = next_set_bit(bits_e1, j_e1 + 1, r_e1.hi)) {
+    ++nb_e1;
     if (!g.in.distinct_first(j_e1, r_e1.lo)) continue;
     const std::uint32_t v_S = g.in.nbr[j_e1];
     if (v_S == v_W) continue;
@@ -74,6 +78,7 @@ inline void clean_sg_ord_trigger_sg_filter(const GraphView& g, const Params& p, 
     const bool ok_intermediates = len_I != 0;
     if (ok_intermediates) out.emit(len_I, 2);
   }
+  bits_skip += r_e1.size() - nb_e1;
 }
 
 // SG trigger marks (SPEC v3 §5.3 H11): marks[e - first] for every eid e in [first, last) is 0 when
@@ -90,9 +95,9 @@ void clean_sg_ord_cpu(const GraphView& g, const Params& p, std::span<const std::
   const std::int64_t count = std::int64_t(triggers.size());
   std::uint64_t saturated = 0;
   if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)
-    std::uint64_t trig_filt = 0, bind_filt = 0, marks_skip = 0;
+    std::uint64_t trig_filt = 0, bind_filt = 0, marks_skip = 0, bits_skip = 0;
     const std::uint8_t* const marks = p.sg_marks;  // SG trigger marks (SPEC v3 §5.3 H11), or null
-    #pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated, trig_filt, bind_filt, marks_skip)
+    #pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated, trig_filt, bind_filt, marks_skip, bits_skip)
     for (std::int64_t i = 0; i < count; ++i) {
       const std::uint32_t e = triggers[std::size_t(i)];
       if (marks && !marks[e - p.sg_marks_first]) {  // it would emit nothing
@@ -100,13 +105,14 @@ void clean_sg_ord_cpu(const GraphView& g, const Params& p, std::span<const std::
         continue;
       }
       RowSink sink = out.sink(e);
-      clean_sg_ord_trigger_sg_filter(g, p, e, sink, trig_filt, bind_filt);
+      clean_sg_ord_trigger_sg_filter(g, p, e, sink, trig_filt, bind_filt, bits_skip);
       saturated += sink.saturated;
     }
     if (p.sg_stats) {
       p.sg_stats->triggers_filtered += trig_filt;
       p.sg_stats->bindings_filtered += bind_filt;
       p.sg_stats->marks_skipped += marks_skip;
+      p.sg_stats->bits_skipped += bits_skip;
     }
     out.saturated += saturated;
     return;

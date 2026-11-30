@@ -192,6 +192,10 @@ struct GraphView {
   const std::int32_t* ts = nullptr;
   TCsrView out, in;
   PCsrView pout, pin;
+  // SG binding bits (SPEC v3 §5.3 H13), host only, or null (a device view): bit j % 64 of word
+  // j / 64 is set iff in-list position j's source in.nbr[j] has pout.degree >= 2; the bits past
+  // in.off[n] are 0.
+  const std::uint64_t* in_src_deg2 = nullptr;
 };
 
 struct SlabSccCache;
@@ -202,6 +206,7 @@ struct SgFilterStats {
   std::uint64_t triggers_filtered = 0;
   std::uint64_t bindings_filtered = 0;
   std::uint64_t marks_skipped = 0;  // triggers skipped by their SG trigger mark (SPEC v3 §5.3 H11)
+  std::uint64_t bits_skipped = 0;   // binding-scan positions skipped by the SG binding bits (H13)
 };
 
 // Path-hit counters for the CPU count-block sweep fast paths (SPEC v3 §5.3 H3, §4.4 item 6).
@@ -237,6 +242,9 @@ struct Params {
   // e if sg_marks[e - sg_marks_first] is 0 (host only; <pattern>_sg_marks builds them).
   const std::uint8_t* sg_marks = nullptr;
   std::uint32_t sg_marks_first = 0;
+  // SG binding bits (SPEC v3 §5.3 H13), under sg_filter: the binding scan of a pattern planned with
+  // sg_bits visits only the X.in positions set in g.in_src_deg2 (host only); false visits them all.
+  bool sg_bits = true;
 };
 
 // count_distinct / count_edges (SPEC §5.3): the number of distinct neighbours, or of edges, in

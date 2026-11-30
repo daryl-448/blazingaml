@@ -63,3 +63,11 @@ any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` 
 #print axioms Blz.SgMarks.marks_two_distinct_eq
 #print axioms Blz.SgMarks.marks_store_zero
 #print axioms Blz.SgMarks.marks_skip_unchanged
+-- SgBits: SG binding bits for clean sg and sg_ord (H13)
+#print axioms Blz.SgBits.loop_visits_set
+#print axioms Blz.SgBits.loop_terminates
+#print axioms Blz.SgBits.guarded_skips_unset
+#print axioms Blz.SgBits.body_skips_unset
+#print axioms Blz.SgBits.bits_rows_unchanged
+#print axioms Blz.SgBits.hashed_filter
+#print axioms Blz.SgBits.bits_rows_unchanged_hashed

@@ -26,6 +26,7 @@
 // out.over(p.work_limit); past the limit the trigger returns and its sink is marked aborted. The
 // OpenMP driver then records the smallest aborted eid in out.aborted, skipping the triggers with a
 // larger eid than an abort already seen, and the runtime raises the error.
+#include <algorithm>
 #include <map>
 #include <set>
 
@@ -124,7 +125,7 @@ class CpuEmitter {
       w.line("#include <optional>");
       w.line("#include \"blz/slab_scc.hpp\"");
     }
-    if (p_.plan.sg_marks) {
+    if (p_.plan.sg_marks || p_.plan.sg_bits) {
       w.line();
       w.line("#include <algorithm>");
       w.line("#include \"blz/sg_marks.hpp\"");
@@ -219,23 +220,25 @@ class CpuEmitter {
         w.close();
       }
       if (p_.plan.sg_deg2) {
-        const bool marks = p_.plan.sg_marks;
+        const bool marks = p_.plan.sg_marks, bits = p_.plan.sg_bits;
         w.open("if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)");
-        w.line(std::string("std::uint64_t trig_filt = 0, bind_filt = 0") + (marks ? ", marks_skip = 0" : "") + ";");
+        w.line(std::string("std::uint64_t trig_filt = 0, bind_filt = 0") + (marks ? ", marks_skip = 0" : "") +
+               (bits ? ", bits_skip = 0" : "") + ";");
         if (marks) marks_ptr(w);
         w.line(std::string("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated, trig_filt, bind_filt") +
-               (marks ? ", marks_skip" : "") + ")");
+               (marks ? ", marks_skip" : "") + (bits ? ", bits_skip" : "") + ")");
         w.open("for (std::int64_t i = 0; i < count; ++i) {");
         w.line("const std::uint32_t e = triggers[std::size_t(i)];");
         if (marks) marks_skip(w);
         w.line("RowSink sink = out.sink(e);");
-        w.line(fn("trigger_sg_filter") + "(g, p, e, sink, trig_filt, bind_filt);");
+        w.line(fn("trigger_sg_filter") + "(g, p, e, sink, trig_filt, bind_filt" + (bits ? ", bits_skip" : "") + ");");
         w.line("saturated += sink.saturated;");
         w.close();
         w.open("if (p.sg_stats) {");
         w.line("p.sg_stats->triggers_filtered += trig_filt;");
         w.line("p.sg_stats->bindings_filtered += bind_filt;");
         if (marks) w.line("p.sg_stats->marks_skipped += marks_skip;");
+        if (bits) w.line("p.sg_stats->bits_skipped += bits_skip;");
         w.close();
         w.line("out.saturated += saturated;");
         w.line("return;");
@@ -383,18 +386,20 @@ class CpuEmitter {
            "BlockOut& out0, BlockOut& out1, int chunk) {");
     w.line("const std::int64_t count = std::int64_t(triggers.size());");
     w.line("std::uint64_t sat0 = 0, sat1 = 0, fused_binds = 0;");
-    const bool marks = p_.plan.sg_marks;
+    const bool marks = p_.plan.sg_marks, bits = p_.plan.sg_bits;
     w.open("if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)");
-    w.line(std::string("std::uint64_t trig_filt = 0, bind_filt = 0") + (marks ? ", marks_skip = 0" : "") + ";");
+    w.line(std::string("std::uint64_t trig_filt = 0, bind_filt = 0") + (marks ? ", marks_skip = 0" : "") +
+           (bits ? ", bits_skip = 0" : "") + ";");
     if (marks) marks_ptr(w);
     w.line(std::string("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : sat0, sat1, trig_filt, bind_filt, fused_binds") +
-           (marks ? ", marks_skip" : "") + ")");
+           (marks ? ", marks_skip" : "") + (bits ? ", bits_skip" : "") + ")");
     w.open("for (std::int64_t i = 0; i < count; ++i) {");
     w.line("const std::uint32_t e = triggers[std::size_t(i)];");
     if (marks) marks_skip(w);
     w.line("RowSink sink0 = out0.sink(e);");
     w.line("RowSink sink1 = out1.sink(e);");
-    w.line("fused_" + fused_id + "_trigger_sg_filter(g, p, e, sink0, sink1, trig_filt, bind_filt, fused_binds);");
+    w.line("fused_" + fused_id + "_trigger_sg_filter(g, p, e, sink0, sink1, trig_filt, bind_filt, fused_binds" +
+           (bits ? ", bits_skip" : "") + ");");
     w.line("sat0 += sink0.saturated;");
     w.line("sat1 += sink1.saturated;");
     w.close();
@@ -402,6 +407,7 @@ class CpuEmitter {
     w.line("p.sg_stats->triggers_filtered += trig_filt;");
     w.line("p.sg_stats->bindings_filtered += bind_filt;");
     if (marks) w.line("p.sg_stats->marks_skipped += marks_skip;");
+    if (bits) w.line("p.sg_stats->bits_skipped += bits_skip;");
     w.close();
     w.open("if (p.cpu_fuse_stats) {");
     w.line("p.cpu_fuse_stats->triggers += std::uint64_t(count);");
@@ -995,8 +1001,19 @@ class CpuEmitter {
       }
       if (distinct && !opts().distinct_first) scan_set(w, set);
       if (split) w.line("// heavy kernel: the lanes split this scan (stride 32); each lane owns its bindings");
-      w.open("for (std::uint32_t " + j + " = " + r + ".lo" + (split ? " + lane" : "") + "; " + j + " < " + r +
-             ".hi; " + (split ? j + " += cuda::kWarpSize" : "++" + j) + ") {");
+      if (bits_scan(s)) {
+        const std::string bits = id("bits_", o.edge), nb = id("nb_", o.edge);
+        w.line("// SG binding bits (SPEC v3 §5.3 H13): visit only the positions whose " + s.bind_var +
+               " has >= 2 distinct out-neighbours; at the others the degree test below fails");
+        w.line("const std::uint64_t* const " + bits + " = p.sg_bits ? g.in_src_deg2 : nullptr;");
+        w.line("std::uint32_t " + nb + " = 0;  // positions visited");
+        w.open("for (std::uint32_t " + j + " = next_set_bit(" + bits + ", " + r + ".lo, " + r + ".hi); " + j + " < " +
+               r + ".hi; " + j + " = next_set_bit(" + bits + ", " + j + " + 1, " + r + ".hi)) {");
+        w.line("++" + nb + ";");
+      } else {
+        w.open("for (std::uint32_t " + j + " = " + r + ".lo" + (split ? " + lane" : "") + "; " + j + " < " + r +
+               ".hi; " + (split ? j + " += cuda::kWarpSize" : "++" + j) + ") {");
+      }
       scan_tests(w, L, j, r + ".lo", id("lo_", o.edge), distinct, set);
       if (used(s.bind_var))
         w.line("const std::uint32_t " + node(s.bind_var) + " = " + L + ".nbr[" + j + "];");
@@ -1047,6 +1064,15 @@ class CpuEmitter {
     }
     if (i + 1 < p_.levels.size()) level(w, i + 1);
     if (lv.binding) w.close();
+    if (lv.binding && bits_scan(*lv.binding)) {
+      const Operand& o = lv.binding->operands[0];
+      w.line("bits_skip += " + id("r_", o.edge) + ".size() - " + id("nb_", o.edge) + ";");
+    }
+  }
+
+  // The sg_filter driver's binding scan of an sg_bits plan (SPEC v3 §5.3 H13).
+  bool bits_scan(const Stage& s) const {
+    return sg_filter_ && p_.plan.sg_bits && s.op == Op::for_all && &s == &*p_.levels[1].binding;
   }
 
   void trigger_fn(Writer& w) {
@@ -1069,7 +1095,8 @@ class CpuEmitter {
       w.line("template <class Sink>");
       w.open("inline void fused_" + fused_id_ +
              "_trigger_sg_filter(const GraphView& g, const Params& p, std::uint32_t e, Sink& out0, Sink& out1, "
-             "std::uint64_t& trig_filt, std::uint64_t& bind_filt, std::uint64_t& fused_binds) {");
+             "std::uint64_t& trig_filt, std::uint64_t& bind_filt, std::uint64_t& fused_binds" +
+             std::string(p_.plan.sg_bits ? ", std::uint64_t& bits_skip" : "") + ") {");
     } else if (fused_pair_) {
       w.line("// CPU fused " + fused_u_name_ + " + " + p_.name +
              " (SPEC v3 §5.3 H10): emits into out0 (" + fused_u_block_ + ") and out1 (" + p_.block + ").");
@@ -1081,7 +1108,8 @@ class CpuEmitter {
       w.line("// " + fn("trigger") + " with SG fallback degree-2 filtering (SPEC v3 §5.3 H2): the same rows, CPU only.");
       w.line("template <class Sink>");
       w.open("inline void " + fn("trigger_sg_filter") + "(const GraphView& g, const Params& p, std::uint32_t e, " +
-             sink + ", std::uint64_t& trig_filt, std::uint64_t& bind_filt) {");
+             sink + ", std::uint64_t& trig_filt, std::uint64_t& bind_filt" +
+             (p_.plan.sg_bits ? ", std::uint64_t& bits_skip" : "") + ") {");
     } else {
       w.line("// One trigger's instances (SPEC §4.1): every emit adds to row e of block " + p_.block + ".");
       w.line("template <class Sink>");
@@ -1281,6 +1309,8 @@ GeneratedFile emit_fused_cpu(const std::vector<Fusion>& fusions, const std::vect
   w.line();
   w.line("#include \"blz/primitives.hpp\"");
   w.line("#include \"blz/registry.hpp\"");
+  if (std::any_of(cpu_fs.begin(), cpu_fs.end(), [&](const Fusion* f) { return patterns[f->members[1]].plan.sg_bits; }))
+    w.line("#include \"blz/sg_marks.hpp\"");
   w.line();
   w.line("namespace blz::gen {");
   for (const Fusion* f : cpu_fs) {

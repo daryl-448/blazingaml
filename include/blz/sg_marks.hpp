@@ -13,11 +13,29 @@
 // The window holds two distinct neighbours iff d >= lo, for d the last position below hi - 1 whose
 // neighbour differs from position hi - 1's (or -1): d moves to hi - 1 when the entering neighbour
 // differs from the last one, and stays put when it repeats it.
+//
+// SG binding bits (SPEC v3 §5.3 H13). The sg_filter driver's binding scan of X.in rejects a source S
+// with pout.degree(S) < 2 before any window test. GraphIndex keeps that test per in-list position
+// (GraphView::in_src_deg2), and the scan of a pattern planned with sg_bits visits only the set
+// positions, with next_set_bit, so it never loads the entries it would reject.
+#include <bit>
 #include <cstdint>
 
 #include "blz/primitives.hpp"
 
 namespace blz {
+
+// The first position in [j, hi) whose bit is set in `bits`, or hi; j itself when `bits` is null, so
+// a scan without bits visits every position.
+inline std::uint32_t next_set_bit(const std::uint64_t* bits, std::uint32_t j, std::uint32_t hi) {
+  if (!bits) return j;
+  for (std::uint64_t k = j; k < hi; k = (k | 63) + 1)  // 64-bit, so the word step never wraps
+    if (const std::uint64_t x = bits[k >> 6] >> (k & 63)) {
+      const std::uint64_t s = k + std::uint64_t(std::countr_zero(x));
+      return s < hi ? std::uint32_t(s) : hi;
+    }
+  return hi;
+}
 
 inline constexpr int kSgMarkChunk = 64;
 

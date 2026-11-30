@@ -33,6 +33,7 @@ struct MineOptions {
   bool fuse = false, pack = false;                         // cuda (SPEC v2 §8 S7)
   bool cpu_fuse = true;                                    // cpu: SG+sg_ord one-pass fusion (SPEC v3 §5.3 H10)
   bool sg_marks = true;                                    // cpu: SG trigger marks (SPEC v3 §5.3 H11)
+  bool sg_bits = true;                                     // cpu: SG binding bits (SPEC v3 §5.3 H13)
   std::uint64_t sweep_batch_rows = kSweepBatchRows;        // cpu: batched sweep rows from this many (H12)
   std::uint64_t work_limit = kDefaultWorkLimit;            // every block's (R11)
   Quirks quirks;                                           // oracle (E16)

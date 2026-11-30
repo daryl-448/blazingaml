@@ -4,6 +4,7 @@
 
 #include "blz/primitives.hpp"
 #include "blz/registry.hpp"
+#include "blz/sg_marks.hpp"
 
 namespace blz::gen {
 
@@ -64,7 +65,7 @@ inline void fused_clean_sg_gather__clean_sg_ord_trigger(const GraphView& g, cons
 
 // CPU fused clean_sg_gather + clean_sg_ord with SG fallback degree-2 filtering (SPEC v3 §5.3 H10, H2): emits into out0 (sg) and out1 (sg_ord).
 template <class Sink>
-inline void fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter(const GraphView& g, const Params& p, std::uint32_t e, Sink& out0, Sink& out1, std::uint64_t& trig_filt, std::uint64_t& bind_filt, std::uint64_t& fused_binds) {
+inline void fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter(const GraphView& g, const Params& p, std::uint32_t e, Sink& out0, Sink& out1, std::uint64_t& trig_filt, std::uint64_t& bind_filt, std::uint64_t& fused_binds, std::uint64_t& bits_skip) {
   const std::uint32_t v_X = g.src[e];
   const std::uint32_t v_W = g.dst[e];
   const std::int64_t t = g.ts[e];
@@ -89,7 +90,11 @@ inline void fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter(const GraphVie
     ++trig_filt;
     return;
   }
-  for (std::uint32_t j_e1 = r_e1.lo; j_e1 < r_e1.hi; ++j_e1) {
+  // SG binding bits (SPEC v3 §5.3 H13): visit only the positions whose S has >= 2 distinct out-neighbours; at the others the degree test below fails
+  const std::uint64_t* const bits_e1 = p.sg_bits ? g.in_src_deg2 : nullptr;
+  std::uint32_t nb_e1 = 0;  // positions visited
+  for (std::uint32_t j_e1 = next_set_bit(bits_e1, r_e1.lo, r_e1.hi); j_e1 < r_e1.hi; j_e1 = next_set_bit(bits_e1, j_e1 + 1, r_e1.hi)) {
+    ++nb_e1;
     if (!g.in.distinct_first(j_e1, r_e1.lo)) continue;
     const std::uint32_t v_S = g.in.nbr[j_e1];
     if (v_S == v_W) continue;
@@ -133,6 +138,7 @@ inline void fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter(const GraphVie
     if (len_I_u != 0) out0.emit(len_I_u, 2);
     if (len_I_o != 0) out1.emit(len_I_o, 2);
   }
+  bits_skip += r_e1.size() - nb_e1;
 }
 
 // Each trigger writes only its own rows in out0 (sg) and out1 (sg_ord), so the loop needs no atomics.
@@ -140,9 +146,9 @@ void fused_clean_sg_gather__clean_sg_ord_cpu(const GraphView& g, const Params& p
   const std::int64_t count = std::int64_t(triggers.size());
   std::uint64_t sat0 = 0, sat1 = 0, fused_binds = 0;
   if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)
-    std::uint64_t trig_filt = 0, bind_filt = 0, marks_skip = 0;
+    std::uint64_t trig_filt = 0, bind_filt = 0, marks_skip = 0, bits_skip = 0;
     const std::uint8_t* const marks = p.sg_marks;  // SG trigger marks (SPEC v3 §5.3 H11), or null
-    #pragma omp parallel for schedule(dynamic, chunk) reduction(+ : sat0, sat1, trig_filt, bind_filt, fused_binds, marks_skip)
+    #pragma omp parallel for schedule(dynamic, chunk) reduction(+ : sat0, sat1, trig_filt, bind_filt, fused_binds, marks_skip, bits_skip)
     for (std::int64_t i = 0; i < count; ++i) {
       const std::uint32_t e = triggers[std::size_t(i)];
       if (marks && !marks[e - p.sg_marks_first]) {  // it would emit nothing
@@ -151,7 +157,7 @@ void fused_clean_sg_gather__clean_sg_ord_cpu(const GraphView& g, const Params& p
       }
       RowSink sink0 = out0.sink(e);
       RowSink sink1 = out1.sink(e);
-      fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter(g, p, e, sink0, sink1, trig_filt, bind_filt, fused_binds);
+      fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter(g, p, e, sink0, sink1, trig_filt, bind_filt, fused_binds, bits_skip);
       sat0 += sink0.saturated;
       sat1 += sink1.saturated;
     }
@@ -159,6 +165,7 @@ void fused_clean_sg_gather__clean_sg_ord_cpu(const GraphView& g, const Params& p
       p.sg_stats->triggers_filtered += trig_filt;
       p.sg_stats->bindings_filtered += bind_filt;
       p.sg_stats->marks_skipped += marks_skip;
+      p.sg_stats->bits_skipped += bits_skip;
     }
     if (p.cpu_fuse_stats) {
       p.cpu_fuse_stats->triggers += std::uint64_t(count);

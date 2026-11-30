@@ -49,6 +49,7 @@ TEST_CASE("metamorphic: clean_all on the clean oracle and cpu, lcyc limited on s
     CHECK(sp.vstats_nonzero_rows > 0);
     CHECK((sp.vstats_sides > 0) == (b == Backend::cpu));  // the oracle computes per row
     CHECK((sp.filtered.sg_marks_skipped > 0) == (b == Backend::cpu));  // H11's path hit
+    CHECK((sp.filtered.sg_bits_skipped > 0) == (b == Backend::cpu));   // H13's path hit
   }
 }
 

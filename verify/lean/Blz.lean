@@ -10,6 +10,7 @@ import Blz.SlabScc
 import Blz.SgFilter
 import Blz.SgFuse
 import Blz.SgMarks
+import Blz.SgBits
 
 /-!
 # L1: the generated code's shortcuts against SPEC v3 §3.2's rules (T3), for all sizes
@@ -41,4 +42,7 @@ code. `verify/algorithms.sh` builds this library from scratch and fails if any t
 - `SgMarks`: SG trigger marks (H11): one forward pass per node gives every trigger's non-empty and
   two-distinct window tests exactly (the latter is `has_two_distinct`), the stored marks are their
   conjunction, and skipping an unmarked trigger leaves the `min_size = 2` emits unchanged.
+- `SgBits`: SG binding bits (H13): the `next_set_bit` loop visits exactly the window positions whose
+  bit is set, and the binding body emits nothing at an unset one, so the rows are the full scan's,
+  with distinct-first by prev_same or by a hash set.
 -/

@@ -361,6 +361,8 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.sg_filter_bindings_filtered += b.sg_filter_bindings_filtered;
   a.sg_marks_rows += b.sg_marks_rows;
   a.sg_marks_skipped += b.sg_marks_skipped;
+  a.sg_bits_rows += b.sg_bits_rows;
+  a.sg_bits_skipped += b.sg_bits_skipped;
   a.cpu_fused_rows += b.cpu_fused_rows;
   a.cpu_fused_triggers += b.cpu_fused_triggers;
   a.cpu_fused_bindings += b.cpu_fused_bindings;
@@ -505,18 +507,21 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
       if (save_want[int(b)] && stop == UINT64_MAX) saved_wants[wi][int(b)] = want;
       // A block with a pattern planned for slab SCC filtering (SPEC v3 §5.3 H1) or SG degree-2
       // filtering (SPEC v3 §5.3 H2) runs both ways (plain and filtered) on both schedules, and one
-      // with SG trigger marks (SPEC v3 §5.3 H11) filtered with them too.
+      // with SG trigger marks (SPEC v3 §5.3 H11) or SG binding bits (H13) filtered with them too.
       const bool slab = has(pb, &PatternInfo::cpu_slab_scc), sgf = has(pb, &PatternInfo::cpu_sg_filter),
-                 sweep = has(pb, &PatternInfo::cpu_sweep), sgm = has_sg_marks(pb);
-      for (int k = 0; k < (sgm ? 6 : slab || sgf ? 4 : 2); ++k) {
+                 sweep = has(pb, &PatternInfo::cpu_sweep), sgm = has_sg_marks(pb),
+                 sgb = has(pb, &PatternInfo::cpu_sg_bits);
+      for (int k = 0; k < (sgm || sgb ? 6 : slab || sgf ? 4 : 2); ++k) {
         if (k == 0 && run.ref == Reference::cpu) continue;  // the reference itself
         const Schedule s = k % 2 == 0 ? Schedule::dynamic : Schedule::sorted;
         BlockParams q = p;
         q.slab_scc = slab && k >= 2;
         q.sg_filter = sgf && k >= 2;
         q.sg_marks = sgm && k >= 4;
+        q.sg_bits = sgb && k >= 4;
         const std::string path = std::string("cpu ") + schedule_name(s) + (q.slab_scc ? " slab_scc" : "") +
-                                 (q.sg_filter ? " sg_filter" : "") + (q.sg_marks ? " sg_marks" : "");
+                                 (q.sg_filter ? " sg_filter" : "") + (q.sg_marks ? " sg_marks" : "") +
+                                 (q.sg_bits ? " sg_bits" : "");
         std::vector<std::uint32_t> got(m * nb, 0);
         CpuBlockTiming tm;
         const std::uint64_t got_stop =
@@ -543,6 +548,10 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
           r.d.sg_marks_rows += m;
           r.d.sg_marks_skipped += tm.sg_marks_skipped;
         }
+        if (q.sg_bits) {
+          r.d.sg_bits_rows += m;
+          r.d.sg_bits_skipped += tm.sg_bits_skipped;
+        }
       }
       if (const PatternInfo* g = sg_gather_of(pb); g && oracle) {
         std::vector<std::uint32_t> want_g(m * nb, 0), got_g(m * nb, 0);
@@ -552,7 +561,7 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
       }
     }
     // CPU SG+sg_ord fusion (SPEC v3 §5.3 H10): equal-window fused check on both schedules, both
-    // sg_filter settings and, filtered, with and without the SG trigger marks (H11).
+    // sg_filter settings and, filtered, with and without the SG trigger marks (H11) and binding bits (H13).
     for (const MiningUnit* fu : cpu_fused_units) {
       for (int k = 0; k < 6; ++k) {
         const Schedule s = k % 2 == 0 ? Schedule::dynamic : Schedule::sorted;
@@ -564,6 +573,8 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
         pb1.params.sg_filter = sgf;
         pb0.params.sg_marks = sgm;
         pb1.params.sg_marks = sgm;
+        pb0.params.sg_bits = sgm;
+        pb1.params.sg_bits = sgm;
         const std::array<const ProfileBlock*, 2> pair_ptrs = {&pb0, &pb1};
         const std::vector<MiningUnit> formed = cpu_units(pair_ptrs, true);
         if (formed.size() != 1 || !formed[0].fusion) continue;
@@ -574,7 +585,8 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
         const std::array<std::uint32_t*, 2> outs = {got0.data(), got1.data()};
         const CpuFusedTiming ftm = mine_cpu_fused(index.view(), *u.fusion, pp, u.extra, all, s, outs);
         const std::string path =
-            std::string("cpu ") + schedule_name(s) + (sgf ? " sg_filter" : "") + (sgm ? " sg_marks" : "") + " cpu_fused";
+            std::string("cpu ") + schedule_name(s) + (sgf ? " sg_filter" : "") + (sgm ? " sg_marks sg_bits" : "") +
+            " cpu_fused";
         r.rows(u.blocks[0]->block, path, w, got0, saved_wants[wi][int(u.blocks[0]->block)], nb0);
         r.rows(u.blocks[1]->block, path, w, got1, saved_wants[wi][int(u.blocks[1]->block)], nb1);
         r.d.cpu_fused_rows += 2 * m;
@@ -584,6 +596,11 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
           r.d.sg_marks_rows += 2 * m;
           r.d.sg_marks_skipped += ftm.fused.sg_marks_skipped;
           for (const CpuBlockTiming& t : ftm.slots) r.d.sg_marks_skipped += t.sg_marks_skipped;
+        }
+        if (sgm && fu->fusion->members[0]->cpu_sg_bits) {
+          r.d.sg_bits_rows += 2 * m;
+          r.d.sg_bits_skipped += ftm.fused.sg_bits_skipped;
+          for (const CpuBlockTiming& t : ftm.slots) r.d.sg_bits_skipped += t.sg_bits_skipped;
         }
       }
     }
@@ -935,6 +952,11 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
         !sel.sampled) {
       r.d.sg_marks_rows += n;
       r.d.sg_marks_skipped += br.cpu.sg_marks_skipped;
+    }
+    if (d.options().backend == Backend::cpu && has(pb, &PatternInfo::cpu_sg_bits) && br.params.sg_filter &&
+        br.params.sg_bits) {
+      r.d.sg_bits_rows += n;
+      r.d.sg_bits_skipped += br.cpu.sg_bits_skipped;
     }
   }
   if (sel.sampled) ++r.d.sampled_runs;

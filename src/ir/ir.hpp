@@ -139,6 +139,11 @@ struct Plan {
   // bounded by the window alone: <pattern>_sg_marks precomputes the sg_filter driver's trigger-level
   // tests with two per-node sweeps, and the driver skips the triggers that fail them.
   bool sg_marks = false;
+  // SG binding bits (SPEC v3 §5.3 H13), on an sg_deg2 plan whose binding scans an in-list and tests
+  // the bound node's out-list: the binding filter's degree test is then pout.degree(in.nbr[j]) >= 2,
+  // which GraphView::in_src_deg2 holds per position, so the sg_filter driver's scan visits only the
+  // set positions.
+  bool sg_bits = false;
   Opts opts;                   // the optimizations this plan was made with
   std::vector<std::string> notes;
 };

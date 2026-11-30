@@ -49,9 +49,11 @@ struct MetamorphicResult {
   std::array<std::uint64_t, kMetaTests.size()> vstats_mismatched_rows{};
   std::uint64_t vstats_nonzero_rows = 0, vstats_sides = 0;
   // cpu: path-hit counters for H1 (slab SCC), H2 (SG filter), H3 (sweep fast paths), H10 (CPU
-  // SG+sg_ord fusion) and H11 (SG trigger marks) on the untransformed graphs (SPEC v3 §4.4 item 6).
+  // SG+sg_ord fusion), H11 (SG trigger marks) and H13 (SG binding bits) on the untransformed graphs
+  // (SPEC v3 §4.4 item 6).
   struct {
     std::uint64_t slab_triggers = 0, slab_bindings = 0, sg_triggers = 0, sg_bindings = 0, sg_marks_skipped = 0;
+    std::uint64_t sg_bits_skipped = 0;
     std::uint64_t sweep_direct_writes = 0, sweep_tie_skipped = 0, sweep_range_rank_rows = 0;
     std::uint64_t cpu_fuse_triggers = 0, cpu_fuse_bindings = 0;
   } filtered;

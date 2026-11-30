@@ -110,12 +110,14 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
         out.cpu.sg_triggers_filtered += ft.fused.sg_triggers_filtered;
         out.cpu.sg_bindings_filtered += ft.fused.sg_bindings_filtered;
         out.cpu.sg_marks_skipped += ft.fused.sg_marks_skipped;
+        out.cpu.sg_bits_skipped += ft.fused.sg_bits_skipped;
         out.cpu.cpu_fuse_triggers += ft.fused.cpu_fuse_triggers;
         out.cpu.cpu_fuse_bindings += ft.fused.cpu_fuse_bindings;
         for (const CpuBlockTiming& st : ft.slots) {
           out.cpu.sg_triggers_filtered += st.sg_triggers_filtered;
           out.cpu.sg_bindings_filtered += st.sg_bindings_filtered;
           out.cpu.sg_marks_skipped += st.sg_marks_skipped;
+          out.cpu.sg_bits_skipped += st.sg_bits_skipped;
         }
         continue;
       }
@@ -130,6 +132,7 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
         out.cpu.sg_triggers_filtered += ti.sg_triggers_filtered;
         out.cpu.sg_bindings_filtered += ti.sg_bindings_filtered;
         out.cpu.sg_marks_skipped += ti.sg_marks_skipped;
+        out.cpu.sg_bits_skipped += ti.sg_bits_skipped;
         out.cpu.sweep_direct_writes += ti.sweep_direct_writes;
         out.cpu.sweep_tie_skipped += ti.sweep_tie_skipped;
         out.cpu.sweep_range_rank_rows += ti.sweep_range_rank_rows;
@@ -369,6 +372,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
     out.filtered.sg_triggers += want.cpu.sg_triggers_filtered;
     out.filtered.sg_bindings += want.cpu.sg_bindings_filtered;
     out.filtered.sg_marks_skipped += want.cpu.sg_marks_skipped;
+    out.filtered.sg_bits_skipped += want.cpu.sg_bits_skipped;
     out.filtered.sweep_direct_writes += want.cpu.sweep_direct_writes;
     out.filtered.sweep_tie_skipped += want.cpu.sweep_tie_skipped;
     out.filtered.sweep_range_rank_rows += want.cpu.sweep_range_rank_rows;
@@ -406,6 +410,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
         res.filtered.sg_triggers += local.filtered.sg_triggers;
         res.filtered.sg_bindings += local.filtered.sg_bindings;
         res.filtered.sg_marks_skipped += local.filtered.sg_marks_skipped;
+        res.filtered.sg_bits_skipped += local.filtered.sg_bits_skipped;
         res.filtered.sweep_direct_writes += local.filtered.sweep_direct_writes;
         res.filtered.sweep_tie_skipped += local.filtered.sweep_tie_skipped;
         res.filtered.sweep_range_rank_rows += local.filtered.sweep_range_rank_rows;

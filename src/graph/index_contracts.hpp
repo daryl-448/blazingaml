@@ -47,8 +47,14 @@ enum class Contract {
   // entry leaves, and the rows of no entry unchanged; each range alone (full buffers) and with 512
   // unused rows after it (part-full buffers at the last flush).
   row_scatter,
+  // SG binding bits (GraphView::in_src_deg2 and next_set_bit in include/blz/sg_marks.hpp, SPEC v3
+  // §5.3 H13): bit j is set iff in-list position j's source has two or more distinct out-neighbours
+  // in the graph, for the serial and the parallel builder, and the bits past the in-lists are 0;
+  // next_set_bit(bits, j, hi) is the first set position in [j, hi), or hi, for every [j, hi) of each
+  // in-list, and j for null bits. Once per run, the same on 4-word patterns that cross words.
+  sg_bits,
 };
-inline constexpr std::size_t kContracts = 13;
+inline constexpr std::size_t kContracts = 14;
 const char* contract_name(Contract c);
 
 struct IndexContracts {

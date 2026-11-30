@@ -38,6 +38,7 @@ struct CpuBlockTiming {
   std::uint64_t sg_marks_skipped = 0;        // SPEC v3 §5.3 H11 path-hit counters
   std::uint64_t sg_marks_built = 0;
   double sg_marks_seconds = 0;               // building them, inside loop_seconds
+  std::uint64_t sg_bits_skipped = 0;         // SPEC v3 §5.3 H13 path-hit counter
   std::uint64_t sweep_direct_writes = 0;     // SPEC v3 §5.3 H3 path-hit counters
   std::uint64_t sweep_tie_skipped = 0;
   std::uint64_t sweep_range_rank_rows = 0;

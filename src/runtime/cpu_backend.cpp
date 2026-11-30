@@ -95,8 +95,9 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   SlabSccStats slab_stats;
   SgFilterStats sg_stats;
   SweepStats sweep_stats;
-  const Params params{p.window, p.work_limit, p.slab_scc, slab_cache, &slab_stats,
-                      p.sg_filter, &sg_stats, &sweep_stats};
+  Params params{p.window, p.work_limit, p.slab_scc, slab_cache, &slab_stats,
+                p.sg_filter, &sg_stats, &sweep_stats};
+  params.sg_bits = p.sg_bits;
   BlockOut bo{out, sel.first, p.bins.data(), block_cols(p), p.bins.empty(), 0,
               sel.sampled ? sel.eids.data() : nullptr, sel.sampled ? sel.eids.size() : 0, sel.last};
   bo.zeroed = zeroed_out && bo.count && !sel.sampled && pats.size() == 1 && pats[0]->one_instance && pats[0]->cpu_sweep;
@@ -153,6 +154,7 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   timing.sg_triggers_filtered = sg_stats.triggers_filtered;
   timing.sg_bindings_filtered = sg_stats.bindings_filtered;
   timing.sg_marks_skipped = sg_stats.marks_skipped;
+  timing.sg_bits_skipped = sg_stats.bits_skipped;
   if (sg_marks) {
     timing.sg_marks_built = sg_marks->built() - marks_built0;
     timing.sg_marks_seconds = sg_marks->build_seconds() - marks_s0;
@@ -187,6 +189,7 @@ CpuFusedTiming mine_cpu_fused(const GraphView& g, const FusionInfo& f, std::span
   CpuFuseStats fuse_stats;
   Params fp{params[0]->window, params[0]->work_limit, false, nullptr, nullptr,
             params[0]->sg_filter, &fused_sg_stats, nullptr, &fuse_stats};
+  fp.sg_bits = params[0]->sg_bits;
   // SG trigger marks (SPEC v3 §5.3 H11): the fusion's members share the trigger tests (sg_pair_match),
   // so the first member's marks serve the fused pass. The cache also serves the slots' extra patterns.
   const BlockParams& p0 = *params[0];
@@ -235,6 +238,7 @@ CpuFusedTiming mine_cpu_fused(const GraphView& g, const FusionInfo& f, std::span
   res.fused.sg_triggers_filtered = fused_sg_stats.triggers_filtered;
   res.fused.sg_bindings_filtered = fused_sg_stats.bindings_filtered;
   res.fused.sg_marks_skipped = fused_sg_stats.marks_skipped;
+  res.fused.sg_bits_skipped = fused_sg_stats.bits_skipped;
   if (sg_marks) {
     res.fused.sg_marks_built = sg_marks->built() - marks_built0;
     res.fused.sg_marks_seconds = sg_marks->build_seconds() - marks_s0;

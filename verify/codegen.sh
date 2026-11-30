@@ -137,7 +137,7 @@ def at(path):
 BLOCKS = {"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc", "lcyc", "tchain", "gs", "fan_oneway_out",
           "fan_total"}
 CONTRACTS = {"list", "prev_same", "range", "head_range", "distinct_first", "distinct_first_ts", "pair_exists",
-             "pair_latest", "slab_scc", "sg_deg2", "sg_marks", "parallel_build", "row_scatter"}
+             "pair_latest", "slab_scc", "sg_deg2", "sg_marks", "sg_bits", "parallel_build", "row_scatter"}
 def missing(name, build, r):
     """What a passing check's report does not show ran (SPEC v3 §4.4 item 6), or None."""
     if not r:
@@ -163,7 +163,7 @@ def missing(name, build, r):
             "cuda-fuse-pack": ["light_kernel_triggers", "heavy_kernel_triggers", "fused_rows"]}
     slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"]
     sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered",
-          "sg_marks_rows", "sg_marks_skipped"] * (build != "rel-noopt")
+          "sg_marks_rows", "sg_marks_skipped", "sg_bits_rows", "sg_bits_skipped"] * (build != "rel-noopt")
     cpu_fuse = ["cpu_fused_rows", "cpu_fused_triggers", "cpu_fused_bindings"] * (build != "rel-noopt")
     sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (build != "rel-noopt")
     sw_direct = ["sweep_direct_writes", "sweep_batched_rows"] * (build != "rel-noopt")  # H12: batched at every other chunk size

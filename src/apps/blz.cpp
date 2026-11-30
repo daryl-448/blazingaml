@@ -1113,7 +1113,8 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
            n(d.slab_scc_triggers_filtered) + " triggers, " + n(d.slab_scc_bindings_filtered) +
            " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " + n(d.sg_filter_triggers_filtered) +
            " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings), sg-marks rows " + n(d.sg_marks_rows) +
-           " (skipped " + n(d.sg_marks_skipped) + " triggers), cpu-fused rows " + n(d.cpu_fused_rows) +
+           " (skipped " + n(d.sg_marks_skipped) + " triggers), sg-bits rows " + n(d.sg_bits_rows) + " (skipped " +
+           n(d.sg_bits_skipped) + " positions), cpu-fused rows " + n(d.cpu_fused_rows) +
            " (" + n(d.cpu_fused_triggers) + " triggers, " + n(d.cpu_fused_bindings) + " bindings)";
   else {
     line = "light-kernel triggers " + n(d.light_triggers) + ", heavy-kernel triggers " + n(d.heavy_triggers);
@@ -1135,6 +1136,8 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
           {"sg_filter_bindings_filtered", d.sg_filter_bindings_filtered},
           {"sg_marks_rows", d.sg_marks_rows},
           {"sg_marks_skipped", d.sg_marks_skipped},
+          {"sg_bits_rows", d.sg_bits_rows},
+          {"sg_bits_skipped", d.sg_bits_skipped},
           {"cpu_fused_rows", d.cpu_fused_rows},
           {"cpu_fused_triggers", d.cpu_fused_triggers},
           {"cpu_fused_bindings", d.cpu_fused_bindings},
@@ -1474,17 +1477,18 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
   if (be == blz::Backend::cpu) {
     const auto& f = r.filtered;
     std::printf("  filtered: slab-scc %llu triggers, %llu bindings; sg-filter %llu triggers, %llu bindings; "
-                "sg-marks %llu triggers; sweep direct %llu, tie-skipped %llu, range-rank %llu; cpu-fuse %llu "
-                "triggers, %llu bindings\n",
+                "sg-marks %llu triggers; sg-bits %llu positions; sweep direct %llu, tie-skipped %llu, range-rank "
+                "%llu; cpu-fuse %llu triggers, %llu bindings\n",
                 (unsigned long long)f.slab_triggers, (unsigned long long)f.slab_bindings,
                 (unsigned long long)f.sg_triggers, (unsigned long long)f.sg_bindings,
-                (unsigned long long)f.sg_marks_skipped,
+                (unsigned long long)f.sg_marks_skipped, (unsigned long long)f.sg_bits_skipped,
                 (unsigned long long)f.sweep_direct_writes, (unsigned long long)f.sweep_tie_skipped,
                 (unsigned long long)f.sweep_range_rank_rows, (unsigned long long)f.cpu_fuse_triggers,
                 (unsigned long long)f.cpu_fuse_bindings);
     res["path_hits"]["slab_scc"] = {{"triggers_filtered", f.slab_triggers}, {"bindings_filtered", f.slab_bindings}};
     res["path_hits"]["sg_filter"] = {{"triggers_filtered", f.sg_triggers}, {"bindings_filtered", f.sg_bindings}};
     res["path_hits"]["sg_marks"] = {{"triggers_skipped", f.sg_marks_skipped}};
+    res["path_hits"]["sg_bits"] = {{"positions_skipped", f.sg_bits_skipped}};
     res["path_hits"]["sweep"] = {{"direct_writes", f.sweep_direct_writes},
                                  {"tie_skipped", f.sweep_tie_skipped},
                                  {"range_rank_rows", f.sweep_range_rank_rows}};
@@ -1669,6 +1673,7 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
                           {"pack", o.pack},
                           {"cpu_fuse", o.cpu_fuse},
                           {"sg_marks", o.sg_marks},
+                          {"sg_bits", o.sg_bits},
                           {"sweep_batch_rows", o.sweep_batch_rows},
                           {"work_limit", o.work_limit},
                           {"disabled_optimizations", disabled_json()}}},
@@ -1722,6 +1727,7 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
           jb[r.name]["sg_marks"] = {{"built", r.cpu.sg_marks_built},
                                     {"build_seconds", r.cpu.sg_marks_seconds},
                                     {"triggers_skipped", r.cpu.sg_marks_skipped}};
+        if (r.cpu.sg_bits_skipped > 0) jb[r.name]["sg_bits"] = {{"positions_skipped", r.cpu.sg_bits_skipped}};
         if (r.cpu.sweep_direct_writes > 0 || r.cpu.sweep_tie_skipped > 0 || r.cpu.sweep_range_rank_rows > 0)
           jb[r.name]["sweep_h3"] = {{"direct_writes", r.cpu.sweep_direct_writes},
                                     {"tie_skipped", r.cpu.sweep_tie_skipped},
@@ -1824,7 +1830,7 @@ int main(int argc, char** argv) {
   int threads = 0;
   std::uint64_t edges = 0;  // mine --edges (0: every edge)
   std::uint32_t heavy = blz::kDefaultHeavyThreshold;
-  bool fuse = false, pack = false, no_cpu_fuse = false, no_sg_marks = false, no_sweep_batch = false;
+  bool fuse = false, pack = false, no_cpu_fuse = false, no_sg_marks = false, no_sg_bits = false, no_sweep_batch = false;
   std::uint64_t work_limit = blz::kDefaultWorkLimit, chunk_rows = blz::kDefaultChunkRows;
   // The flags of mine and measure that choose the backend and its options (blz::MineOptions).
   const auto add_backend_flags = [&](CLI::App* sub) {
@@ -1841,6 +1847,7 @@ int main(int argc, char** argv) {
     sub->add_flag("--no-cpu-fuse", no_cpu_fuse,
                   "cpu backend: disable SG+sg_ord one-pass fusion (SPEC v3 §5.3 H10)");
     sub->add_flag("--no-sg-marks", no_sg_marks, "cpu backend: disable the SG trigger marks (SPEC v3 §5.3 H11)");
+    sub->add_flag("--no-sg-bits", no_sg_bits, "cpu backend: disable the SG binding bits (SPEC v3 §5.3 H13)");
     sub->add_flag("--no-sweep-batch", no_sweep_batch,
                   "cpu backend: one store per sweep row, never the batched row scatter (SPEC v3 §5.3 H12)");
     sub->add_option("--chunk-rows", chunk_rows, "triggers per chunk: rows reach the sink in chunks (SPEC v3 H7, §5.1)");
@@ -1854,6 +1861,7 @@ int main(int argc, char** argv) {
     o.pack = pack;
     o.cpu_fuse = !no_cpu_fuse;
     o.sg_marks = !no_sg_marks;
+    o.sg_bits = !no_sg_bits;
     if (no_sweep_batch) o.sweep_batch_rows = UINT64_MAX;
     o.work_limit = work_limit;
     o.quirks = blz::parse_quirks(quirks);
