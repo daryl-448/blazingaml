@@ -109,11 +109,13 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
             mine_cpu_fused(index->view(), *u.fusion, pp, u.extra, all, Schedule::dynamic, outs);
         out.cpu.sg_triggers_filtered += ft.fused.sg_triggers_filtered;
         out.cpu.sg_bindings_filtered += ft.fused.sg_bindings_filtered;
+        out.cpu.sg_marks_skipped += ft.fused.sg_marks_skipped;
         out.cpu.cpu_fuse_triggers += ft.fused.cpu_fuse_triggers;
         out.cpu.cpu_fuse_bindings += ft.fused.cpu_fuse_bindings;
         for (const CpuBlockTiming& st : ft.slots) {
           out.cpu.sg_triggers_filtered += st.sg_triggers_filtered;
           out.cpu.sg_bindings_filtered += st.sg_bindings_filtered;
+          out.cpu.sg_marks_skipped += st.sg_marks_skipped;
         }
         continue;
       }
@@ -127,6 +129,7 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
         out.cpu.slab_bindings_filtered += ti.slab_bindings_filtered;
         out.cpu.sg_triggers_filtered += ti.sg_triggers_filtered;
         out.cpu.sg_bindings_filtered += ti.sg_bindings_filtered;
+        out.cpu.sg_marks_skipped += ti.sg_marks_skipped;
         out.cpu.sweep_direct_writes += ti.sweep_direct_writes;
         out.cpu.sweep_tie_skipped += ti.sweep_tie_skipped;
         out.cpu.sweep_range_rank_rows += ti.sweep_range_rank_rows;
