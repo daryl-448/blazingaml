@@ -262,25 +262,25 @@ struct SlabSccScratch {
 // every slab touched by the trigger selection is built at most once.
 class SlabSccCache {
  public:
-  // Memory bound (SPEC v3 §5.3 H9, §4.4):
+  // Memory (SPEC v3 §5.3 H9, §4.4; measured peak RSS in D-111):
   //   - Cached label arrays (`slots_`): capped at `comp_budget` (default 256 MiB, <= 64 slots),
   //     so `slots_` holds at most `max(comp_budget, 4 * g.n)` bytes.
-  //   - Per-thread scratch (`scratches_`): capped at `large_graph_max_threads` (default 6, the
-  //     physical core count on the local Ryzen 5 3600; profiling showed SMT 7..12 threads thrash
-  //     L3/DRAM and slow Tarjan) when `g.n > 262,144`. Each scratch holds `5 * g.n` bytes fixed
-  //     (`flags` + `local_id`) plus `4 * |V_touched| + 36 * nc + 4 * |E_core|` dynamic arrays
-  //     (loose worst case `45 * g.n + 4 * max|E_k|` per thread if every vertex enters the core).
+  //   - Per-thread scratch (`scratches_`): at most `kLargeGraphMaxThreads` (6, the physical core
+  //     count on the local Ryzen 5 3600; profiling showed SMT 7..12 threads thrash L3/DRAM and
+  //     slow Tarjan) when `g.n > 262,144`. Each scratch's payload is `5 * g.n` bytes fixed
+  //     (`flags` + `local_id`) plus `4 * |V_touched| + 36 * nc + 4 * |E_core|` dynamic (loose
+  //     worst case `45 * g.n + 4 * max|E_k|` per thread if every vertex enters the core); the
+  //     vectors keep their capacity across slabs, so the allocation can exceed the payload.
   //   - At HI-Medium (`n = 2,077,023`, 7.92 MiB/slab, 6 threads): <= 32 slots (253.5 MiB labels;
   //     28 slots / 221.8 MiB on clean_default, 5 slots / 39.6 MiB on clean_wc) + 59.4 MiB fixed
   //     scratch + ~145 MiB dynamic scratch (~426 MiB total on clean_default, +158 MiB vs 64 MiB).
   static constexpr std::uint64_t kDefaultCompBudget = 256ULL << 20;
   static constexpr std::size_t kMaxBatchSlots = 64;
-  static constexpr int kDefaultLargeGraphMaxThreads = 6;
+  static constexpr int kLargeGraphMaxThreads = 6;
 
   SlabSccCache(const GraphView& g, std::int64_t span, std::uint32_t trig_first = 0,
-               std::uint32_t trig_last = UINT32_MAX, std::uint64_t comp_budget = kDefaultCompBudget,
-               int large_graph_max_threads = kDefaultLargeGraphMaxThreads)
-      : g_(g), span_(span), runs_(build_slab_runs(g, span)), large_graph_max_threads_(large_graph_max_threads) {
+               std::uint32_t trig_last = UINT32_MAX, std::uint64_t comp_budget = kDefaultCompBudget)
+      : g_(g), span_(span), runs_(build_slab_runs(g, span)) {
     if (runs_.empty()) return;
     const std::uint32_t last = std::min(trig_last, g.m);
     if (trig_first >= last) {
@@ -348,7 +348,7 @@ class SlabSccCache {
     // Cap worker scratch threads for large graphs to avoid SMT L3/DRAM thrashing and bound RSS;
     // run single-threaded on tiny graphs or inside an outer parallel region (e.g. L2 fuzz_diff).
     const int max_t = omp_in_parallel() ? 1 : omp_get_max_threads();
-    const int cap_t = g_.n > 262144u ? std::max(1, large_graph_max_threads_) : max_t;
+    const int cap_t = g_.n > 262144u ? kLargeGraphMaxThreads : max_t;
     const int nthreads = (count <= 1 || total_edges < 16384u || max_t <= 1) ? 1 : std::min({max_t, cap_t, int(count)});
 
     if (scratches_.size() < std::size_t(nthreads)) scratches_.resize(std::size_t(nthreads));
@@ -379,6 +379,7 @@ class SlabSccCache {
           Slot& sl = slots_[i];
           scratch->build(g_, e_lo, e_hi, runs_[r].id, sl.comp, sl.prev_lo, sl.prev_hi);
         } catch (...) {
+          scratch = nullptr;  // a throw mid-build leaves this scratch dirty
 #pragma omp critical
           if (!err) err = std::current_exception();
         }
@@ -399,7 +400,6 @@ class SlabSccCache {
   GraphView g_;
   std::int64_t span_ = 0;
   std::vector<SlabRun> runs_;
-  int large_graph_max_threads_ = kDefaultLargeGraphMaxThreads;
   std::size_t run_first_ = 0, run_last_ = 0, batch_cap_ = 1;
   std::size_t batch_lo_ = 0, batch_hi_ = 0;
   std::vector<Slot> slots_;

@@ -29,8 +29,9 @@ a regression blocks a keep, as §5.1 has it. The verdict: INVALID; REGRESSED; KE
 workloads were measured, none regressed and a primary cell is faster; otherwise SCREEN-FASTER,
 SCREEN-NOISE or NOISE. `keep` needs KEEP and a committed HEAD whose code tree is the measured one, then
 moves the incumbent; `rebase` does the same for a re-measure of committed code that changed without an
-attempt (a subtraction, or the same code later in the session), and needs both primary cells, every
-measured cell valid and none regressed instead of KEEP, and moves only the cells it measured (each
+attempt (a subtraction, or the same code later in the session), and needs the measured tree to be the
+one committed at the measured HEAD, both primary cells, every measured cell valid and none regressed
+instead of KEEP, and moves only the cells it measured (each
 cell's `from` names its record); `reject` logs a reverted attempt. None edits the tree. BLZ_P16_STATE moves the
 state directory, to test judge, keep and status on copied records.
 """
@@ -264,6 +265,8 @@ def keep(aid, a, rebase=False):
     meta = PF.load(attempt_dir(aid) / "attempt.json", None)
     if code_tree("HEAD") != meta["code_tree"]:
         sys.exit(f"HEAD's code tree is not the one attempt {aid} measured: measure the committed code")
+    if rebase and code_tree(meta["head"]) != meta["code_tree"]:
+        sys.exit(f"attempt {aid} measured code that was not committed at {meta['head'][:7]}: a candidate needs `keep`")
     log_attempt(aid, a, "rebased" if rebase else "kept")
     inc = incumbent()
     res = results(aid)

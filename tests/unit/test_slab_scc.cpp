@@ -264,8 +264,19 @@ TEST_CASE("slab_scc: multi-slab multi-thread batch schedule is byte-identical to
   CHECK(serial_cache.max_threads_used() == 1);
   CHECK(serial_cache.slabs_built() == kSlabs);
 
-  // Production default schedule: all slabs in one parallel batch with >1 thread.
-  REQUIRE(omp_get_max_threads() > 1);
+  // Production default schedule: all slabs in one parallel batch with >1 thread, on a fixed team
+  // so OMP_NUM_THREADS=1 or a dynamic team cannot shrink it to one.
+  struct OmpTeam {
+    int n = omp_get_max_threads(), dyn = omp_get_dynamic();
+    OmpTeam() {
+      omp_set_dynamic(0);
+      omp_set_num_threads(4);
+    }
+    ~OmpTeam() {
+      omp_set_num_threads(n);
+      omp_set_dynamic(dyn);
+    }
+  } const team;
   SlabSccCache prod_cache(g, span, 0, g.m);
   REQUIRE(prod_cache.batch_cap() == kSlabs);
   for (std::size_t r = 0; r < kSlabs; ++r) {
