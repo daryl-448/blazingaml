@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -58,10 +59,21 @@ class SgMarkCache {
   double build_seconds() const { return build_s_; }
 
  private:
+  // Marks of kMapBytes or more come from mmap, not malloc. glibc raises its mmap threshold to the
+  // size of a mapped chunk it frees, up to 32 MiB, and HI-Medium's marks (31.9 MB) sit just under
+  // that cap: freed through malloc, they moved every later allocation up to that size onto the heap,
+  // where it stayed resident, and peak RSS grew by about 65 MiB a run (SPEC v3 D-113). Smaller ones,
+  // below glibc's initial threshold, come from the heap and never move it; an munmap per small graph
+  // would cost a TLB shootdown on every OpenMP thread.
+  static constexpr std::size_t kMapBytes = std::size_t(128) << 10;
+  struct Free {
+    std::size_t bytes;
+    void operator()(std::uint8_t* p) const;
+  };
   struct Built {
     const PatternInfo* pat;
     std::int64_t span;
-    std::vector<std::uint8_t> marks;
+    std::unique_ptr<std::uint8_t[], Free> marks;
   };
   std::uint32_t first_, last_;
   std::vector<Built> built_;

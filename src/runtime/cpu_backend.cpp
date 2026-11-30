@@ -5,7 +5,10 @@
 #include <cstring>
 #include <numeric>
 #include <optional>
+#include <new>
 #include <stdexcept>
+
+#include <sys/mman.h>
 
 #include "blz/slab_scc.hpp"
 
@@ -43,18 +46,35 @@ int compiled_k_max() {
   return k;
 }
 
+void SgMarkCache::Free::operator()(std::uint8_t* p) const {
+  if (bytes >= kMapBytes)
+    ::munmap(p, bytes);
+  else
+    delete[] p;
+}
+
 const std::uint8_t* SgMarkCache::marks(const GraphView& g, const PatternInfo& pat, const Params& p) {
   for (const Built& b : built_)
     if (b.pat == &pat) {
       if (b.span != p.span) throw std::logic_error("SgMarkCache: one pattern at two windows");
-      return b.marks.data();
+      return b.marks.get();
     }
   const auto t0 = Clock::now();
-  // A moved vector keeps its buffer, so the pointers handed out stay valid as built_ grows.
-  Built& b = built_.emplace_back(Built{&pat, p.span, std::vector<std::uint8_t>(last_ - first_)});
-  pat.cpu_sg_marks(g, p, first_, last_, b.marks.data());
+  // The generated function fills them. A moved unique_ptr keeps its memory, so the pointers handed
+  // out stay valid as built_ grows.
+  const std::size_t bytes = std::max<std::size_t>(last_ - first_, 1);
+  std::uint8_t* m;
+  if (bytes >= kMapBytes) {
+    void* v = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (v == MAP_FAILED) throw std::bad_alloc();
+    m = static_cast<std::uint8_t*>(v);
+  } else {
+    m = new std::uint8_t[bytes];
+  }
+  Built& b = built_.emplace_back(Built{&pat, p.span, {m, Free{bytes}}});
+  pat.cpu_sg_marks(g, p, first_, last_, b.marks.get());
   build_s_ += since(t0);
-  return b.marks.data();
+  return b.marks.get();
 }
 
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
