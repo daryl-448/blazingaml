@@ -9,6 +9,7 @@ judges it against the incumbent with §5.1's rules, keeps the decision log, and 
   uv run --python 3.12 bench/e19.py measure ID [--set dev|primary|all] [CELL ...]
   uv run --python 3.12 bench/e19.py judge ID
   uv run --python 3.12 bench/e19.py keep ID --hypothesis H --change C --verification V [--note N]
+  uv run --python 3.12 bench/e19.py rebase ID --hypothesis H --change C --verification V [--note N]
   uv run --python 3.12 bench/e19.py reject ID --hypothesis H --change C --verification V --note WHY
   uv run --python 3.12 bench/e19.py status
   uv run --python 3.12 bench/e19.py report       # results/e19_hillclimb_local.{json,md}
@@ -27,7 +28,9 @@ that spread, and regressed when its median exceeds the baseline's max by more th
 a regression blocks a keep, as §5.1 has it. The verdict: INVALID; REGRESSED; KEEP when all nine
 workloads were measured, none regressed and a primary cell is faster; otherwise SCREEN-FASTER,
 SCREEN-NOISE or NOISE. `keep` needs KEEP and a committed HEAD whose code tree is the measured one, then
-moves the incumbent; `reject` logs a reverted attempt. Neither edits the tree. BLZ_P16_STATE moves the
+moves the incumbent; `rebase` does the same for a re-measure of committed code that changed without an
+attempt (a subtraction), and needs all nine cells valid and none regressed instead of KEEP; `reject`
+logs a reverted attempt. None edits the tree. BLZ_P16_STATE moves the
 state directory, to test judge, keep and status on copied records.
 """
 import argparse
@@ -245,18 +248,22 @@ def log_attempt(aid, a, verdict_word):
     return cells
 
 
-def keep(aid, a):
+def keep(aid, a, rebase=False):
     if any(r["id"] == aid for r in rows()):
         sys.exit(f"attempt {aid} is already in {LOG}")
     cells = judge_cells(aid)
-    if verdict(cells) != "KEEP":
-        sys.exit(f"attempt {aid}'s verdict is {verdict(cells)}, not KEEP: run `judge {aid}`")
+    v = verdict(cells)
+    if rebase and (v in ("INVALID", "REGRESSED") or set(CELLS) - set(cells)):
+        sys.exit(f"attempt {aid}'s verdict is {v} on {len(cells)} of {len(CELLS)} cells: a rebase needs all nine, "
+                 "valid and not regressed")
+    if not rebase and v != "KEEP":
+        sys.exit(f"attempt {aid}'s verdict is {v}, not KEEP: run `judge {aid}`")
     if git("status", "--porcelain", "--", *CODE):
         sys.exit("the code paths have uncommitted changes: commit the measured change first")
     meta = PF.load(attempt_dir(aid) / "attempt.json", None)
     if code_tree("HEAD") != meta["code_tree"]:
         sys.exit(f"HEAD's code tree is not the one attempt {aid} measured: measure the committed code")
-    log_attempt(aid, a, "kept")
+    log_attempt(aid, a, "rebased" if rebase else "kept")
     inc = incumbent()
     res = results(aid)
     for c in CELLS:
@@ -327,16 +334,16 @@ def report():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("phase", choices=["measure", "judge", "keep", "reject", "status", "report"])
+    ap.add_argument("phase", choices=["measure", "judge", "keep", "rebase", "reject", "status", "report"])
     ap.add_argument("id", nargs="?")
     ap.add_argument("cells", nargs="*")
     ap.add_argument("--set", choices=sorted(SETS))
     for k in ("hypothesis", "change", "verification", "note"):
         ap.add_argument(f"--{k}")
     a = ap.parse_args()
-    if a.phase in ("measure", "judge", "keep", "reject") and not a.id:
+    if a.phase in ("measure", "judge", "keep", "rebase", "reject") and not a.id:
         sys.exit(f"{a.phase} needs an attempt id")
-    if a.phase in ("keep", "reject") and not (a.hypothesis and a.change and a.verification):
+    if a.phase in ("keep", "rebase", "reject") and not (a.hypothesis and a.change and a.verification):
         sys.exit(f"{a.phase} needs --hypothesis, --change and --verification")
     if a.phase == "reject" and not a.note:
         sys.exit("reject needs --note: why the attempt was reverted")
@@ -345,7 +352,8 @@ def main():
         if set(cells) - set(CELLS):
             sys.exit(f"unknown cells {sorted(set(cells) - set(CELLS))}; cells: {', '.join(CELLS)}")
         return measure(a.id, cells)
-    return {"judge": lambda: judge(a.id), "keep": lambda: keep(a.id, a), "reject": lambda: reject(a.id, a),
+    return {"judge": lambda: judge(a.id), "keep": lambda: keep(a.id, a), "rebase": lambda: keep(a.id, a, rebase=True),
+            "reject": lambda: reject(a.id, a),
             "status": status, "report": report}[a.phase]()
 
 
