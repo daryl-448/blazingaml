@@ -365,18 +365,21 @@ void check_sg_marks(const EdgeList& g, const GraphView& v, std::uint64_t id, Sel
 // row_scatter (SPEC v3 §5.3 H12): RowScatter over the rows of eid range [first, last), each list
 // entry's row (e - first) put in list order with a value of its eid, against one store per entry.
 // Rows start at a sentinel no value takes, which the rows of no entry (outside the range, or a
-// dropped self-loop) keep.
+// dropped self-loop) keep. Each range runs twice: alone, where a partition is one row and every
+// put fills its buffer, and with kPad unused rows after it, where partitions of 4 rows leave the
+// writer's buffers part full for its last flush; the padding must keep the sentinel.
 void check_row_scatter(const EdgeList& g, const GraphView& v, std::uint64_t id, SelfLoops mode, IndexContracts& res) {
   const std::uint32_t m = std::uint32_t(g.src.size());
-  constexpr std::uint32_t kSentinel = 0xA5A5A5A5u;
+  constexpr std::uint32_t kSentinel = 0xA5A5A5A5u, kPad = 512;
   const auto value = [](std::uint32_t e) { return 2 * e + 1; };  // odd, never kSentinel for e < 2^31
   std::vector<std::uint32_t> got, want;
   for (const bool out : {true, false}) {
     const TCsrView& l = out ? v.out : v.in;
-    for (const auto [first, last] : {std::pair<std::uint32_t, std::uint32_t>{0, m}, {m > 0, m}, {0, m - (m > 0)}}) {
-      got.assign(last - first, kSentinel);
+    for (const auto [first, last] : {std::pair<std::uint32_t, std::uint32_t>{0, m}, {m > 0, m}, {0, m - (m > 0)}})
+    for (const std::uint32_t pad : {0u, kPad}) {
+      got.assign(last - first + pad, kSentinel);
       want.assign(last - first, kSentinel);
-      RowScatter scatter(got.data(), last - first);
+      RowScatter scatter(got.data(), last - first + pad);
       {
         RowScatter::Writer w(scatter);
         for (std::uint32_t j = 0; j < l.off[g.n]; ++j)
@@ -387,17 +390,23 @@ void check_row_scatter(const EdgeList& g, const GraphView& v, std::uint64_t id, 
         w.flush();
       }
       for (std::uint32_t p = 0; p < scatter.parts(); ++p) scatter.apply(p);
-      for (std::uint32_t r = 0; r < last - first; ++r) {
+      const auto padded = got.begin() + std::ptrdiff_t(last - first);
+      const bool pad_kept = std::all_of(padded, got.end(), [](std::uint32_t c) { return c == kSentinel; });
+      for (std::uint32_t r = 0; r <= last - first; ++r) {  // r == last - first: the padding
         ++res.checks[std::size_t(Contract::row_scatter)];
-        if (scatter.ok() && got[r] == want[r]) continue;
+        const bool row_ok = r < last - first ? got[r] == want[r] : pad_kept;
+        if (scatter.ok() && row_ok) continue;
         ++res.violations[std::size_t(Contract::row_scatter)];
         if (res.first.empty())
           res.first = "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " +
                       edges_text(g) + "), self-loops " + (mode == SelfLoops::drop ? "dropped" : "kept") +
                       ": row_scatter: " + (out ? "out" : "in") + "-lists, rows [" + std::to_string(first) + ", " +
-                      std::to_string(last) + ") (shift " + std::to_string(RowScatter::part_shift(last - first)) +
-                      "): row " + std::to_string(r) + " is " + std::to_string(got[r]) + ", want " +
-                      std::to_string(want[r]) + (scatter.ok() ? "" : " (a partition overflowed)");
+                      std::to_string(last) + ") + " + std::to_string(pad) + " unused (shift " +
+                      std::to_string(RowScatter::part_shift(last - first + pad)) + "): " +
+                      (r < last - first ? "row " + std::to_string(r) + " is " + std::to_string(got[r]) + ", want " +
+                                              std::to_string(want[r])
+                                        : std::string("an unused row lost the sentinel")) +
+                      (scatter.ok() ? "" : " (a partition overflowed)");
       }
     }
   }

@@ -44,7 +44,8 @@ enum class Contract {
   parallel_build,
   // Batched row scatter (include/blz/row_scatter.hpp, SPEC v3 §5.3 H12): putting each list entry's
   // row of three eid ranges in list order, as a sweep does, leaves every row a plain store per
-  // entry leaves, and the rows of no entry unchanged.
+  // entry leaves, and the rows of no entry unchanged; each range alone (full buffers) and with 512
+  // unused rows after it (part-full buffers at the last flush).
   row_scatter,
 };
 inline constexpr std::size_t kContracts = 13;
