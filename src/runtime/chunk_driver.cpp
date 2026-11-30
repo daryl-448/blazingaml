@@ -202,7 +202,6 @@ std::vector<BlockRun> ChunkDriver::run_fused(const MiningUnit& unit, const Trigg
     r.params = unit.blocks[sl]->params;
     r.params.work_limit = o_.work_limit;
     r.params.sg_marks = r.params.sg_marks && o_.sg_marks;
-    r.params.sweep_batch_rows = o_.sweep_batch_rows;
     r.fusion = unit.fusion;
     params[sl] = &r.params;
     streams[sl] = sink.open({r.name, Cell::u32, rows, block_cols(r.params)});

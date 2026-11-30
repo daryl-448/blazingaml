@@ -268,9 +268,9 @@ MUTANTS = [
            "cpu", "l2-smoke-cpu-chunks", "H3 zeroed direct count-block write undercounts by 1",
            "P16 H3"),
     Mutant("sweep_direct_offset", "include/blz/sweep.hpp",
-           "RowSink sink{data + (e - first), nullptr, 1, true, 0, 0, false, true};",
-           "RowSink sink{data + e, nullptr, 1, true, 0, 0, false, true};",
-           "cpu", "l2-smoke-cpu-chunks", "H3 sub-range direct count write ignores out.first offset",
+           "store(std::uint32_t(e - first), x, l.nbr[j], t, count);",
+           "store(std::uint32_t(e % (last - first)), x, l.nbr[j], t, count);",
+           "cpu", "l2-smoke-cpu-chunks", "H3 sub-range direct count write ignores out.first offset (in range since H12)",
            "P16 H3"),
     # Parallel bucketed GraphIndex builder (SPEC v3 §5.5 H8, producer-identity V-mut).
     Mutant("h8_parallel_dedup_dropped", "src/graph/index.cpp",

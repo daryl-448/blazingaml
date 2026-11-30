@@ -8,9 +8,10 @@
 // 2^shift rows), moves a full buffer to its partition's region of a shared store, and then writes
 // one partition at a time, while that partition's rows stay in cache.
 //
-// Each row is put at most once (a list holds each trigger once), so the order of the writes does
-// not matter: the rows put get their values, and the others keep theirs. A row put twice
-// overflows its partition, and then apply() writes nothing and ok() is false. The class holds no
+// The caller puts each row at most once (a list holds each trigger once), so the order of the
+// writes does not matter: the rows put get their values, and the others keep theirs. A partition
+// that takes more entries than it has rows makes ok() false, and then apply() writes nothing; a
+// row put twice is caught only when it overflows its partition. The class holds no
 // OpenMP construct: the caller runs the writers and the apply() calls on its own team.
 #include <algorithm>
 #include <atomic>
@@ -84,7 +85,7 @@ class RowScatter {
     for (std::uint32_t i = 0; i < k; ++i) data_[std::uint32_t(e[i])] = std::uint32_t(e[i] >> 32);
   }
 
-  // False when some partition took more entries than it has rows: a row was put twice.
+  // False when some partition took more entries than it has rows (some row was put twice).
   bool ok() const { return !overflow_.load(std::memory_order_relaxed); }
 
  private:

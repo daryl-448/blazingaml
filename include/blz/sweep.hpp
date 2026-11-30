@@ -163,7 +163,8 @@ std::uint64_t sweep_count(const GraphView& g, const TCsrView& l, const BlockOut&
   if (scatter) run_all(std::true_type{}, std::true_type{});
   else if (direct) run_all(std::true_type{}, std::false_type{});
   else run_all(std::false_type{}, std::false_type{});
-  if (scatter && !scatter->ok()) throw std::logic_error("sweep_count: a list holds a trigger twice");
+  if (scatter && !scatter->ok())
+    throw std::logic_error("sweep_count: a RowScatter partition overflowed (a list holds a trigger twice)");
 
   if (stats) {
     stats->direct_writes += direct_writes;
