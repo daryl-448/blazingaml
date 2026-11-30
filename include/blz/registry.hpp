@@ -102,6 +102,10 @@ using CpuFn = void (*)(const GraphView&, const Params&, std::span<const std::uin
 // <pattern>_work: the trigger's work estimate, the window size of the pattern's first scan
 // (SPEC §7.4 `sorted`, §7.5 bucketing).
 using WorkFn = std::uint32_t (*)(const GraphView&, const Params&, std::uint32_t e);
+// <pattern>_sg_marks (SPEC v3 §5.3 H11): marks[e - first] for every eid e in [first, last), 0 only
+// for a trigger whose <pattern>_trigger_sg_filter emits nothing. Host only.
+using SgMarksFn = void (*)(const GraphView&, const Params&, std::uint32_t first, std::uint32_t last,
+                           std::uint8_t* marks);
 
 // The CUDA launchers (SPEC §7.5), defined in the generated <stem>_cuda.cu. Every pointer is a
 // device pointer, the GraphView included, and `stream` is a cudaStream_t. They only enqueue work.
@@ -148,6 +152,7 @@ struct PatternInfo {
   bool cpu_slab_scc;         // the CPU driver filters by slab SCC when Params::slab_scc (SPEC v3 §5.3 H1)
   bool cpu_sg_filter;        // the CPU driver filters SG by degree-2 when Params::sg_filter (SPEC v3 §5.3 H2)
   bool one_instance;         // at most one emit per trigger, at the root: may fill a count block (SPEC v3 R7)
+  SgMarksFn cpu_sg_marks;    // the SG trigger marks for the sg_filter driver (SPEC v3 §5.3 H11), or null
 };
 
 // Every pattern blzc compiled into this build, in the order of its spec arguments.

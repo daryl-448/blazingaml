@@ -3,6 +3,7 @@
 // planner: work estimate (sorted schedule, CUDA bucketing): the window size of sources.e1 (X.in), two binary searches
 // planner: CUDA heavy kernel: no root checks; the lanes stride over the scan of sources and each runs every stage nested in its own bindings; lane bin counts are summed across the warp
 // planner: SG fallback degree-2 filter (SPEC v3 §5.3 H2), CPU only, when Params::sg_filter: skip a trigger when W.in has < 2 distinct window neighbours, and skip a binding S when S.out has < 2 distinct window neighbours (necessary for |I| >= 2)
+// planner: SG trigger marks (SPEC v3 §5.3 H11), CPU only, when Params::sg_marks is set: one pass per node over the triggers whose X is that node marks those whose X.in window is non-empty, and one over the triggers whose W is that node those whose W.in window has >= 2 distinct neighbours; the sg_filter driver skips an unmarked trigger, which emits nothing
 #pragma once
 #include <cstdint>
 #include <span>
@@ -71,6 +72,8 @@ BLZ_HD inline std::uint32_t clean_sg_gather_work(const GraphView& g, const Param
 
 // The OpenMP driver (clean_sg_gather_cpu.cpp).
 void clean_sg_gather_cpu(const GraphView& g, const Params& p, std::span<const std::uint32_t> triggers, BlockOut& out, int chunk);
+// The SG trigger marks for that driver (SPEC v3 §5.3 H11).
+void clean_sg_gather_sg_marks(const GraphView& g, const Params& p, std::uint32_t first, std::uint32_t last, std::uint8_t* marks);
 
 // The CUDA launchers (clean_sg_gather_cuda.cu, built with BLZ_ENABLE_CUDA).
 void clean_sg_gather_cuda_bucket(const GraphView& g, const Params& p, std::uint64_t first, std::uint32_t count, std::uint32_t threshold, std::uint8_t* flags, void* stream);

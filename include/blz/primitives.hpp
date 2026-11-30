@@ -201,6 +201,7 @@ struct SlabSccStats;
 struct SgFilterStats {
   std::uint64_t triggers_filtered = 0;
   std::uint64_t bindings_filtered = 0;
+  std::uint64_t marks_skipped = 0;  // triggers skipped by their SG trigger mark (SPEC v3 §5.3 H11)
 };
 
 // Path-hit counters for the CPU count-block sweep fast paths (SPEC v3 §5.3 H3, §4.4 item 6).
@@ -231,6 +232,10 @@ struct Params {
   SgFilterStats* sg_stats = nullptr;  // optional path-hit counters (host only)
   SweepStats* sweep_stats = nullptr;  // optional H3 sweep path-hit counters (host only)
   CpuFuseStats* cpu_fuse_stats = nullptr;  // optional H10 CPU fusion path-hit counters (host only)
+  // SG trigger marks (SPEC v3 §5.3 H11), under sg_filter: when set, the sg_filter driver skips trigger
+  // e if sg_marks[e - sg_marks_first] is 0 (host only; <pattern>_sg_marks builds them).
+  const std::uint8_t* sg_marks = nullptr;
+  std::uint32_t sg_marks_first = 0;
 };
 
 // count_distinct / count_edges (SPEC §5.3): the number of distinct neighbours, or of edges, in

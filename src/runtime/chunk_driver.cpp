@@ -26,6 +26,9 @@ void add(CpuBlockTiming& a, const CpuBlockTiming& b) {
   a.slab_build_seconds += b.slab_build_seconds;
   a.sg_triggers_filtered += b.sg_triggers_filtered;
   a.sg_bindings_filtered += b.sg_bindings_filtered;
+  a.sg_marks_skipped += b.sg_marks_skipped;
+  a.sg_marks_built += b.sg_marks_built;
+  a.sg_marks_seconds += b.sg_marks_seconds;
   a.sweep_direct_writes += b.sweep_direct_writes;
   a.sweep_tie_skipped += b.sweep_tie_skipped;
   a.sweep_range_rank_rows += b.sweep_range_rank_rows;
@@ -48,6 +51,17 @@ void add(CudaBlockTiming& a, const CudaBlockTiming& b) {
   a.light += b.light;
   a.heavy += b.heavy;
   a.saturated += b.saturated;
+}
+
+// A cache for the SG trigger marks (SPEC v3 §5.3 H11) of a CPU block run over `sel`, when one of
+// `pats` has them and `p` turns them on: a contiguous selection only (a sample's marks would cost
+// a whole pass for a few triggers).
+std::optional<SgMarkCache> sg_mark_cache(std::span<const PatternInfo* const> pats, const BlockParams& p,
+                                         const TriggerSel& sel) {
+  if (!p.sg_filter || !p.sg_marks || sel.sampled || sel.first >= sel.last ||
+      std::none_of(pats.begin(), pats.end(), [](const PatternInfo* pi) { return pi->cpu_sg_marks != nullptr; }))
+    return std::nullopt;
+  return SgMarkCache(std::uint32_t(sel.first), std::uint32_t(sel.last));
 }
 
 }  // namespace
@@ -98,7 +112,7 @@ std::uint64_t ChunkDriver::row_buffer_bytes() const {
 }
 
 std::uint64_t ChunkDriver::mine_part(const ProfileBlock& pb, BlockRun& r, const TriggerSel& part, std::uint32_t* out,
-                                     SlabSccCache* slab_cache) {
+                                     SlabSccCache* slab_cache, SgMarkCache* sg_marks) {
   const BlockParams& p = r.params;
   switch (o_.backend) {
     case Backend::oracle:
@@ -106,7 +120,7 @@ std::uint64_t ChunkDriver::mine_part(const ProfileBlock& pb, BlockRun& r, const 
                           : oracle_->mine(pb.block, p, prof_.k_max, part.first, part.last, out);
     case Backend::cpu: {
       const CpuBlockTiming tm =
-          mine_cpu(index_->view(), pb.patterns, p, part, o_.schedule, out, slab_cache, true);
+          mine_cpu(index_->view(), pb.patterns, p, part, o_.schedule, out, slab_cache, true, sg_marks);
       add(r.cpu, tm);
       return tm.saturated;
     }
@@ -126,6 +140,7 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
   r.block = &pb;
   r.params = pb.params;
   r.params.work_limit = o_.work_limit;
+  r.params.sg_marks = r.params.sg_marks && o_.sg_marks;
   const std::uint32_t cols = block_cols(r.params);
   const std::uint64_t rows = sel.rows();
   std::unique_ptr<BlockStream> stream = sink.open({r.name, Cell::u32, rows, cols});
@@ -142,12 +157,17 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
     slab_cache.emplace(index_->view(), r.params.window, lo_eid, hi_eid);
     r.mine_seconds += since(ts0);
   }
+  // Share each pattern's SG trigger marks (SPEC v3 §5.3 H11) across the chunks: mine_cpu builds them
+  // on first use, inside r.mine_seconds.
+  std::optional<SgMarkCache> sg_marks;
+  if (o_.backend == Backend::cpu) sg_marks = sg_mark_cache(pb.patterns, r.params, sel);
   const std::uint64_t part_rows = r.whole ? std::max<std::uint64_t>(rows, 1) : o_.chunk_rows;
   for (std::uint64_t a = 0; a < rows; a += part_rows) {
     const std::uint64_t b = a + std::min(part_rows, rows - a);
     std::uint32_t* buf = rows_buffer(0, (b - a) * cols);
     auto t0 = Clock::now();
-    std::uint64_t sat = mine_part(pb, r, slice(sel, a, b), buf, slab_cache ? &*slab_cache : nullptr);
+    std::uint64_t sat = mine_part(pb, r, slice(sel, a, b), buf, slab_cache ? &*slab_cache : nullptr,
+                                  sg_marks ? &*sg_marks : nullptr);
     r.mine_seconds += since(t0);
     t0 = Clock::now();
     for (std::uint64_t c = a; c < b; c += o_.chunk_rows) {
@@ -179,12 +199,21 @@ std::vector<BlockRun> ChunkDriver::run_fused(const MiningUnit& unit, const Trigg
     r.block = unit.blocks[sl];
     r.params = unit.blocks[sl]->params;
     r.params.work_limit = o_.work_limit;
+    r.params.sg_marks = r.params.sg_marks && o_.sg_marks;
     r.fusion = unit.fusion;
     params[sl] = &r.params;
     streams[sl] = sink.open({r.name, Cell::u32, rows, block_cols(r.params)});
   }
   std::vector<std::uint32_t*> outs(nslots);
   std::vector<std::uint64_t> sat(nslots, 0);
+  // The CPU fusion's SG trigger marks (SPEC v3 §5.3 H11), shared by its chunks and its slots' extra
+  // patterns, which have the same window (mining_units).
+  std::optional<SgMarkCache> sg_marks;
+  if (!gpu_) {
+    std::vector<const PatternInfo*> pats(unit.fusion->members.begin(), unit.fusion->members.end());
+    for (const std::vector<const PatternInfo*>& x : unit.extra) pats.insert(pats.end(), x.begin(), x.end());
+    sg_marks = sg_mark_cache(pats, *params[0], sel);
+  }
   for (std::uint64_t a = 0; a < rows; a += o_.chunk_rows) {
     const std::uint64_t b = a + std::min(o_.chunk_rows, rows - a);
     for (std::size_t sl = 0; sl < nslots; ++sl) outs[sl] = rows_buffer(sl, (b - a) * block_cols(runs[sl].params));
@@ -210,7 +239,8 @@ std::vector<BlockRun> ChunkDriver::run_fused(const MiningUnit& unit, const Trigg
     } else {
       const TriggerSel part = slice(sel, a, b);
       const CpuFusedTiming ftm =
-          mine_cpu_fused(index_->view(), *unit.fusion, params, unit.extra, part, o_.schedule, outs);
+          mine_cpu_fused(index_->view(), *unit.fusion, params, unit.extra, part, o_.schedule, outs,
+                         sg_marks ? &*sg_marks : nullptr);
       // Split the shared fused pass evenly across its blocks plus each block's own remainder patterns,
       // so the sum of block times stays non-overlapping; fused_seconds also records the full pass time.
       const double share_s = ftm.fused.cpu_fuse_seconds / double(nslots);

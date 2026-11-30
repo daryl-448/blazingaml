@@ -9,6 +9,7 @@ import Blz.Chunks
 import Blz.SlabScc
 import Blz.SgFilter
 import Blz.SgFuse
+import Blz.SgMarks
 
 /-!
 # L1: the generated code's shortcuts against SPEC v3 §3.2's rules (T3), for all sizes
@@ -37,4 +38,7 @@ code. `verify/algorithms.sh` builds this library from scratch and fails if any t
 - `SgFuse`: CPU SG + sg_ord one-pass fusion (H10): equal support of `pair_exists` and `pair_latest`
   from T4's contracts, fused intersection count identity in both scan directions, and fused binding
   loop emit identity under shared guards.
+- `SgMarks`: SG trigger marks (H11): one forward pass per node gives every trigger's non-empty and
+  two-distinct window tests exactly (the latter is `has_two_distinct`), the stored marks are their
+  conjunction, and skipping an unmarked trigger leaves the `min_size = 2` emits unchanged.
 -/

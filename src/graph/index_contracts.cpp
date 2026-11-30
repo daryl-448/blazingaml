@@ -5,6 +5,7 @@
 #include <span>
 #include <vector>
 
+#include "blz/sg_marks.hpp"
 #include "blz/slab_scc.hpp"
 
 namespace blz {
@@ -21,6 +22,7 @@ const char* contract_name(Contract c) {
     case Contract::pair_latest: return "pair_latest";
     case Contract::slab_scc: return "slab_scc";
     case Contract::sg_deg2: return "sg_deg2";
+    case Contract::sg_marks: return "sg_marks";
     case Contract::parallel_build: return "parallel_build";
   }
   return "?";
@@ -309,6 +311,55 @@ struct Direction {
   }
 };
 
+// sg_marks (SPEC v3 §5.3 H11): sg_mark_sweep over the triggers of `trig_out` lists with windows in
+// `win_out` lists, against a naive count per trigger: e's node x is its src (out) or dst (in), and
+// its window is x's edges in the window direction (no self-loop under drop) with
+// t - delta + 1 <= ts <= t. An eid in no trigger list (a dropped self-loop) keeps its mark of 1.
+void check_sg_marks(const EdgeList& g, const GraphView& v, std::uint64_t id, SelfLoops mode, std::int32_t windows,
+                    IndexContracts& res) {
+  const std::uint32_t m = std::uint32_t(g.src.size());
+  const auto listed = [&](std::uint32_t e) { return mode == SelfLoops::keep || g.src[e] != g.dst[e]; };
+  const auto bool_text = [](bool b) { return std::string(b ? "true" : "false"); };
+  std::vector<std::uint8_t> marks;
+  for (const bool trig_out : {true, false})
+    for (const bool win_out : {true, false})
+      for (const bool two : {false, true})
+        for (std::int32_t delta = 1; delta <= windows; ++delta)
+          for (const auto [first, last] : {std::pair<std::uint32_t, std::uint32_t>{0, m}, {m > 0, m}, {0, m - (m > 0)}}) {
+            const auto lower = [delta](std::int64_t t) { return t - delta + 1; };
+            marks.assign(last - first, 1);
+            const TCsrView& tl = trig_out ? v.out : v.in;
+            const TCsrView& wl = win_out ? v.out : v.in;
+            if (two) sg_mark_sweep<true>(v, tl, wl, lower, first, last, marks.data());
+            else sg_mark_sweep<false>(v, tl, wl, lower, first, last, marks.data());
+            for (std::uint32_t e = first; e < last; ++e) {
+              bool want = true;
+              if (listed(e)) {
+                const std::uint32_t x = trig_out ? g.src[e] : g.dst[e];
+                const std::int64_t t = g.ts[e];
+                std::vector<std::uint32_t> nbrs;
+                for (std::uint32_t f = 0; f < m; ++f)
+                  if (listed(f) && (win_out ? g.src[f] : g.dst[f]) == x && g.ts[f] >= lower(t) && g.ts[f] <= t) {
+                    const std::uint32_t y = win_out ? g.dst[f] : g.src[f];
+                    if (std::find(nbrs.begin(), nbrs.end(), y) == nbrs.end()) nbrs.push_back(y);
+                  }
+                want = nbrs.size() >= (two ? 2u : 1u);
+              }
+              const bool got = marks[e - first] != 0;
+              ++res.checks[std::size_t(Contract::sg_marks)];
+              if (got == want) continue;
+              ++res.violations[std::size_t(Contract::sg_marks)];
+              if (res.first.empty())
+                res.first = "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " +
+                            edges_text(g) + "), self-loops " + (mode == SelfLoops::drop ? "dropped" : "kept") +
+                            ": sg_marks: sg_mark_sweep<" + (two ? "true" : "false") + ">(" +
+                            (trig_out ? "out" : "in") + "-lists, " + (win_out ? "out" : "in") + "-lists, delta " +
+                            std::to_string(delta) + ", [" + std::to_string(first) + ", " + std::to_string(last) +
+                            ")) marks eid " + std::to_string(e) + " " + bool_text(got) + ", want " + bool_text(want);
+            }
+          }
+}
+
 std::string Direction::where() const {
   return "graph " + std::to_string(id) + " (n = " + std::to_string(g.n) + "; edges, eid: u->v@t: " + edges_text(g) +
          "), self-loops " + (mode == SelfLoops::drop ? "dropped" : "kept") + ", " + (out ? "out" : "in") + "-lists";
@@ -338,6 +389,7 @@ void check_index_contracts(const EdgeList& g, std::uint64_t id, SelfLoops mode, 
     d.check();
     if (!out) d.check_slab_scc(v, windows);
   }
+  check_sg_marks(g, v, id, mode, windows, res);
   if (!had && !res.first.empty()) res.first_graph = id;
 }
 

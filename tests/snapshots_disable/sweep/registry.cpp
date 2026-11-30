@@ -16,7 +16,7 @@ namespace {
 
 
 constexpr PatternInfo kPatterns[] = {
-  {"clean_fan_out", "fan_out", "patterns/clean/clean_fan_out.yaml", "c902a06740b082dcad3678c0200295271a9e68faf000924ae4262697bc7251e1", "delta_fan", {}, &gen::clean_fan_out_cpu, &gen::clean_fan_out_work, BLZ_CUDA_FN(gen::clean_fan_out_cuda_bucket), BLZ_CUDA_FN(gen::clean_fan_out_cuda), false, false, false, true},
+  {"clean_fan_out", "fan_out", "patterns/clean/clean_fan_out.yaml", "c902a06740b082dcad3678c0200295271a9e68faf000924ae4262697bc7251e1", "delta_fan", {}, &gen::clean_fan_out_cpu, &gen::clean_fan_out_work, BLZ_CUDA_FN(gen::clean_fan_out_cuda_bucket), BLZ_CUDA_FN(gen::clean_fan_out_cuda), false, false, false, true, nullptr},
 };
 
 constexpr const char* kDisabled[] = {"sweep"};

@@ -154,6 +154,8 @@ struct FuzzDiff {
   std::uint64_t sg_filter_rows = 0;               // SG fallback degree-2 filter (SPEC v3 §5.3 H2), on CPU
   std::uint64_t sg_filter_triggers_filtered = 0;  // triggers skipped at root (fixed side < 2 distinct)
   std::uint64_t sg_filter_bindings_filtered = 0;  // bindings skipped (bound endpoint < 2 distinct)
+  std::uint64_t sg_marks_rows = 0;     // SG trigger marks (SPEC v3 §5.3 H11), on CPU, under the filter
+  std::uint64_t sg_marks_skipped = 0;  // triggers skipped by their mark
   std::uint64_t cpu_fused_rows = 0;               // CPU SG+sg_ord fusion (SPEC v3 §5.3 H10)
   std::uint64_t cpu_fused_triggers = 0;           // triggers processed by fused CPU driver
   std::uint64_t cpu_fused_bindings = 0;           // surviving bindings entering fused intersection

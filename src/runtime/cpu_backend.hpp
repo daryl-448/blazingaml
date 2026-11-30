@@ -34,12 +34,38 @@ struct CpuBlockTiming {
   double slab_build_seconds = 0;
   std::uint64_t sg_triggers_filtered = 0;    // SPEC v3 §5.3 H2 path-hit counters
   std::uint64_t sg_bindings_filtered = 0;
+  std::uint64_t sg_marks_skipped = 0;        // SPEC v3 §5.3 H11 path-hit counters
+  std::uint64_t sg_marks_built = 0;
+  double sg_marks_seconds = 0;               // building them, inside loop_seconds
   std::uint64_t sweep_direct_writes = 0;     // SPEC v3 §5.3 H3 path-hit counters
   std::uint64_t sweep_tie_skipped = 0;
   std::uint64_t sweep_range_rank_rows = 0;
   std::uint64_t cpu_fuse_triggers = 0;       // SPEC v3 §5.3 H10 path-hit counters
   std::uint64_t cpu_fuse_bindings = 0;
   double cpu_fuse_seconds = 0;               // shared fused pass time (recorded on both fused blocks)
+};
+
+// SG trigger marks (SPEC v3 §5.3 H11) over one contiguous trigger range [first, last): each
+// pattern's are built on first use and shared by the chunks of a block run, as SlabSccCache is.
+class SgMarkCache {
+ public:
+  SgMarkCache(std::uint32_t first, std::uint32_t last) : first_(first), last_(last) {}
+  // pat's marks (pat.cpu_sg_marks non-null) at p's window; marks[e - first()] for e in the range.
+  const std::uint8_t* marks(const GraphView& g, const PatternInfo& pat, const Params& p);
+  std::uint32_t first() const { return first_; }
+  std::uint32_t last() const { return last_; }
+  std::uint64_t built() const { return built_.size(); }
+  double build_seconds() const { return build_s_; }
+
+ private:
+  struct Built {
+    const PatternInfo* pat;
+    std::int64_t span;
+    std::vector<std::uint8_t> marks;
+  };
+  std::uint32_t first_, last_;
+  std::vector<Built> built_;
+  double build_s_ = 0;
 };
 
 // Mines one block with the patterns `pats` (a profile's list for the block, SPEC v2 §3.1; their
@@ -49,10 +75,13 @@ struct CpuBlockTiming {
 // thread count. Throws if `pats` is empty. A pattern planned as a sweep (SPEC v2 §7.1) ignores
 // `schedule`: it walks every list entry, so its cost does not shrink with a trigger sample.
 // When `zeroed_out` is true, the caller guarantees `out` starts all zero, so a single-pattern
-// one_instance count block may write directly without reading row[0] first (H3).
+// one_instance count block may write directly without reading row[0] first (H3). Under
+// p.sg_filter and p.sg_marks, a contiguous selection's SG trigger marks (H11) come from `sg_marks`,
+// which must cover it, or are built here.
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
                         const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
-                        SlabSccCache* slab_cache = nullptr, bool zeroed_out = false);
+                        SlabSccCache* slab_cache = nullptr, bool zeroed_out = false,
+                        SgMarkCache* sg_marks = nullptr);
 
 // CPU SG-pair fusion (SPEC v3 §5.3 H10): runs `f.cpu` once over `sel` into `outs[0]` and `outs[1]`,
 // then runs each slot's unfused remainder patterns `extra[s]` (e.g. clean_sg_scatter into outs[0]).
@@ -63,6 +92,7 @@ struct CpuFusedTiming {
 };
 CpuFusedTiming mine_cpu_fused(const GraphView& g, const FusionInfo& f, std::span<const BlockParams* const> params,
                               std::span<const std::vector<const PatternInfo*>> extra, const TriggerSel& sel,
-                              Schedule schedule, std::span<std::uint32_t* const> outs);
+                              Schedule schedule, std::span<std::uint32_t* const> outs,
+                              SgMarkCache* sg_marks = nullptr);
 
 }  // namespace blz

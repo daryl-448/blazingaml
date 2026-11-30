@@ -56,3 +56,10 @@ any line names `sorryAx`. The expected axioms are `propext`, `Classical.choice` 
 #print axioms Blz.SgFuse.sameSupport_of_earliest_latest
 #print axioms Blz.SgFuse.fused_inter_counts_eq
 #print axioms Blz.SgFuse.fused_binding_loop_eq
+-- SgMarks: SG trigger marks for clean sg and sg_ord (H11)
+#print axioms Blz.SgMarks.le_lastDiff_iff
+#print axioms Blz.SgMarks.marks_nonempty
+#print axioms Blz.SgMarks.marks_two_distinct
+#print axioms Blz.SgMarks.marks_two_distinct_eq
+#print axioms Blz.SgMarks.marks_store_zero
+#print axioms Blz.SgMarks.marks_skip_unchanged

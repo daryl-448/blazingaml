@@ -365,6 +365,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
     out.filtered.slab_bindings += want.cpu.slab_bindings_filtered;
     out.filtered.sg_triggers += want.cpu.sg_triggers_filtered;
     out.filtered.sg_bindings += want.cpu.sg_bindings_filtered;
+    out.filtered.sg_marks_skipped += want.cpu.sg_marks_skipped;
     out.filtered.sweep_direct_writes += want.cpu.sweep_direct_writes;
     out.filtered.sweep_tie_skipped += want.cpu.sweep_tie_skipped;
     out.filtered.sweep_range_rank_rows += want.cpu.sweep_range_rank_rows;
@@ -401,6 +402,7 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
         res.filtered.slab_bindings += local.filtered.slab_bindings;
         res.filtered.sg_triggers += local.filtered.sg_triggers;
         res.filtered.sg_bindings += local.filtered.sg_bindings;
+        res.filtered.sg_marks_skipped += local.filtered.sg_marks_skipped;
         res.filtered.sweep_direct_writes += local.filtered.sweep_direct_writes;
         res.filtered.sweep_tie_skipped += local.filtered.sweep_tie_skipped;
         res.filtered.sweep_range_rank_rows += local.filtered.sweep_range_rank_rows;

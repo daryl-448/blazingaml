@@ -39,6 +39,7 @@ struct BlockParams {
   std::uint64_t work_limit = kDefaultWorkLimit;
   bool slab_scc = true;      // the CPU's slab SCC filter (SPEC v3 §5.3 H1): on by default for clean tcyc
   bool sg_filter = true;     // the CPU's SG degree-2 filter (SPEC v3 §5.3 H2): on by default for clean sg / sg_ord
+  bool sg_marks = true;      // under sg_filter, the CPU's SG trigger marks (SPEC v3 §5.3 H11) for a contiguous selection
 };
 
 // A block's columns: a count block (SPEC v3 R7, no bins) has one, the count; a histogram block one

@@ -135,6 +135,10 @@ struct Plan {
   bool sg_fixed_is_a = false;   // true: operands[0] is the trigger-fixed side; false: operands[1]
   std::string sg_fixed_node;    // trigger node fixed across bindings (W in gather/ord, S in scatter)
   Dir sg_fixed_dir = Dir::in;   // direction of fixed operand
+  // SG trigger marks (SPEC v3 §5.3 H11), on an sg_deg2 plan whose binding scan and fixed operand are
+  // bounded by the window alone: <pattern>_sg_marks precomputes the sg_filter driver's trigger-level
+  // tests with two per-node sweeps, and the driver skips the triggers that fail them.
+  bool sg_marks = false;
   Opts opts;                   // the optimizations this plan was made with
   std::vector<std::string> notes;
 };

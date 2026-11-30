@@ -82,7 +82,8 @@ GeneratedFile emit_registry(const std::vector<ir::Pattern>& patterns, const std:
            p.name + "_work, BLZ_CUDA_FN(gen::" + p.name + "_cuda_bucket), BLZ_CUDA_FN(gen::" + p.name + "_cuda), " +
            (p.plan.sweep ? "true" : "false") + ", " +
            (p.plan.slab_scc ? "true" : "false") + ", " + (p.plan.sg_deg2 ? "true" : "false") + ", " +
-           (p.one_instance ? "true" : "false") + "},");
+           (p.one_instance ? "true" : "false") + ", " +
+           (p.plan.sg_marks ? "&gen::" + p.name + "_sg_marks" : std::string("nullptr")) + "},");
   }
   w.close("};");
   // blzc --disable applies to the whole library (SPEC v2 §7.2).

@@ -35,11 +35,15 @@ enum class Contract {
   // PCsrView::degree and TCsrView::has_two_distinct against exact distinct neighbour counts on
   // every list subrange.
   sg_deg2,
+  // SG trigger marks (include/blz/sg_marks.hpp, SPEC v3 §5.3 H11): sg_mark_sweep, both tests, every
+  // pair of trigger and window list directions, the windows 1..t and three trigger ranges, against
+  // each trigger's window counted from the edge list; marks outside the trigger lists stay 1.
+  sg_marks,
   // Parallel bucketed index builder (src/graph/index.cpp, SPEC v3 §5.5 H8): every T-CSR and P-CSR
   // array and bytes() from IndexBuild::parallel is byte-identical to IndexBuild::serial.
   parallel_build,
 };
-inline constexpr std::size_t kContracts = 11;
+inline constexpr std::size_t kContracts = 12;
 const char* contract_name(Contract c);
 
 struct IndexContracts {

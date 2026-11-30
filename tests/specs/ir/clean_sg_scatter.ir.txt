@@ -29,7 +29,8 @@ level 0 (root)
       // no materialization: I is used only through len(), so the common neighbours that pass the filters are counted
       // e2 in S.out: ts >= t - delta_sg + 1, visible: ts <= t
       // e3 in W.in: ts >= t - delta_sg + 1, visible: ts <= t
-plan depth 1 work sinks split sinks sg_deg2 S.out
+plan depth 1 work sinks split sinks sg_deg2 S.out sg_marks
   // work estimate (sorted schedule, CUDA bucketing): the window size of sinks.e1 (X.out), two binary searches
   // CUDA heavy kernel: no root checks; the lanes stride over the scan of sinks and each runs every stage nested in its own bindings; lane bin counts are summed across the warp
   // SG fallback degree-2 filter (SPEC v3 §5.3 H2), CPU only, when Params::sg_filter: skip a trigger when S.out has < 2 distinct window neighbours, and skip a binding W when W.in has < 2 distinct window neighbours (necessary for |I| >= 2)
+  // SG trigger marks (SPEC v3 §5.3 H11), CPU only, when Params::sg_marks is set: one pass per node over the triggers whose X is that node marks those whose X.out window is non-empty, and one over the triggers whose S is that node those whose S.out window has >= 2 distinct neighbours; the sg_filter driver skips an unmarked trigger, which emits nothing

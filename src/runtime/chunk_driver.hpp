@@ -32,6 +32,7 @@ struct MineOptions {
   std::uint32_t heavy_threshold = kDefaultHeavyThreshold;  // cuda: the light/heavy split
   bool fuse = false, pack = false;                         // cuda (SPEC v2 §8 S7)
   bool cpu_fuse = true;                                    // cpu: SG+sg_ord one-pass fusion (SPEC v3 §5.3 H10)
+  bool sg_marks = true;                                    // cpu: SG trigger marks (SPEC v3 §5.3 H11)
   std::uint64_t work_limit = kDefaultWorkLimit;            // every block's (R11)
   Quirks quirks;                                           // oracle (E16)
   std::uint64_t chunk_rows = kDefaultChunkRows;            // triggers per chunk, > 0
@@ -89,7 +90,7 @@ class ChunkDriver {
   BlockRun run_vstats(const TriggerSel& sel, BlockSink& sink);
   // Block pb's rows of `part` into out (part.rows() rows); returns the lost emits.
   std::uint64_t mine_part(const ProfileBlock& pb, BlockRun& r, const TriggerSel& part, std::uint32_t* out,
-                          SlabSccCache* slab_cache = nullptr);
+                          SlabSccCache* slab_cache = nullptr, SgMarkCache* sg_marks = nullptr);
   // Row buffer `slot`, at least `cells` cells: pinned for cuda, zeroed host memory otherwise
   // (the cpu backend and the oracle add into their rows). Kept for later chunks and runs.
   std::uint32_t* rows_buffer(std::size_t slot, std::uint64_t cells);

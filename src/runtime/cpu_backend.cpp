@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstring>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 
 #include "blz/slab_scc.hpp"
@@ -42,13 +43,35 @@ int compiled_k_max() {
   return k;
 }
 
+const std::uint8_t* SgMarkCache::marks(const GraphView& g, const PatternInfo& pat, const Params& p) {
+  for (const Built& b : built_)
+    if (b.pat == &pat) {
+      if (b.span != p.span) throw std::logic_error("SgMarkCache: one pattern at two windows");
+      return b.marks.data();
+    }
+  const auto t0 = Clock::now();
+  // A moved vector keeps its buffer, so the pointers handed out stay valid as built_ grows.
+  Built& b = built_.emplace_back(Built{&pat, p.span, std::vector<std::uint8_t>(last_ - first_)});
+  pat.cpu_sg_marks(g, p, first_, last_, b.marks.data());
+  build_s_ += since(t0);
+  return b.marks.data();
+}
+
 CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> pats, const BlockParams& p,
                         const TriggerSel& sel, Schedule schedule, std::uint32_t* out,
-                        SlabSccCache* slab_cache, bool zeroed_out) {
+                        SlabSccCache* slab_cache, bool zeroed_out, SgMarkCache* sg_marks) {
   if (pats.empty()) throw std::runtime_error("mine_cpu: no pattern to run");
   if (sel.first > sel.last || sel.last > g.m) throw std::invalid_argument("mine_cpu: bad trigger range");
   for (std::uint32_t e : sel.eids)
     if (e < sel.first || e >= sel.last) throw std::invalid_argument("mine_cpu: sample eid outside its range");
+  // SG trigger marks (SPEC v3 §5.3 H11): a contiguous selection's, from the caller's cache or our own.
+  const bool marks_on = p.sg_filter && p.sg_marks && !sel.sampled && sel.first < sel.last;
+  if (marks_on && sg_marks && (sel.first < sg_marks->first() || sel.last > sg_marks->last()))
+    throw std::invalid_argument("mine_cpu: the SG marks do not cover the trigger range");
+  std::optional<SgMarkCache> own_marks;
+  if (marks_on && !sg_marks) sg_marks = &own_marks.emplace(std::uint32_t(sel.first), std::uint32_t(sel.last));
+  const std::uint64_t marks_built0 = sg_marks ? sg_marks->built() : 0;
+  const double marks_s0 = sg_marks ? sg_marks->build_seconds() : 0;
   SlabSccStats slab_stats;
   SgFilterStats sg_stats;
   SweepStats sweep_stats;
@@ -90,7 +113,12 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
     }
     timing.schedule_seconds += since(t0);
     auto t1 = Clock::now();
-    pat->cpu(g, params, triggers, bo, schedule == Schedule::sorted ? kSortedChunk : kDynamicChunk);
+    Params pp = params;
+    if (marks_on && pat->cpu_sg_marks) {
+      pp.sg_marks = sg_marks->marks(g, *pat, params);
+      pp.sg_marks_first = sg_marks->first();
+    }
+    pat->cpu(g, pp, triggers, bo, schedule == Schedule::sorted ? kSortedChunk : kDynamicChunk);
     timing.loop_seconds += since(t1);
     if (bo.aborted != UINT64_MAX)
       throw WorkLimitExceeded(std::string("cpu, pattern ") + pat->name, bo.aborted, p.work_limit);
@@ -103,6 +131,11 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
   timing.slab_build_seconds = slab_stats.build_seconds;
   timing.sg_triggers_filtered = sg_stats.triggers_filtered;
   timing.sg_bindings_filtered = sg_stats.bindings_filtered;
+  timing.sg_marks_skipped = sg_stats.marks_skipped;
+  if (sg_marks) {
+    timing.sg_marks_built = sg_marks->built() - marks_built0;
+    timing.sg_marks_seconds = sg_marks->build_seconds() - marks_s0;
+  }
   timing.sweep_direct_writes = sweep_stats.direct_writes;
   timing.sweep_tie_skipped = sweep_stats.tie_skipped;
   timing.sweep_range_rank_rows = sweep_stats.range_rank_rows;
@@ -111,7 +144,7 @@ CpuBlockTiming mine_cpu(const GraphView& g, std::span<const PatternInfo* const> 
 
 CpuFusedTiming mine_cpu_fused(const GraphView& g, const FusionInfo& f, std::span<const BlockParams* const> params,
                               std::span<const std::vector<const PatternInfo*>> extra, const TriggerSel& sel,
-                              Schedule schedule, std::span<std::uint32_t* const> outs) {
+                              Schedule schedule, std::span<std::uint32_t* const> outs, SgMarkCache* sg_marks) {
   if (!f.cpu) throw std::invalid_argument("mine_cpu_fused: not a CPU fusion");
   if (params.size() != 2 || outs.size() != 2 || extra.size() != 2)
     throw std::invalid_argument("mine_cpu_fused: expected 2 slots");
@@ -130,8 +163,18 @@ CpuFusedTiming mine_cpu_fused(const GraphView& g, const FusionInfo& f, std::span
 
   SgFilterStats fused_sg_stats;
   CpuFuseStats fuse_stats;
-  const Params fp{params[0]->window, params[0]->work_limit, false, nullptr, nullptr,
-                  params[0]->sg_filter, &fused_sg_stats, nullptr, &fuse_stats};
+  Params fp{params[0]->window, params[0]->work_limit, false, nullptr, nullptr,
+            params[0]->sg_filter, &fused_sg_stats, nullptr, &fuse_stats};
+  // SG trigger marks (SPEC v3 §5.3 H11): the fusion's members share the trigger tests (sg_pair_match),
+  // so the first member's marks serve the fused pass. The cache also serves the slots' extra patterns.
+  const BlockParams& p0 = *params[0];
+  const bool marks_on = p0.sg_filter && p0.sg_marks && !sel.sampled && sel.first < sel.last;
+  if (marks_on && sg_marks && (sel.first < sg_marks->first() || sel.last > sg_marks->last()))
+    throw std::invalid_argument("mine_cpu_fused: the SG marks do not cover the trigger range");
+  std::optional<SgMarkCache> own_marks;
+  if (marks_on && !sg_marks) sg_marks = &own_marks.emplace(std::uint32_t(sel.first), std::uint32_t(sel.last));
+  const std::uint64_t marks_built0 = sg_marks ? sg_marks->built() : 0;
+  const double marks_s0 = sg_marks ? sg_marks->build_seconds() : 0;
 
   CpuFusedTiming res;
   res.slots.resize(2);
@@ -161,16 +204,26 @@ CpuFusedTiming mine_cpu_fused(const GraphView& g, const FusionInfo& f, std::span
   build_order(f.members[0]);
   res.fused.schedule_seconds = since(t0);
   auto t1 = Clock::now();
+  if (marks_on && f.members[0]->cpu_sg_marks) {
+    fp.sg_marks = sg_marks->marks(g, *f.members[0], fp);
+    fp.sg_marks_first = sg_marks->first();
+  }
   f.cpu(g, fp, triggers, bo0, bo1, chunk);
   res.fused.loop_seconds = since(t1);
   res.fused.sg_triggers_filtered = fused_sg_stats.triggers_filtered;
   res.fused.sg_bindings_filtered = fused_sg_stats.bindings_filtered;
+  res.fused.sg_marks_skipped = fused_sg_stats.marks_skipped;
+  if (sg_marks) {
+    res.fused.sg_marks_built = sg_marks->built() - marks_built0;
+    res.fused.sg_marks_seconds = sg_marks->build_seconds() - marks_s0;
+  }
   res.fused.cpu_fuse_triggers = fuse_stats.triggers;
   res.fused.cpu_fuse_bindings = fuse_stats.bindings;
   res.fused.cpu_fuse_seconds = res.fused.schedule_seconds + res.fused.loop_seconds;
   // Each slot's unfused patterns (clean_sg_scatter in sg's slot) add to that slot's rows.
   for (std::size_t sl = 0; sl < 2; ++sl)
-    if (!extra[sl].empty()) res.slots[sl] = mine_cpu(g, extra[sl], *params[sl], sel, schedule, outs[sl]);
+    if (!extra[sl].empty())
+      res.slots[sl] = mine_cpu(g, extra[sl], *params[sl], sel, schedule, outs[sl], nullptr, false, sg_marks);
   res.slots[0].saturated += bo0.saturated;
   res.slots[1].saturated += bo1.saturated;
   return res;

@@ -216,6 +216,9 @@ bool only_output(const Expr& e, const std::string& out) {
   }
 }
 
+// Whether the operand is bounded by the window alone: its range is range(x, lower(t), t, kAnyEid).
+bool window_only(const Operand& o) { return o.hi.empty() && o.lo.size() == 1 && o.lo[0].from_window; }
+
 // The sweep plan's recognition (SPEC v2 §7.1): the pattern's only stage is a root count over the
 // trigger's src.out or dst.in (so that list's entries are exactly the triggers whose src, or
 // dst, is that node), bounded by the window alone, whose element filters see only the element,
@@ -226,7 +229,7 @@ const Stage* sweep_stage(const Pattern& p) {
   if (s.op != Op::count) return nullptr;
   const Operand& o = s.operands[0];
   if (!((o.node == p.src_var && o.dir == Dir::out) || (o.node == p.dst_var && o.dir == Dir::in))) return nullptr;
-  if (!o.hi.empty() || o.lo.size() != 1 || !o.lo[0].from_window) return nullptr;
+  if (!window_only(o)) return nullptr;
   std::set<std::string> nodes = {o.node};
   if (!s.element_var.empty()) nodes.insert(s.element_var);
   for (const Expr& f : s.filters)
@@ -445,6 +448,18 @@ void plan(Pattern& p, const Opts& opts) {
           sg->fixed_node + "." + dir_name(sg->fixed_dir) +
           " has < 2 distinct window neighbours, and skip a binding " + sg->var_node + " when " + sg->var_node + "." +
           dir_name(sg->var_dir) + " has < 2 distinct window neighbours (necessary for |I| >= 2)");
+      const Operand& scan = p.levels[1].binding->operands[0];
+      const Stage& isect = p.levels[1].checks[0];
+      const Operand& fixed = isect.operands[sg->fixed_is_a ? 0 : 1];
+      if (window_only(scan) && window_only(fixed)) {
+        pl.sg_marks = true;
+        pl.notes.push_back(
+            "SG trigger marks (SPEC v3 §5.3 H11), CPU only, when Params::sg_marks is set: one pass per node over the "
+            "triggers whose " + scan.node + " is that node marks those whose " + scan.node + "." + dir_name(scan.dir) +
+            " window is non-empty, and one over the triggers whose " + fixed.node + " is that node those whose " +
+            fixed.node + "." + dir_name(fixed.dir) +
+            " window has >= 2 distinct neighbours; the sg_filter driver skips an unmarked trigger, which emits nothing");
+      }
     }
   }
 

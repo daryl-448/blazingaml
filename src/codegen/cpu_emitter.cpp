@@ -50,6 +50,8 @@ using ir::Stage;
 [[noreturn]] void unsupported(const Loc& loc, const std::string& msg) { dsl::fail("E501", loc, msg); }
 
 std::string tcsr(Dir d) { return d == Dir::out ? "g.out" : "g.in"; }
+const char* const kSgMarksParams =
+    "const GraphView& g, const Params& p, std::uint32_t first, std::uint32_t last, std::uint8_t* marks";
 std::string pcsr(Dir d) { return d == Dir::out ? "g.pout" : "g.pin"; }
 const char* dir_name(Dir d) { return d == Dir::out ? "out" : "in"; }
 
@@ -92,6 +94,10 @@ class CpuEmitter {
     w.line("// The OpenMP driver (" + p_.name + "_cpu.cpp).");
     w.line("void " + fn("cpu") +
            "(const GraphView& g, const Params& p, std::span<const std::uint32_t> triggers, BlockOut& out, int chunk);");
+    if (p_.plan.sg_marks) {
+      w.line("// The SG trigger marks for that driver (SPEC v3 §5.3 H11).");
+      w.line("void " + fn("sg_marks") + "(" + kSgMarksParams + ");");
+    }
     w.line();
     w.line("// The CUDA launchers (" + p_.name + "_cuda.cu, built with BLZ_ENABLE_CUDA).");
     w.line("void " + fn("cuda_bucket") +
@@ -118,6 +124,11 @@ class CpuEmitter {
       w.line("#include <optional>");
       w.line("#include \"blz/slab_scc.hpp\"");
     }
+    if (p_.plan.sg_marks) {
+      w.line();
+      w.line("#include <algorithm>");
+      w.line("#include \"blz/sg_marks.hpp\"");
+    }
     w.line();
     w.line("namespace blz::gen {");
     w.line();
@@ -131,6 +142,10 @@ class CpuEmitter {
       sg_filter_ = true;
       trigger_fn(w);
       sg_filter_ = false;
+      w.line();
+    }
+    if (p_.plan.sg_marks) {
+      sg_marks_fn(w);
       w.line();
     }
     if (p_.work_limit) {
@@ -204,11 +219,15 @@ class CpuEmitter {
         w.close();
       }
       if (p_.plan.sg_deg2) {
+        const bool marks = p_.plan.sg_marks;
         w.open("if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)");
-        w.line("std::uint64_t trig_filt = 0, bind_filt = 0;");
-        w.line("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated, trig_filt, bind_filt)");
+        w.line(std::string("std::uint64_t trig_filt = 0, bind_filt = 0") + (marks ? ", marks_skip = 0" : "") + ";");
+        if (marks) marks_ptr(w);
+        w.line(std::string("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : saturated, trig_filt, bind_filt") +
+               (marks ? ", marks_skip" : "") + ")");
         w.open("for (std::int64_t i = 0; i < count; ++i) {");
         w.line("const std::uint32_t e = triggers[std::size_t(i)];");
+        if (marks) marks_skip(w);
         w.line("RowSink sink = out.sink(e);");
         w.line(fn("trigger_sg_filter") + "(g, p, e, sink, trig_filt, bind_filt);");
         w.line("saturated += sink.saturated;");
@@ -216,6 +235,7 @@ class CpuEmitter {
         w.open("if (p.sg_stats) {");
         w.line("p.sg_stats->triggers_filtered += trig_filt;");
         w.line("p.sg_stats->bindings_filtered += bind_filt;");
+        if (marks) w.line("p.sg_stats->marks_skipped += marks_skip;");
         w.close();
         w.line("out.saturated += saturated;");
         w.line("return;");
@@ -363,11 +383,15 @@ class CpuEmitter {
            "BlockOut& out0, BlockOut& out1, int chunk) {");
     w.line("const std::int64_t count = std::int64_t(triggers.size());");
     w.line("std::uint64_t sat0 = 0, sat1 = 0, fused_binds = 0;");
+    const bool marks = p_.plan.sg_marks;
     w.open("if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)");
-    w.line("std::uint64_t trig_filt = 0, bind_filt = 0;");
-    w.line("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : sat0, sat1, trig_filt, bind_filt, fused_binds)");
+    w.line(std::string("std::uint64_t trig_filt = 0, bind_filt = 0") + (marks ? ", marks_skip = 0" : "") + ";");
+    if (marks) marks_ptr(w);
+    w.line(std::string("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : sat0, sat1, trig_filt, bind_filt, fused_binds") +
+           (marks ? ", marks_skip" : "") + ")");
     w.open("for (std::int64_t i = 0; i < count; ++i) {");
     w.line("const std::uint32_t e = triggers[std::size_t(i)];");
+    if (marks) marks_skip(w);
     w.line("RowSink sink0 = out0.sink(e);");
     w.line("RowSink sink1 = out1.sink(e);");
     w.line("fused_" + fused_id + "_trigger_sg_filter(g, p, e, sink0, sink1, trig_filt, bind_filt, fused_binds);");
@@ -377,6 +401,7 @@ class CpuEmitter {
     w.open("if (p.sg_stats) {");
     w.line("p.sg_stats->triggers_filtered += trig_filt;");
     w.line("p.sg_stats->bindings_filtered += bind_filt;");
+    if (marks) w.line("p.sg_stats->marks_skipped += marks_skip;");
     w.close();
     w.open("if (p.cpu_fuse_stats) {");
     w.line("p.cpu_fuse_stats->triggers += std::uint64_t(count);");
@@ -405,6 +430,43 @@ class CpuEmitter {
   }
 
  private:
+  // <pattern>_sg_marks (SPEC v3 §5.3 H11, plan.sg_marks): the sg_filter driver's two trigger-level
+  // tests, the binding scan's window non-empty and the fixed endpoint's window holding two distinct
+  // neighbours, for every trigger at once by sg_mark_sweep (include/blz/sg_marks.hpp). A node's
+  // out-list holds the triggers whose src it is, its in-list those whose dst it is.
+  void sg_marks_fn(Writer& w) {
+    const Operand& scan = p_.levels[1].binding->operands[0];
+    const Stage& isect = p_.levels[1].checks[0];
+    const Operand& fixed = p_.plan.sg_fixed_is_a ? isect.operands[0] : isect.operands[1];
+    const auto triggers_of = [&](const std::string& n) { return std::string(n == p_.src_var ? "g.out" : "g.in"); };
+    const auto lower = [&](const Operand& o) {
+      return "[&](std::int64_t t) -> std::int64_t { return " + lo_of(o.lo_incl) + "; }";
+    };
+    w.line("// SG trigger marks (SPEC v3 §5.3 H11): marks[e - first] for every eid e in [first, last) is 0 when");
+    w.line("// " + scan.node + "." + dir_name(scan.dir) + "'s window is empty (stage " + p_.levels[1].binding->id +
+           " binds nothing) or " + fixed.node + "." + dir_name(fixed.dir) +
+           "'s holds < 2 distinct neighbours (H2's trigger filter), else 1, as for an eid in no list (R1).");
+    w.open("void " + fn("sg_marks") + "(" + kSgMarksParams + ") {");
+    w.line("const std::int64_t " + id("p_", p_.span_param) + " = p.span;");
+    w.line("std::fill(marks, marks + (last - first), std::uint8_t(1));");
+    w.line("sg_mark_sweep<false>(g, " + triggers_of(scan.node) + ", " + tcsr(scan.dir) + ", " + lower(scan) +
+           ", first, last, marks);  // " + scan.node + "." + dir_name(scan.dir) + " non-empty");
+    w.line("sg_mark_sweep<true>(g, " + triggers_of(fixed.node) + ", " + tcsr(fixed.dir) + ", " + lower(fixed) +
+           ", first, last, marks);  // " + fixed.node + "." + dir_name(fixed.dir) + " two distinct");
+    w.close();
+  }
+
+  // The sg_filter driver's marks (SPEC v3 §5.3 H11): the runtime sets them for a contiguous selection.
+  static void marks_ptr(Writer& w) {
+    w.line("const std::uint8_t* const marks = p.sg_marks;  // SG trigger marks (SPEC v3 §5.3 H11), or null");
+  }
+  static void marks_skip(Writer& w) {
+    w.open("if (marks && !marks[e - p.sg_marks_first]) {  // it would emit nothing");
+    w.line("++marks_skip;");
+    w.line("continue;");
+    w.close();
+  }
+
   std::string fn(const char* what) const { return p_.name + "_" + what; }
   const ir::Opts& opts() const { return p_.plan.opts; }
 
