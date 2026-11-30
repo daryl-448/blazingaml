@@ -77,7 +77,7 @@ MineOptions options(Backend be) {
 TEST_CASE("chunk driver: any chunk size gives one chunk's rows, on every backend and selection") {
   const std::vector<Profile> profiles = {load_profile(kProfiles + "clean_all.yaml"),
                                          load_profile(kProfiles + "clean_e16_q8.yaml")};  // fan and degree histograms
-  std::uint64_t fused = 0, whole = 0, nonzero = 0;
+  std::uint64_t fused = 0, cpu_fused = 0, whole = 0, nonzero = 0;
   for (const Profile& base : profiles)
     for (const FuzzSetting setting : {FuzzSetting::dense, FuzzSetting::sparse})
       for (std::uint64_t seed = 0, used = 0; used < 3; ++seed) {
@@ -104,6 +104,14 @@ TEST_CASE("chunk driver: any chunk size gives one chunk's rows, on every backend
               CHECK(r.out.rows == sel.rows());
               CHECK(r.out.chunks == (sel.rows() > 0));
               whole += r.whole;
+              if (be == Backend::cpu && r.fusion) ++cpu_fused;
+            }
+            if (be == Backend::cpu) {
+              MineOptions unfused_o = o;
+              unfused_o.cpu_fuse = false;
+              const Mined unfused = mine(fg, amount, prof, unfused_o, sel);
+              CHECK(same(unfused, one));
+              for (const BlockRun& r : unfused.runs) CHECK(r.fusion == nullptr);
             }
             if (be == Backend::oracle && sel.spec == "all") oracle_all = one;
             if (sel.spec == "all") CHECK(same(one, *oracle_all));  // the backends agree
@@ -131,6 +139,7 @@ TEST_CASE("chunk driver: any chunk size gives one chunk's rows, on every backend
         }
       }
   CHECK((fused > 0) == cuda_built());
+  CHECK((cpu_fused > 0) == disabled_optimizations().empty());
   CHECK(whole > 0);    // the cpu's sweep blocks, mined once and delivered in chunks
   CHECK(nonzero > 0);  // the rows compared are not all zero
 }

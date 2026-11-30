@@ -163,13 +163,14 @@ def missing(name, build, r):
             "cuda-fuse-pack": ["light_kernel_triggers", "heavy_kernel_triggers", "fused_rows"]}
     slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"]
     sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered"] * (build != "rel-noopt")
+    cpu_fuse = ["cpu_fused_rows", "cpu_fused_triggers", "cpu_fused_bindings"] * (build != "rel-noopt")
     sw_clean = ["sweep_tie_skipped", "sweep_range_rank_rows"] * (build != "rel-noopt")
     sw_direct = ["sweep_direct_writes"] * (build != "rel-noopt")
-    need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + slab + sg
-    need["cpu-alone"] = ["sweep_rows"] + sw_clean + slab + sg
+    need["cpu"] = ["sweep_rows"] * (build == "rel") + sw_clean * (build == "rel") + slab + sg + cpu_fuse
+    need["cpu-alone"] = ["sweep_rows"] + sw_clean + slab + sg + cpu_fuse
     # Through the chunk driver (SPEC v3 H7): cpu runs dynamic; a sweep block on cpu is mined once
     # and put in chunks (sweep_rows).
-    need["cpu-chunks"] = ["sweep_rows"] + sw_clean + sw_direct + slab + sg
+    need["cpu-chunks"] = ["sweep_rows"] + sw_clean + sw_direct + slab + sg + cpu_fuse
     need["cuda-chunks"] = need["cuda"]
     need["cuda-fuse-pack-chunks"] = need["cuda-fuse-pack"]
     zero = [k for k in need.get(check, []) if not op[k]]
@@ -184,7 +185,7 @@ def missing(name, build, r):
         zero += [what for what, key, wanted in [
             ("run over a range", "range_runs", True), ("run over a sample", "sampled_runs", check == "cpu-chunks"),
             ("sweep stream put in chunks", "whole_streams", check == "cpu-chunks"),
-            ("fused stream", "fused_streams", check == "cuda-fuse-pack-chunks")] if wanted and not cd[key]]
+            ("fused stream", "fused_streams", check == "cuda-fuse-pack-chunks" or (check == "cpu-chunks" and build != "rel-noopt"))] if wanted and not cd[key]]
     return "no " + ", ".join(zero) if zero else None
 
 rows, bad = [], 0

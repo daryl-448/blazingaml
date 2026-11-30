@@ -31,6 +31,7 @@ struct MineOptions {
   Schedule schedule = Schedule::dynamic;                   // cpu
   std::uint32_t heavy_threshold = kDefaultHeavyThreshold;  // cuda: the light/heavy split
   bool fuse = false, pack = false;                         // cuda (SPEC v2 §8 S7)
+  bool cpu_fuse = true;                                    // cpu: SG+sg_ord one-pass fusion (SPEC v3 §5.3 H10)
   std::uint64_t work_limit = kDefaultWorkLimit;            // every block's (R11)
   Quirks quirks;                                           // oracle (E16)
   std::uint64_t chunk_rows = kDefaultChunkRows;            // triggers per chunk, > 0
@@ -84,7 +85,7 @@ class ChunkDriver {
 
  private:
   BlockRun run_block(const ProfileBlock& pb, const TriggerSel& sel, BlockSink& sink);
-  std::vector<BlockRun> run_fused(const CudaUnit& unit, const TriggerSel& sel, BlockSink& sink);
+  std::vector<BlockRun> run_fused(const MiningUnit& unit, const TriggerSel& sel, BlockSink& sink);
   BlockRun run_vstats(const TriggerSel& sel, BlockSink& sink);
   // Block pb's rows of `part` into out (part.rows() rows); returns the lost emits.
   std::uint64_t mine_part(const ProfileBlock& pb, BlockRun& r, const TriggerSel& part, std::uint32_t* out,
@@ -103,7 +104,7 @@ class ChunkDriver {
   std::optional<DeviceGraph> dev_;
   std::optional<CudaMiner> miner_;
   std::vector<std::unique_ptr<PinnedBuffer>> pinned_;
-  std::vector<std::uint32_t> host_;
+  std::vector<std::vector<std::uint32_t>> host_;
   std::vector<double> vstats_;
 };
 

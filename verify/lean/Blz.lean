@@ -8,6 +8,7 @@ import Blz.Sweep
 import Blz.Chunks
 import Blz.SlabScc
 import Blz.SgFilter
+import Blz.SgFuse
 
 /-!
 # L1: the generated code's shortcuts against SPEC v3 §3.2's rules (T3), for all sizes
@@ -33,4 +34,7 @@ code. `verify/algorithms.sh` builds this library from scratch and fails if any t
 - `SgFilter`: SG fallback degree-2 filter for clean sg and sg_ord (H2): `has_two_distinct`
   exactness, global `PCsrView::degree` containment, completeness for unordered (R6a) and ordered
   (R6b) SG, and unchanged `min_size = 2` histogram emits.
+- `SgFuse`: CPU SG + sg_ord one-pass fusion (H10): equal support of `pair_exists` and `pair_latest`
+  from T4's contracts, fused intersection count identity in both scan directions, and fused binding
+  loop emit identity under shared guards.
 -/

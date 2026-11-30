@@ -1111,7 +1111,8 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
            n(d.slab_scc_rows) + " (filtered " +
            n(d.slab_scc_triggers_filtered) + " triggers, " + n(d.slab_scc_bindings_filtered) +
            " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " + n(d.sg_filter_triggers_filtered) +
-           " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings)";
+           " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings), cpu-fused rows " + n(d.cpu_fused_rows) +
+           " (" + n(d.cpu_fused_triggers) + " triggers, " + n(d.cpu_fused_bindings) + " bindings)";
   else {
     line = "light-kernel triggers " + n(d.light_triggers) + ", heavy-kernel triggers " + n(d.heavy_triggers);
     if (fuse) line += ", fused rows " + n(d.fused_rows);
@@ -1129,6 +1130,9 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
           {"sg_filter_rows", d.sg_filter_rows},
           {"sg_filter_triggers_filtered", d.sg_filter_triggers_filtered},
           {"sg_filter_bindings_filtered", d.sg_filter_bindings_filtered},
+          {"cpu_fused_rows", d.cpu_fused_rows},
+          {"cpu_fused_triggers", d.cpu_fused_triggers},
+          {"cpu_fused_bindings", d.cpu_fused_bindings},
           {"fused_rows", d.fused_rows},
           {"packed_rows_by_width", {{"1", d.packed_rows[0]}, {"2", d.packed_rows[1]}, {"4", d.packed_rows[2]}}},
           {"light_kernel_triggers", d.light_triggers},
@@ -1465,16 +1469,18 @@ int metamorphic(const std::string& seeds, const std::string& bins_opt, const std
   if (be == blz::Backend::cpu) {
     const auto& f = r.filtered;
     std::printf("  filtered: slab-scc %llu triggers, %llu bindings; sg-filter %llu triggers, %llu bindings; "
-                "sweep direct %llu, tie-skipped %llu, range-rank %llu\n",
+                "sweep direct %llu, tie-skipped %llu, range-rank %llu; cpu-fuse %llu triggers, %llu bindings\n",
                 (unsigned long long)f.slab_triggers, (unsigned long long)f.slab_bindings,
                 (unsigned long long)f.sg_triggers, (unsigned long long)f.sg_bindings,
                 (unsigned long long)f.sweep_direct_writes, (unsigned long long)f.sweep_tie_skipped,
-                (unsigned long long)f.sweep_range_rank_rows);
+                (unsigned long long)f.sweep_range_rank_rows, (unsigned long long)f.cpu_fuse_triggers,
+                (unsigned long long)f.cpu_fuse_bindings);
     res["path_hits"]["slab_scc"] = {{"triggers_filtered", f.slab_triggers}, {"bindings_filtered", f.slab_bindings}};
     res["path_hits"]["sg_filter"] = {{"triggers_filtered", f.sg_triggers}, {"bindings_filtered", f.sg_bindings}};
     res["path_hits"]["sweep"] = {{"direct_writes", f.sweep_direct_writes},
                                  {"tie_skipped", f.sweep_tie_skipped},
                                  {"range_rank_rows", f.sweep_range_rank_rows}};
+    res["path_hits"]["cpu_fuse"] = {{"triggers", f.cpu_fuse_triggers}, {"bindings", f.cpu_fuse_bindings}};
   }
   if (bad) std::printf("%s\n", res.dump(1).c_str());
   merge_report(report, name, res);
@@ -1653,6 +1659,7 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
                           {"heavy_threshold", threshold_name(o.heavy_threshold)},
                           {"fuse", o.fuse},
                           {"pack", o.pack},
+                          {"cpu_fuse", o.cpu_fuse},
                           {"work_limit", o.work_limit},
                           {"disabled_optimizations", disabled_json()}}},
                         {"chunk_rows", o.chunk_rows},
@@ -1705,7 +1712,13 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
           jb[r.name]["sweep_h3"] = {{"direct_writes", r.cpu.sweep_direct_writes},
                                     {"tie_skipped", r.cpu.sweep_tie_skipped},
                                     {"range_rank_rows", r.cpu.sweep_range_rank_rows}};
-        if (r.fusion) jb[r.name]["fused"] = r.fusion->name;  // `mine_seconds` is the fusion's
+        if (r.fusion) {
+          jb[r.name]["fused"] = r.fusion->name;
+          if (o.backend == blz::Backend::cpu)
+            jb[r.name]["cpu_fuse"] = {{"triggers", r.cpu.cpu_fuse_triggers},
+                                      {"bindings", r.cpu.cpu_fuse_bindings},
+                                      {"fused_seconds", r.cpu.cpu_fuse_seconds}};
+        }
         if (r.out.rows != sel.rows()) ++rep_errors;
         char buf[160];
         std::snprintf(buf, sizeof buf, "\n  %-14s %8.3f s  fnv1a=%llu", r.name.c_str(), bs,
@@ -1796,7 +1809,7 @@ int main(int argc, char** argv) {
   int threads = 0;
   std::uint64_t edges = 0;  // mine --edges (0: every edge)
   std::uint32_t heavy = blz::kDefaultHeavyThreshold;
-  bool fuse = false, pack = false;
+  bool fuse = false, pack = false, no_cpu_fuse = false;
   std::uint64_t work_limit = blz::kDefaultWorkLimit, chunk_rows = blz::kDefaultChunkRows;
   // The flags of mine and measure that choose the backend and its options (blz::MineOptions).
   const auto add_backend_flags = [&](CLI::App* sub) {
@@ -1810,6 +1823,8 @@ int main(int argc, char** argv) {
                   "cuda backend: mine each compiled fusion's blocks in one kernel (SPEC v2 §8 S7), same rows");
     sub->add_flag("--pack", pack,
                   "cuda backend: copy the rows as uint8 or uint16 where they fit (SPEC v2 §8 S7), same rows");
+    sub->add_flag("--no-cpu-fuse", no_cpu_fuse,
+                  "cpu backend: disable SG+sg_ord one-pass fusion (SPEC v3 §5.3 H10)");
     sub->add_option("--chunk-rows", chunk_rows, "triggers per chunk: rows reach the sink in chunks (SPEC v3 H7, §5.1)");
   };
   const auto mine_options = [&](const std::string& quirks) {
@@ -1819,6 +1834,7 @@ int main(int argc, char** argv) {
     o.heavy_threshold = heavy;
     o.fuse = fuse;
     o.pack = pack;
+    o.cpu_fuse = !no_cpu_fuse;
     o.work_limit = work_limit;
     o.quirks = blz::parse_quirks(quirks);
     o.chunk_rows = chunk_rows;

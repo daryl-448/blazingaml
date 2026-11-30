@@ -210,6 +210,12 @@ struct SweepStats {
   std::uint64_t range_rank_rows = 0;    // triggers counted via hi - lo (trivial keep, non-distinct)
 };
 
+// Path-hit counters for CPU SG+sg_ord fusion (SPEC v3 §5.3 H10, §4.4 item 6).
+struct CpuFuseStats {
+  std::uint64_t triggers = 0;  // triggers processed by a fused CPU driver
+  std::uint64_t bindings = 0;  // surviving bindings entering the fused intersection loop
+};
+
 // A pattern's runtime parameters: its window span (seconds), taken from its block's config. The
 // visibility is timestamp's (SPEC v3 R3): generated code ends every range and probe at ts <= t.
 struct Params {
@@ -224,6 +230,7 @@ struct Params {
   bool sg_filter = true;
   SgFilterStats* sg_stats = nullptr;  // optional path-hit counters (host only)
   SweepStats* sweep_stats = nullptr;  // optional H3 sweep path-hit counters (host only)
+  CpuFuseStats* cpu_fuse_stats = nullptr;  // optional H10 CPU fusion path-hit counters (host only)
 };
 
 // count_distinct / count_edges (SPEC §5.3): the number of distinct neighbours, or of edges, in

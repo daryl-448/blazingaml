@@ -17,6 +17,7 @@
 #include "runtime/clean_vstats.hpp"
 #include "runtime/cpu_backend.hpp"
 #include "runtime/cuda_backend.hpp"
+#include "runtime/fusion.hpp"
 
 namespace blz {
 
@@ -77,6 +78,64 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
     }
   }
   out.rows.resize(runs.size());
+  if (be == Backend::cpu) {
+    // Group matching SG+sg_ord blocks into CPU fused units (SPEC v3 §5.3 H10) so metamorphic runs
+    // exercise the fused path and record its path hits.
+    std::vector<ProfileBlock> pbs;
+    pbs.reserve(prof.blocks.size());
+    for (const ProfileBlock& pb : prof.blocks) {
+      ProfileBlock q = pb;
+      q.params = BlockParams{window, bins[int(pb.block)]};
+      q.params.work_limit = work_limit;
+      pbs.push_back(std::move(q));
+    }
+    std::vector<const ProfileBlock*> ptrs;
+    ptrs.reserve(pbs.size());
+    for (const ProfileBlock& pb : pbs) ptrs.push_back(&pb);
+    const std::vector<MiningUnit> units = cpu_units(ptrs, true);
+    for (const MiningUnit& u : units) {
+      if (u.fusion) {
+        const std::size_t nslots = u.blocks.size();
+        std::vector<const BlockParams*> pp(nslots);
+        std::vector<std::uint32_t*> outs(nslots);
+        for (std::size_t sl = 0; sl < nslots; ++sl) {
+          const ProfileBlock& pb = *u.blocks[sl];
+          std::vector<std::uint32_t>& r = out.rows[0][int(pb.block)];
+          r.assign(m * block_cols(pb.params), 0);
+          pp[sl] = &pb.params;
+          outs[sl] = r.data();
+        }
+        const CpuFusedTiming ft =
+            mine_cpu_fused(index->view(), *u.fusion, pp, u.extra, all, Schedule::dynamic, outs);
+        out.cpu.sg_triggers_filtered += ft.fused.sg_triggers_filtered;
+        out.cpu.sg_bindings_filtered += ft.fused.sg_bindings_filtered;
+        out.cpu.cpu_fuse_triggers += ft.fused.cpu_fuse_triggers;
+        out.cpu.cpu_fuse_bindings += ft.fused.cpu_fuse_bindings;
+        for (const CpuBlockTiming& st : ft.slots) {
+          out.cpu.sg_triggers_filtered += st.sg_triggers_filtered;
+          out.cpu.sg_bindings_filtered += st.sg_bindings_filtered;
+        }
+        continue;
+      }
+      const ProfileBlock& pb = *u.blocks.front();
+      std::vector<std::uint32_t>& r = out.rows[0][int(pb.block)];
+      r.assign(m * block_cols(pb.params), 0);
+      try {
+        const CpuBlockTiming ti =
+            mine_cpu(index->view(), pb.patterns, pb.params, all, Schedule::dynamic, r.data(), nullptr, true);
+        out.cpu.slab_triggers_filtered += ti.slab_triggers_filtered;
+        out.cpu.slab_bindings_filtered += ti.slab_bindings_filtered;
+        out.cpu.sg_triggers_filtered += ti.sg_triggers_filtered;
+        out.cpu.sg_bindings_filtered += ti.sg_bindings_filtered;
+        out.cpu.sweep_direct_writes += ti.sweep_direct_writes;
+        out.cpu.sweep_tie_skipped += ti.sweep_tie_skipped;
+        out.cpu.sweep_range_rank_rows += ti.sweep_range_rank_rows;
+      } catch (const WorkLimitExceeded&) {
+        out.limited[int(pb.block)] = true;
+      }
+    }
+    return out;
+  }
   for (std::size_t t = 0; t < runs.size(); ++t)
     for (const ProfileBlock& pb : prof.blocks) {
       BlockParams p{window, bins[int(pb.block)]};
@@ -91,18 +150,8 @@ Mined mine_all(const Graph& g, const Profile& prof, Backend be, std::int32_t win
             if (pb.block == Block::sg && pb.patterns.size() == 1) oracle->mine_sg_gather(p, 0, m, r.data());
             else oracle->mine(pb.block, p, prof.k_max, 0, m, r.data());
             break;
-          case Backend::cpu: {
-            const CpuBlockTiming ti =
-                mine_cpu(index->view(), pb.patterns, p, all, Schedule::dynamic, r.data(), nullptr, true);
-            out.cpu.slab_triggers_filtered += ti.slab_triggers_filtered;
-            out.cpu.slab_bindings_filtered += ti.slab_bindings_filtered;
-            out.cpu.sg_triggers_filtered += ti.sg_triggers_filtered;
-            out.cpu.sg_bindings_filtered += ti.sg_bindings_filtered;
-            out.cpu.sweep_direct_writes += ti.sweep_direct_writes;
-            out.cpu.sweep_tie_skipped += ti.sweep_tie_skipped;
-            out.cpu.sweep_range_rank_rows += ti.sweep_range_rank_rows;
+          case Backend::cpu:
             break;
-          }
           case Backend::cuda: miner->mine(*dg, pb.patterns, p, 0, m, runs[t], r.data()); break;
         }
       } catch (const WorkLimitExceeded&) {
@@ -319,6 +368,8 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
     out.filtered.sweep_direct_writes += want.cpu.sweep_direct_writes;
     out.filtered.sweep_tie_skipped += want.cpu.sweep_tie_skipped;
     out.filtered.sweep_range_rank_rows += want.cpu.sweep_range_rank_rows;
+    out.filtered.cpu_fuse_triggers += want.cpu.cpu_fuse_triggers;
+    out.filtered.cpu_fuse_bindings += want.cpu.cpu_fuse_bindings;
     for (std::uint64_t e = 0; e < want.vs.size() / kVstatsCols; ++e)
       out.vstats_nonzero_rows += std::any_of(want.vs.begin() + std::ptrdiff_t(e * kVstatsCols),
                                              want.vs.begin() + std::ptrdiff_t((e + 1) * kVstatsCols),
@@ -353,6 +404,8 @@ MetamorphicResult metamorphic(const Profile& prof, Backend be, std::uint64_t s0,
         res.filtered.sweep_direct_writes += local.filtered.sweep_direct_writes;
         res.filtered.sweep_tie_skipped += local.filtered.sweep_tie_skipped;
         res.filtered.sweep_range_rank_rows += local.filtered.sweep_range_rank_rows;
+        res.filtered.cpu_fuse_triggers += local.filtered.cpu_fuse_triggers;
+        res.filtered.cpu_fuse_bindings += local.filtered.cpu_fuse_bindings;
         for (std::size_t b = 0; b < kAllBlocks.size(); ++b) {
           res.limited_graphs[b] += local.limited_graphs[b];
           res.nonzero_rows[b] += local.nonzero_rows[b];

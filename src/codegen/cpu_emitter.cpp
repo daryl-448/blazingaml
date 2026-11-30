@@ -338,6 +338,72 @@ class CpuEmitter {
     return w.str();
   }
 
+  // CPU SG-pair fusion (SPEC v3 §5.3 H10): emits fused_<id>_trigger, fused_<id>_trigger_sg_filter
+  // and fused_<id>_cpu into `w`. `this` is constructed on the ordered pattern `o`, which matches
+  // the unordered pattern `u` everywhere except for its intersection order constraint.
+  void fused_pair_code(Writer& w, const std::string& fused_id, const ir::Pattern& u) {
+    const Stage& u_isect = u.levels[1].checks[0];
+    fused_pair_ = true;
+    fused_id_ = fused_id;
+    fused_u_name_ = u.name;
+    fused_u_block_ = u.block;
+    fused_u_min_size_ = u_isect.emit->min_size;
+    sg_filter_ = false;
+    trigger_fn(w);
+    w.line();
+    sg_filter_ = true;
+    trigger_fn(w);
+    sg_filter_ = false;
+    fused_pair_ = false;
+    w.line();
+    w.line("// Each trigger writes only its own rows in out0 (" + u.block + ") and out1 (" + p_.block +
+           "), so the loop needs no atomics.");
+    w.open("void fused_" + fused_id +
+           "_cpu(const GraphView& g, const Params& p, std::span<const std::uint32_t> triggers, "
+           "BlockOut& out0, BlockOut& out1, int chunk) {");
+    w.line("const std::int64_t count = std::int64_t(triggers.size());");
+    w.line("std::uint64_t sat0 = 0, sat1 = 0, fused_binds = 0;");
+    w.open("if (p.sg_filter) {  // SG fallback degree-2 filter (SPEC v3 §5.3 H2)");
+    w.line("std::uint64_t trig_filt = 0, bind_filt = 0;");
+    w.line("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : sat0, sat1, trig_filt, bind_filt, fused_binds)");
+    w.open("for (std::int64_t i = 0; i < count; ++i) {");
+    w.line("const std::uint32_t e = triggers[std::size_t(i)];");
+    w.line("RowSink sink0 = out0.sink(e);");
+    w.line("RowSink sink1 = out1.sink(e);");
+    w.line("fused_" + fused_id + "_trigger_sg_filter(g, p, e, sink0, sink1, trig_filt, bind_filt, fused_binds);");
+    w.line("sat0 += sink0.saturated;");
+    w.line("sat1 += sink1.saturated;");
+    w.close();
+    w.open("if (p.sg_stats) {");
+    w.line("p.sg_stats->triggers_filtered += trig_filt;");
+    w.line("p.sg_stats->bindings_filtered += bind_filt;");
+    w.close();
+    w.open("if (p.cpu_fuse_stats) {");
+    w.line("p.cpu_fuse_stats->triggers += std::uint64_t(count);");
+    w.line("p.cpu_fuse_stats->bindings += fused_binds;");
+    w.close();
+    w.line("out0.saturated += sat0;");
+    w.line("out1.saturated += sat1;");
+    w.line("return;");
+    w.close();
+    w.line("#pragma omp parallel for schedule(dynamic, chunk) reduction(+ : sat0, sat1, fused_binds)");
+    w.open("for (std::int64_t i = 0; i < count; ++i) {");
+    w.line("const std::uint32_t e = triggers[std::size_t(i)];");
+    w.line("RowSink sink0 = out0.sink(e);");
+    w.line("RowSink sink1 = out1.sink(e);");
+    w.line("fused_" + fused_id + "_trigger(g, p, e, sink0, sink1, fused_binds);");
+    w.line("sat0 += sink0.saturated;");
+    w.line("sat1 += sink1.saturated;");
+    w.close();
+    w.open("if (p.cpu_fuse_stats) {");
+    w.line("p.cpu_fuse_stats->triggers += std::uint64_t(count);");
+    w.line("p.cpu_fuse_stats->bindings += fused_binds;");
+    w.close();
+    w.line("out0.saturated += sat0;");
+    w.line("out1.saturated += sat1;");
+    w.close();
+  }
+
  private:
   std::string fn(const char* what) const { return p_.name + "_" + what; }
   const ir::Opts& opts() const { return p_.plan.opts; }
@@ -602,6 +668,17 @@ class CpuEmitter {
       case Op::intersection: {
         const std::string elem = s.element_var.empty() ? id("y_", s.id) : node(s.element_var);
         const std::string n = id("len_", s.output_var);
+        if (fused_pair_) {
+          const std::string nu = n + "_u";
+          const std::string no = n + "_o";
+          w.line("++fused_binds;");
+          w.line("std::int64_t " + nu + " = 0;");
+          w.line("std::int64_t " + no + " = 0;");
+          fused_intersection_loop(w, s, elem, nu, no);
+          w.line("if (" + nu + " != 0) out0.emit(" + nu + ", " + lit(fused_u_min_size_) + ");");
+          w.line("if (" + no + " != 0) out1.emit(" + no + ", " + lit(s.emit->min_size) + ");");
+          return;
+        }
         if (s.materialize) {  // count_only disabled (SPEC v2 §7.2)
           const std::string set = id("set_", s.output_var);
           w.line("thread_local std::vector<std::uint32_t> " + set + ";  // count_only disabled: per thread, cleared per check");
@@ -731,6 +808,57 @@ class CpuEmitter {
     } else {
       w.line("if (" + P + ".pair_exists(" + px + ", " + elem + ", " + plo + ", " + phi + ", vis_e) == kNoTs) continue;");
     }
+  }
+
+  // CPU SG-pair fused intersection (SPEC v3 §5.3 H10): counts both the unordered intersection
+  // (`nu`) and the ordered intersection (`no`) in one scan/probe pass. Since pair_latest != kNoTs
+  // iff pair_exists != kNoTs, a single probe decides unordered membership, and the order test
+  // decides ordered membership on top of it.
+  void fused_intersection_loop(Writer& w, const Stage& s, const std::string& elem,
+                               const std::string& nu, const std::string& no) {
+    const Operand& a = s.operands[0];
+    const Operand& b = s.operands[1];
+    const std::string sid = s.id;
+    const std::string la = id("lo_", a.edge), ha = id("hi_", a.edge), lb = id("lo_", b.edge), hb = id("hi_", b.edge);
+    const std::string ra = id("r_", a.edge), rb = id("r_", b.edge);
+    const std::string sa = id("scan_", sid), L = id("L_", sid), P = id("P_", sid), R = id("R_", sid);
+    const std::string px = id("px_", sid), plo = id("plo_", sid), phi = id("phi_", sid), j = id("jx_", sid);
+    if (!sg_filter_) {
+      w.line("const std::int64_t " + la + " = " + lo_of(a.lo_incl) + ", " + ha + " = " + hi_of(a.hi_incl) + ";");
+      w.line("const std::int64_t " + lb + " = " + lo_of(b.lo_incl) + ", " + hb + " = " + hi_of(b.hi_incl) + ";");
+      w.line("const Range " + ra + " = " + tcsr(a.dir) + ".range(" + node(a.node) + ", " + la + ", " + ha + ", vis_e);");
+      w.line("const Range " + rb + " = " + tcsr(b.dir) + ".range(" + node(b.node) + ", " + lb + ", " + hb + ", vis_e);");
+    }
+    w.line("const bool " + sa + " = " + ra + ".size() <= " + rb + ".size();  // scan " + a.node + "." +
+           dir_name(a.dir) + ", probe " + b.node + "." + dir_name(b.dir) + "; else the mirror");
+    w.line("const TCsrView& " + L + " = " + sa + " ? " + tcsr(a.dir) + " : " + tcsr(b.dir) + ";");
+    w.line("const PCsrView& " + P + " = " + sa + " ? " + pcsr(b.dir) + " : " + pcsr(a.dir) + ";");
+    w.line("const Range " + R + " = " + sa + " ? " + ra + " : " + rb + ";");
+    w.line("const std::uint32_t " + px + " = " + sa + " ? " + node(b.node) + " : " + node(a.node) + ";");
+    w.line("const std::int64_t " + plo + " = " + sa + " ? " + lb + " : " + la + ", " + phi + " = " + sa + " ? " + hb +
+           " : " + ha + ";");
+    w.open("for (std::uint32_t " + j + " = " + R + ".lo; " + j + " < " + R + ".hi; ++" + j + ") {");
+    w.line("if (!" + L + ".distinct_first(" + j + ", " + R + ".lo)) continue;");
+    w.line("const std::uint32_t " + elem + " = " + L + ".nbr[" + j + "];");
+    const ir::Order& r = *s.order;
+    const auto probe_fn = [](bool latest) { return std::string(latest ? ".pair_latest(" : ".pair_exists("); };
+    const std::string args = px + ", " + elem + ", " + plo + ", " + phi + ", vis_e)";
+    const auto fused_scanned_w = [&](const Operand& o, bool latest, const std::string& lo, const std::string& hi) {
+      if (!latest) return "std::int64_t(" + L + ".ts[" + j + "])";
+      return pcsr(o.dir) + ".pair_latest(" + node(o.node) + ", " + elem + ", " + lo + ", " + hi + ", vis_e)";
+    };
+    const std::string pw = id("pw_", sid), sw = id("sw_", sid), keep = dsl::cmp_text(r.keep);
+    w.line("const std::int64_t " + pw + " = " + sa + " ? " + P + probe_fn(r.b_latest) + args + " : " + P +
+           probe_fn(r.a_latest) + args + ";  // probed witness (kNoTs iff pair_exists == kNoTs)");
+    w.line("if (" + pw + " == kNoTs) continue;");
+    w.line("++" + nu + ";");
+    w.line("const std::int64_t " + sw + " = " + sa + " ? " + fused_scanned_w(a, r.a_latest, la, ha) + " : " +
+           fused_scanned_w(b, r.b_latest, lb, hb) + ";  // scanned witness");
+    w.line("if (!(" + sa + " ? " + sw + " " + keep + " " + pw + " : " + pw + " " + keep + " " + sw +
+           ")) continue;  // keep when " + std::string(r.a_latest ? "max(" : "min(") + r.a + ") " + keep + " " +
+           (r.b_latest ? "max(" : "min(") + r.b + ")");
+    w.line("++" + no + ";");
+    w.close();
   }
 
   // union and difference (SPEC v2 §8 S4) on the intersection's scan and probe, over distinct
@@ -872,6 +1000,21 @@ class CpuEmitter {
       w.line("template <class Sink>");
       w.open("inline void " + fn("trigger_slab") + "(const GraphView& g, const Params& p, std::uint32_t e, " + sink +
              ", const std::uint32_t* slab_comp, std::uint64_t& trig_filt, std::uint64_t& bind_filt) {");
+    } else if (fused_pair_ && sg_filter_) {
+      w.line("// CPU fused " + fused_u_name_ + " + " + p_.name +
+             " with SG fallback degree-2 filtering (SPEC v3 §5.3 H10, H2): emits into out0 (" + fused_u_block_ +
+             ") and out1 (" + p_.block + ").");
+      w.line("template <class Sink>");
+      w.open("inline void fused_" + fused_id_ +
+             "_trigger_sg_filter(const GraphView& g, const Params& p, std::uint32_t e, Sink& out0, Sink& out1, "
+             "std::uint64_t& trig_filt, std::uint64_t& bind_filt, std::uint64_t& fused_binds) {");
+    } else if (fused_pair_) {
+      w.line("// CPU fused " + fused_u_name_ + " + " + p_.name +
+             " (SPEC v3 §5.3 H10): emits into out0 (" + fused_u_block_ + ") and out1 (" + p_.block + ").");
+      w.line("template <class Sink>");
+      w.open("inline void fused_" + fused_id_ +
+             "_trigger(const GraphView& g, const Params& p, std::uint32_t e, Sink& out0, Sink& out1, "
+             "std::uint64_t& fused_binds) {");
     } else if (sg_filter_) {
       w.line("// " + fn("trigger") + " with SG fallback degree-2 filtering (SPEC v3 §5.3 H2): the same rows, CPU only.");
       w.line("template <class Sink>");
@@ -944,9 +1087,152 @@ class CpuEmitter {
   bool warp_ = false;
   bool slab_scc_ = false;  // writing <pattern>_trigger_slab (SPEC v3 §5.3 H1)
   bool sg_filter_ = false; // writing <pattern>_trigger_sg_filter (SPEC v3 §5.3 H2)
+  bool fused_pair_ = false;  // writing fused_<id>_trigger* (SPEC v3 §5.3 H10)
+  std::string fused_id_, fused_u_name_, fused_u_block_;
+  std::int64_t fused_u_min_size_ = 2;
 };
 
+// Canonical serialization of an expression with pattern-local names mapped to role tokens, so two
+// SG specs whose plans differ only by the intersection order constraint match even if they rename
+// local variables.
+std::string norm_expr(const Expr& e, const std::map<std::string, std::string>& env) {
+  auto map = [&](const std::string& s) {
+    auto it = env.find(s);
+    return it == env.end() ? s : it->second;
+  };
+  std::string out = std::to_string(int(e.k)) + ":";
+  switch (e.k) {
+    case Expr::K::Int: out += std::to_string(e.ival); break;
+    case Expr::K::Name:
+      out += std::to_string(int(e.sym)) + ":";
+      out += e.sym == Sym::constant ? std::to_string(e.ival) : map(e.name);
+      break;
+    case Expr::K::EdgeT:
+    case Expr::K::Len: out += map(e.name); break;
+    case Expr::K::Cmp: out += std::to_string(int(e.cmp)); break;
+    case Expr::K::In: out += e.negated ? "!" : ""; break;
+    default: break;
+  }
+  out += "(";
+  for (std::size_t i = 0; i < e.kids.size(); ++i) {
+    if (i) out += ",";
+    out += norm_expr(e.kids[i], env);
+  }
+  return out + ")";
+}
+
+std::vector<std::string> norm_exprs(const std::vector<Expr>& xs, const std::map<std::string, std::string>& env) {
+  std::vector<std::string> out;
+  out.reserve(xs.size());
+  for (const Expr& x : xs) out.push_back(norm_expr(x, env));
+  return out;
+}
+
+std::map<std::string, std::string> sg_role_env(const ir::Pattern& p) {
+  const Stage& bind = *p.levels[1].binding;
+  const Stage& isect = p.levels[1].checks[0];
+  std::map<std::string, std::string> env = {
+      {p.src_var, "$SRC"},       {p.dst_var, "$DST"},           {p.e0, "$E0"},
+      {p.span_param, "$SPAN"},   {bind.bind_var, "$BIND"},      {bind.operands[0].edge, "$BE"},
+      {isect.operands[0].edge, "$IA"}, {isect.operands[1].edge, "$IB"}, {isect.output_var, "$I"},
+  };
+  if (!isect.element_var.empty()) env.emplace(isect.element_var, "$Y");
+  return env;
+}
+
+bool same_operand(const Operand& a, const std::map<std::string, std::string>& ea,
+                  const Operand& b, const std::map<std::string, std::string>& eb) {
+  auto role = [](const std::string& n, const std::map<std::string, std::string>& env) {
+    auto it = env.find(n);
+    return it == env.end() ? n : it->second;
+  };
+  return role(a.node, ea) == role(b.node, eb) && a.dir == b.dir &&
+         norm_exprs(a.lo_incl, ea) == norm_exprs(b.lo_incl, eb) &&
+         norm_exprs(a.hi_incl, ea) == norm_exprs(b.hi_incl, eb);
+}
+
+// Whether unordered pattern `u` and ordered pattern `o` have identical plans except for `o`'s
+// intersection order constraint (SPEC v3 §5.3 H10).
+bool sg_pair_match(const ir::Pattern& u, const ir::Pattern& o) {
+  if (u.block == o.block) return false;
+  if (!ir::disabled_names(u.plan.opts).empty() || !ir::disabled_names(o.plan.opts).empty()) return false;
+  if (!u.plan.sg_deg2 || !o.plan.sg_deg2) return false;
+  if (u.plan.sg_fixed_is_a != o.plan.sg_fixed_is_a || u.plan.sg_fixed_dir != o.plan.sg_fixed_dir) return false;
+  if (u.consts != o.consts) return false;
+  const Stage& ub = *u.levels[1].binding;
+  const Stage& ob = *o.levels[1].binding;
+  const Stage& ui = u.levels[1].checks[0];
+  const Stage& oi = o.levels[1].checks[0];
+  if (ui.order.has_value() || !oi.order.has_value()) return false;
+  if (ui.materialize || oi.materialize || ui.gate != oi.gate) return false;
+  if (ui.emit->min_size != oi.emit->min_size) return false;
+  const auto eu = sg_role_env(u), eo = sg_role_env(o);
+  if (norm_exprs(u.trigger_filters, eu) != norm_exprs(o.trigger_filters, eo)) return false;
+  if (!same_operand(ub.operands[0], eu, ob.operands[0], eo)) return false;
+  if (norm_exprs(ub.filters, eu) != norm_exprs(ob.filters, eo)) return false;
+  if (!same_operand(ui.operands[0], eu, oi.operands[0], eo)) return false;
+  if (!same_operand(ui.operands[1], eu, oi.operands[1], eo)) return false;
+  return true;
+}
+
 }  // namespace
+
+std::vector<Fusion> plan_cpu_fusions(const std::vector<ir::Pattern>& patterns) {
+  std::vector<bool> used(patterns.size(), false);
+  std::vector<Fusion> out;
+  for (std::size_t i = 0; i < patterns.size(); ++i) {
+    if (used[i]) continue;
+    for (std::size_t j = 0; j < patterns.size(); ++j) {
+      if (i == j || used[j]) continue;
+      if (!sg_pair_match(patterns[i], patterns[j])) continue;
+      used[i] = used[j] = true;
+      const ir::Pattern& u = patterns[i];
+      const ir::Pattern& o = patterns[j];
+      const Operand& bo = u.levels[1].binding->operands[0];
+      const std::string scan = (bo.node == u.src_var ? "src." : "dst.") + std::string(dir_name(bo.dir));
+      Fusion f;
+      f.id = u.name + "__" + o.name;
+      f.name = u.name + "+" + o.name;
+      f.members = {i, j};
+      f.slots = {0, 1};
+      f.first_scans = {scan, scan};
+      f.cpu = true;
+      out.push_back(std::move(f));
+      break;
+    }
+  }
+  return out;
+}
+
+GeneratedFile emit_fused_cpu(const std::vector<Fusion>& fusions, const std::vector<ir::Pattern>& patterns) {
+  Writer w;
+  std::vector<const Fusion*> cpu_fs;
+  for (const Fusion& f : fusions)
+    if (f.cpu) cpu_fs.push_back(&f);
+  if (cpu_fs.empty()) {
+    w.line("// generated by blzc — no CPU fusions (SPEC v3 §5.3 H10)");
+    return {"fused_cpu.cpp", w.str()};
+  }
+  w.line("// generated by blzc — CPU SG-pair fusions (SPEC v3 §5.3 H10) — do not edit");
+  w.line("#include <cstdint>");
+  w.line("#include <span>");
+  w.line();
+  w.line("#include \"blz/primitives.hpp\"");
+  w.line("#include \"blz/registry.hpp\"");
+  w.line();
+  w.line("namespace blz::gen {");
+  for (const Fusion* f : cpu_fs) {
+    const ir::Pattern& u = patterns[f->members[0]];
+    const ir::Pattern& o = patterns[f->members[1]];
+    w.line();
+    w.line("// fusion " + f->name + " from " + u.file + " and " + o.file);
+    CpuEmitter em(o);
+    em.fused_pair_code(w, f->id, u);
+  }
+  w.line();
+  w.line("}  // namespace blz::gen");
+  return {"fused_cpu.cpp", w.str()};
+}
 
 std::vector<GeneratedFile> emit_cpu(const ir::Pattern& p, const std::string& stem) {
   CpuEmitter em(p);

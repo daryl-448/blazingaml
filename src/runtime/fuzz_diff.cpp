@@ -354,6 +354,9 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.sg_filter_rows += b.sg_filter_rows;
   a.sg_filter_triggers_filtered += b.sg_filter_triggers_filtered;
   a.sg_filter_bindings_filtered += b.sg_filter_bindings_filtered;
+  a.cpu_fused_rows += b.cpu_fused_rows;
+  a.cpu_fused_triggers += b.cpu_fused_triggers;
+  a.cpu_fused_bindings += b.cpu_fused_bindings;
   a.fused_rows += b.fused_rows;
   for (std::size_t i = 0; i < a.packed_rows.size(); ++i) a.packed_rows[i] += b.packed_rows[i];
   a.light_triggers += b.light_triggers;
@@ -455,7 +458,28 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
   const GraphIndex index(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
   TriggerSel all;
   all.last = m;
-  for (const std::int32_t w : c.windows) {
+  // Detect whether this profile has a CPU SG-pair fusion (SPEC v3 §5.3 H10) so we can check both
+  // equal-window fusion and different-window fallback against the same per-window reference rows.
+  std::vector<ProfileBlock> probe_blocks = prof.blocks;
+  std::vector<const ProfileBlock*> probe_ptrs;
+  for (ProfileBlock& pb : probe_blocks) {
+    pb.params.window = 1;
+    pb.params.sg_filter = true;
+    probe_ptrs.push_back(&pb);
+  }
+  const std::vector<MiningUnit> probe_units = cpu_units(probe_ptrs, true);
+  std::vector<const MiningUnit*> cpu_fused_units;
+  std::array<bool, kAllBlocks.size()> save_want{};
+  for (const MiningUnit& u : probe_units)
+    if (u.fusion) {
+      cpu_fused_units.push_back(&u);
+      for (const ProfileBlock* pb : u.blocks) save_want[int(pb->block)] = true;
+    }
+  std::vector<std::array<std::vector<std::uint32_t>, kAllBlocks.size()>> saved_wants(
+      cpu_fused_units.empty() ? 0 : c.windows.size());
+
+  for (std::size_t wi = 0; wi < c.windows.size(); ++wi) {
+    const std::int32_t w = c.windows[wi];
     if (prof.vstats && oracle) {
       const std::vector<double> want = reference_vstats(&*oracle, index, c.amount, w, m);
       std::vector<double> got(m * kVstatsCols);
@@ -471,6 +495,7 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
       std::vector<std::uint32_t> want(m * nb, 0);
       const std::uint64_t stop = stop_eid([&] { reference_rows(oracle ? &*oracle : nullptr, index, pb, p, prof, m, want.data()); });
       r.reference(b, stop, want, nb);
+      if (save_want[int(b)] && stop == UINT64_MAX) saved_wants[wi][int(b)] = want;
       // A block with a pattern planned for slab SCC filtering (SPEC v3 §5.3 H1) or SG degree-2
       // filtering (SPEC v3 §5.3 H2) runs both ways (plain and filtered) on both schedules.
       const bool slab = has(pb, &PatternInfo::cpu_slab_scc), sgf = has(pb, &PatternInfo::cpu_sg_filter),
@@ -511,6 +536,67 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
         oracle->mine_sg_gather(p, 0, m, want_g.data());
         mine_cpu(index.view(), std::span(&g, 1), p, all, Schedule::dynamic, got_g.data());
         r.rows(b, "cpu dynamic sg_gather alone", w, got_g, want_g, nb);
+      }
+    }
+    // CPU SG+sg_ord fusion (SPEC v3 §5.3 H10): equal-window fused check on both schedules and both
+    // sg_filter settings.
+    for (const MiningUnit* fu : cpu_fused_units) {
+      for (int k = 0; k < 4; ++k) {
+        const Schedule s = k % 2 == 0 ? Schedule::dynamic : Schedule::sorted;
+        const bool sgf = k >= 2;
+        ProfileBlock pb0 = *fu->blocks[0], pb1 = *fu->blocks[1];
+        pb0.params = run.params(pb0.block, w);
+        pb1.params = run.params(pb1.block, w);
+        pb0.params.sg_filter = sgf;
+        pb1.params.sg_filter = sgf;
+        const std::array<const ProfileBlock*, 2> pair_ptrs = {&pb0, &pb1};
+        const std::vector<MiningUnit> formed = cpu_units(pair_ptrs, true);
+        if (formed.size() != 1 || !formed[0].fusion) continue;
+        const MiningUnit& u = formed[0];
+        const std::size_t nb0 = block_cols(pb0.params), nb1 = block_cols(pb1.params);
+        std::vector<std::uint32_t> got0(m * nb0, 0), got1(m * nb1, 0);
+        const std::array<const BlockParams*, 2> pp = {&u.blocks[0]->params, &u.blocks[1]->params};
+        const std::array<std::uint32_t*, 2> outs = {got0.data(), got1.data()};
+        const CpuFusedTiming ftm = mine_cpu_fused(index.view(), *u.fusion, pp, u.extra, all, s, outs);
+        const std::string path =
+            std::string("cpu ") + schedule_name(s) + (sgf ? " sg_filter" : "") + " cpu_fused";
+        r.rows(u.blocks[0]->block, path, w, got0, saved_wants[wi][int(u.blocks[0]->block)], nb0);
+        r.rows(u.blocks[1]->block, path, w, got1, saved_wants[wi][int(u.blocks[1]->block)], nb1);
+        r.d.cpu_fused_rows += 2 * m;
+        r.d.cpu_fused_triggers += ftm.fused.cpu_fuse_triggers;
+        r.d.cpu_fused_bindings += ftm.fused.cpu_fuse_bindings;
+      }
+    }
+  }
+  // Different-window fallback check (SPEC v3 §5.3 H10): cpu_units must not fuse blocks with
+  // unequal windows; running whatever units it returns catches any guard break as a row mismatch.
+  if (c.windows.size() >= 2 && !cpu_fused_units.empty()) {
+    for (const MiningUnit* fu : cpu_fused_units) {
+      for (std::size_t wi0 = 0; wi0 < c.windows.size(); ++wi0) {
+        const std::size_t wi1 = (wi0 + 1) % c.windows.size();
+        if (c.windows[wi0] == c.windows[wi1]) continue;
+        ProfileBlock pb0 = *fu->blocks[0], pb1 = *fu->blocks[1];
+        pb0.params = run.params(pb0.block, c.windows[wi0]);
+        pb1.params = run.params(pb1.block, c.windows[wi1]);
+        const std::array<const ProfileBlock*, 2> pair_ptrs = {&pb0, &pb1};
+        const std::vector<MiningUnit> units = cpu_units(pair_ptrs, true);
+        const std::size_t nb0 = block_cols(pb0.params), nb1 = block_cols(pb1.params);
+        std::vector<std::uint32_t> got0(m * nb0, 0), got1(m * nb1, 0);
+        for (const MiningUnit& u : units) {
+          if (u.fusion) {
+            const std::array<const BlockParams*, 2> pp = {&u.blocks[0]->params, &u.blocks[1]->params};
+            const std::array<std::uint32_t*, 2> outs = {got0.data(), got1.data()};
+            mine_cpu_fused(index.view(), *u.fusion, pp, u.extra, all, Schedule::dynamic, outs);
+          } else {
+            const ProfileBlock* pb = u.blocks.front();
+            std::uint32_t* dst = pb->block == pb0.block ? got0.data() : got1.data();
+            mine_cpu(index.view(), pb->patterns, pb->params, all, Schedule::dynamic, dst);
+          }
+        }
+        const std::string path = "cpu dynamic cpu_fused_diff_window(" + std::to_string(c.windows[wi0]) + "," +
+                                 std::to_string(c.windows[wi1]) + ")";
+        r.rows(pb0.block, path, c.windows[wi0], got0, saved_wants[wi0][int(pb0.block)], nb0);
+        r.rows(pb1.block, path, c.windows[wi1], got1, saved_wants[wi1][int(pb1.block)], nb1);
       }
     }
   }
@@ -798,7 +884,13 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
     }
     if (br.fusion) {
       ++r.d.fused_streams;
-      r.d.fused_rows += n;
+      if (d.options().backend == Backend::cpu) {
+        r.d.cpu_fused_rows += n;
+        r.d.cpu_fused_triggers += br.cpu.cpu_fuse_triggers;
+        r.d.cpu_fused_bindings += br.cpu.cpu_fuse_bindings;
+      } else {
+        r.d.fused_rows += n;
+      }
     }
     if (d.options().backend == Backend::cuda) {
       if (!br.fusion || std::find(fusions.begin(), fusions.end(), br.fusion) == fusions.end()) {

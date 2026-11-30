@@ -35,7 +35,9 @@
 #include "blz/slab_scc.hpp"
 #include "graph/index.hpp"
 #include "oracle/clean_oracle.hpp"
+#include "runtime/chunk_driver.hpp"
 #include "runtime/cpu_backend.hpp"
+#include "runtime/fusion.hpp"
 #include "runtime/fuzz_diff.hpp"
 #if defined(BLZ_WITH_CUDA)
 #include "runtime/cuda_backend.hpp"
@@ -355,6 +357,7 @@ struct Hits {
   std::uint64_t row_checks = 0, limited = 0, sweep = 0, fused = 0, light = 0, heavy = 0;
   std::uint64_t slab_scc = 0, slab_trig_filt = 0, slab_bind_filt = 0;
   std::uint64_t sg_filter = 0, sg_trig_filt = 0, sg_bind_filt = 0;
+  std::uint64_t cpu_fused = 0, cpu_fused_triggers = 0, cpu_fused_bindings = 0;
   std::uint64_t sweep_direct = 0, sweep_tie_skip = 0, sweep_range_rank = 0;
   std::uint64_t vstats_sides = 0;
   std::array<std::uint64_t, 3> packed{};
@@ -370,6 +373,8 @@ struct Hits {
         slab_bind_filt += d.slab_scc_bindings_filtered;
     sg_filter += d.sg_filter_rows, sg_trig_filt += d.sg_filter_triggers_filtered,
         sg_bind_filt += d.sg_filter_bindings_filtered;
+    cpu_fused += d.cpu_fused_rows, cpu_fused_triggers += d.cpu_fused_triggers,
+        cpu_fused_bindings += d.cpu_fused_bindings;
     light += d.light_triggers, heavy += d.heavy_triggers;
     vstats_sides += d.vstats_sides;
     for (int k = 0; k < 3; ++k) packed[k] += d.packed_rows[k];
@@ -386,10 +391,12 @@ struct Hits {
     std::printf(
         "  hits: %llu rows, %llu limited, slab_scc %llu (filtered %llu triggers, %llu bindings), "
         "sg_filter %llu (filtered %llu triggers, %llu bindings), "
+        "cpu_fused %llu (%llu triggers, %llu bindings), "
         "sweep %llu (direct %llu, tie-skip %llu, range-rank %llu), fused %llu, packed %llu/%llu/%llu, "
         "light %llu, heavy %llu, vstats sides %llu\n",
         (unsigned long long)row_checks, (unsigned long long)limited, (unsigned long long)slab_scc, (unsigned long long)slab_trig_filt, (unsigned long long)slab_bind_filt,
         (unsigned long long)sg_filter, (unsigned long long)sg_trig_filt, (unsigned long long)sg_bind_filt,
+        (unsigned long long)cpu_fused, (unsigned long long)cpu_fused_triggers, (unsigned long long)cpu_fused_bindings,
         (unsigned long long)sweep, (unsigned long long)sweep_direct, (unsigned long long)sweep_tie_skip,
         (unsigned long long)sweep_range_rank, (unsigned long long)fused, (unsigned long long)packed[0],
         (unsigned long long)packed[1], (unsigned long long)packed[2], (unsigned long long)light,
@@ -930,9 +937,12 @@ TEST_CASE("L3 chunks: graphs past the bound through the chunk driver at chunk si
   CHECK(hits.sweep_direct > 0);
   CHECK(hits.sweep_tie_skip > 0);
   CHECK(hits.sweep_range_rank > 0);
+  CHECK(hits.cpu_fused > 0);
+  CHECK(hits.cpu_fused_triggers > 0);
+  CHECK(hits.cpu_fused_bindings > 0);
+  CHECK(fused > 0);
   CHECK(hits.at("a cell past 255") > 0);
 #if defined(BLZ_WITH_CUDA)
-  CHECK(fused > 0);
   CHECK(hits.packed[1] > 0);  // 2 bytes a cell
   CHECK(hits.heavy > 0);
 #endif
@@ -989,6 +999,9 @@ TEST_CASE("L3 random graphs past L2's bound alone through every pattern and path
   CHECK(hits.sg_filter > 0);
   CHECK(hits.sg_trig_filt > 0);
   CHECK(hits.sg_bind_filt > 0);
+  CHECK(hits.cpu_fused > 0);
+  CHECK(hits.cpu_fused_triggers > 0);
+  CHECK(hits.cpu_fused_bindings > 0);
   CHECK(hits.sweep > 0);
   CHECK(hits.sweep_tie_skip > 0);
   CHECK(hits.sweep_range_rank > 0);
@@ -1052,4 +1065,111 @@ TEST_CASE("L3 H8: parallel GraphIndex is byte-identical to serial on dense and s
               (unsigned long long)parallel_builds, (unsigned long long)radix_hub_builds);
   CHECK(parallel_builds > 0);
   CHECK(radix_hub_builds > 0);
+}
+
+TEST_CASE("L3 H10: CPU SG+sg_ord fusion matches unfused at equal windows and mirror pair_latest and fallback and saturation",
+          "[l3]") {
+  if (!disabled_optimizations().empty()) SKIP("CPU fusion is off in --disable builds");
+  const Profile& all_prof = clean_all();
+  Profile pair_prof = all_prof;
+  pair_prof.vstats.reset();
+  std::erase_if(pair_prof.blocks, [](const ProfileBlock& b) { return b.block != Block::sg && b.block != Block::sg_ord; });
+  REQUIRE(pair_prof.blocks.size() == 2);
+
+  std::uint64_t fused_triggers = 0, fused_bindings = 0, mirror_cases = 0, sat_checked = 0;
+  check(60, [&] {
+    const std::uint64_t seed = *rc::gen::arbitrary<std::uint64_t>();
+    Rng r{seed};
+    // Mix random graphs with planted mirror-case SG graphs (S.out > W.in with parallel Y->W edges
+    // straddling S->Y, >= 7 edges, past L2's bound so L3 catches pair_exists vs pair_latest on the
+    // scanned side).
+    Draft d;
+    if (r.chance(50)) {
+      const std::uint32_t s = 0, x = 1, y = 2, w = 3;
+      const std::uint32_t extra_n = std::uint32_t(r.in(2, 6));
+      d.n = 4 + extra_n;
+      const std::int64_t t0 = r.in(0, 5);
+      const std::int64_t t1 = t0 + r.in(1, 3);
+      const std::int64_t t2 = t1 + r.in(0, 3);
+      d.add(y, w, t0);
+      d.add(s, y, t1);
+      d.add(s, x, t1);
+      d.add(y, w, t2);
+      d.add(x, w, t2);
+      // Add extra out-edges from S so r_e2.size() > r_e3.size() (mirror branch: scan W.in, probe S.out).
+      for (std::uint32_t k = 0; k < extra_n; ++k) d.add(s, 4 + k, r.in(t0, t2));
+      // Optional noise edges.
+      for (std::int64_t k = r.in(0, 4); k > 0; --k)
+        d.add(std::uint32_t(r.below(d.n)), std::uint32_t(r.below(d.n)), r.in(t0, t2));
+      d.sort();
+      relabel(d, r);
+      ++mirror_cases;
+    } else {
+      d = random_draft(r, 80);
+      relabel(d, r);
+    }
+    const Case c = finish(d, r, windows_near(d, r));
+    const std::uint64_t m = c.g.src.size();
+    const std::int32_t w = c.windows.front();
+    const GraphIndex idx(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
+    const TriggerSel sel = select_triggers("all", m, {});
+
+    // Equal-window fusion vs unfused on both schedules and both sg_filter settings.
+    for (const bool sgf : {false, true}) {
+      ProfileBlock pb_sg = *pair_prof.find(Block::sg);
+      ProfileBlock pb_ord = *pair_prof.find(Block::sg_ord);
+      pb_sg.params.window = pb_ord.params.window = w;
+      pb_sg.params.sg_filter = pb_ord.params.sg_filter = sgf;
+      const std::size_t nb0 = block_cols(pb_sg.params), nb1 = block_cols(pb_ord.params);
+      std::vector<std::uint32_t> ref0(m * nb0, 0), ref1(m * nb1, 0);
+      mine_cpu(idx.view(), pb_sg.patterns, pb_sg.params, sel, Schedule::dynamic, ref0.data());
+      mine_cpu(idx.view(), pb_ord.patterns, pb_ord.params, sel, Schedule::dynamic, ref1.data());
+
+      const std::array<const ProfileBlock*, 2> ptrs = {&pb_sg, &pb_ord};
+      const auto units = cpu_units(ptrs, true);
+      RC_ASSERT(units.size() == std::size_t(1) && units[0].fusion != nullptr);
+      const std::array<const BlockParams*, 2> pp = {&pb_sg.params, &pb_ord.params};
+      for (const Schedule sched : {Schedule::dynamic, Schedule::sorted}) {
+        std::vector<std::uint32_t> got0(m * nb0, 0), got1(m * nb1, 0);
+        const std::array<std::uint32_t*, 2> outs = {got0.data(), got1.data()};
+        const CpuFusedTiming ftm = mine_cpu_fused(idx.view(), *units[0].fusion, pp, units[0].extra, sel, sched, outs);
+        RC_ASSERT(got0 == ref0);
+        RC_ASSERT(got1 == ref1);
+        fused_triggers += ftm.fused.cpu_fuse_triggers;
+        fused_bindings += ftm.fused.cpu_fuse_bindings;
+      }
+
+      // Independent saturation check on pre-filled rows near UINT32_MAX.
+      if (sgf) {
+        std::vector<std::uint32_t> pre0(m * nb0, kMax), pre1(m * nb1, 0);
+        std::vector<std::uint32_t> exp0 = pre0, exp1 = pre1;
+        const auto t_exp0 = mine_cpu(idx.view(), pb_sg.patterns, pb_sg.params, sel, Schedule::dynamic, exp0.data());
+        const auto t_exp1 = mine_cpu(idx.view(), pb_ord.patterns, pb_ord.params, sel, Schedule::dynamic, exp1.data());
+        std::vector<std::uint32_t> got0 = pre0, got1 = pre1;
+        const std::array<std::uint32_t*, 2> outs = {got0.data(), got1.data()};
+        const auto ftm = mine_cpu_fused(idx.view(), *units[0].fusion, pp, units[0].extra, sel, Schedule::dynamic, outs);
+        RC_ASSERT(got0 == exp0);
+        RC_ASSERT(got1 == exp1);
+        RC_ASSERT(ftm.slots[0].saturated == t_exp0.saturated);
+        RC_ASSERT(ftm.slots[1].saturated == t_exp1.saturated);
+        ++sat_checked;
+      }
+    }
+
+    // Different windows must fall back (not fuse) and match unfused.
+    const std::int32_t w2 = w > 1 ? w - 1 : w + 1;
+    ProfileBlock pb_sg = *pair_prof.find(Block::sg);
+    ProfileBlock pb_ord = *pair_prof.find(Block::sg_ord);
+    pb_sg.params.window = w;
+    pb_ord.params.window = w2;
+    const auto diff_u = cpu_units(std::array<const ProfileBlock*, 2>{&pb_sg, &pb_ord}, true);
+    RC_ASSERT(diff_u.size() == std::size_t(2) && !diff_u[0].fusion && !diff_u[1].fusion);
+  });
+  std::printf("  H10 CPU fusion: %llu triggers, %llu bindings, %llu mirror cases, %llu sat checks\n",
+              (unsigned long long)fused_triggers, (unsigned long long)fused_bindings,
+              (unsigned long long)mirror_cases, (unsigned long long)sat_checked);
+  CHECK(fused_triggers > 0);
+  CHECK(fused_bindings > 0);
+  CHECK(mirror_cases > 0);
+  CHECK(sat_checked > 0);
 }

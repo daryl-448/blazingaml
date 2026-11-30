@@ -154,8 +154,11 @@ int main(int argc, char** argv) {
         q = r + 1;
       }
     }
-    const std::vector<blz::codegen::Fusion> fusions = blz::codegen::plan_fusions(patterns, groups);
+    std::vector<blz::codegen::Fusion> fusions = blz::codegen::plan_fusions(patterns, groups);
     for (const auto& f : fusions) files.push_back(blz::codegen::emit_fused_cuda(f, patterns));
+    const std::vector<blz::codegen::Fusion> cpu_fusions = blz::codegen::plan_cpu_fusions(patterns);
+    files.push_back(blz::codegen::emit_fused_cpu(cpu_fusions, patterns));
+    fusions.insert(fusions.end(), cpu_fusions.begin(), cpu_fusions.end());
     files.push_back(blz::codegen::emit_registry(patterns, stems, fusions));
   } catch (const blz::dsl::CompileError& err) {
     std::fprintf(stderr, "%s\n", err.what());

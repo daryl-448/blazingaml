@@ -2,7 +2,7 @@
 
 L1 (SPEC v3 §4.3) proves T3 (§4.1) for all sizes: each algorithmic shortcut the generated code takes
 over the literal rule of §3.2 gives the rule's answer. `verify/algorithms.sh` builds this project
-from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 54 proof
+from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 57 proof
 mutants in `mutants.py` (ctest `verify_algorithms`, label `verify`). Toolchain: Lean 4.36.0, core
 only.
 
@@ -52,6 +52,7 @@ theorem, and the last section names the executable check that verifies it on the
 | The block's FNV-1a continued across puts, not taken over the whole block | `BlockStream::put` (src/runtime/block_sink.cpp) | `Chunks.stream_hash`, `Chunks.runBlock_hash` |
 | Slab SCC root and binding filter for clean tcyc (H1) | `clean_tcyc_trigger_slab`, `clean_tcyc_cpu` (tests/snapshots/clean_tcyc_cpu.cpp), `include/blz/slab_scc.hpp` | `SlabScc.cppFloorDiv_bounds`, `SlabScc.slab_contains_window`, `SlabScc.slab_contains_trigger`, `SlabScc.closed_walk_same_label`, `SlabScc.slab_scc_keeps_cycle`, `SlabScc.slab_scc_greedy_keeps_cycle`, `SlabScc.filter_rows_unchanged` |
 | SG fallback degree-2 root and binding filter for clean sg and sg_ord (H2) | `clean_sg_{gather,scatter,ord}_trigger_sg_filter`, `clean_sg_{gather,scatter,ord}_cpu` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp), `include/blz/primitives.hpp` | `SgFilter.hasTwoDistinct_iff`, `SgFilter.pcsrDegree_ge2_of_two`, `SgFilter.ordInter_subset_unord`, `SgFilter.sg_filter_keeps_unordered`, `SgFilter.sg_filter_keeps_ordered`, `SgFilter.sg_filter_emits_unchanged`, `SgFilter.sg_trigger_filter_unchanged` |
+| CPU SG + sg_ord one-pass fusion (H10) | `fused_clean_sg_gather__clean_sg_ord_trigger{,_sg_filter}`, `fused_clean_sg_gather__clean_sg_ord_cpu` (tests/snapshots/fused_cpu.cpp), `plan_cpu_fusions` (src/codegen/cpu_emitter.cpp), `mining_units` (src/runtime/fusion.cpp) | `SgFuse.sameSupport_of_earliest_latest`, `SgFuse.fused_inter_counts_eq`, `SgFuse.fused_binding_loop_eq` |
 
 ## Theorems
 
@@ -245,6 +246,33 @@ intersection. Because the filters consume only verified window primitives (`TCsr
 - Contracts: `TCsrView::range`, `TCsrView::has_two_distinct` and `PCsrView::degree` (checked by
   `blz index-contracts` contracts `range`, `list` and `sg_deg2`).
 
+### SgFuse.lean: CPU SG + sg_ord one-pass fusion (H10)
+
+`fused_clean_sg_gather__clean_sg_ord_trigger`, `fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter`
+and `fused_clean_sg_gather__clean_sg_ord_cpu` (tests/snapshots/fused_cpu.cpp) count both `|I_sg|`
+(`len_I_u`, emitted into `out0` for `sg`) and `|I_ord|` (`len_I_o`, emitted into `out1` for `sg_ord`)
+in one trigger and binding pass when both blocks are selected on CPU with equal windows and equal
+`sg_filter` settings. `clean_sg_scatter` still runs on its own into `sg`'s buffer.
+
+- **`SgFuse.sameSupport_of_earliest_latest`**: any `IsEarliest` (`pair_exists`) and `IsLatest`
+  (`pair_latest`) over the same edge list and `[lo, hi]` satisfy `e.isSome = l.isSome`.
+- **`SgFuse.fused_inter_counts_eq`**: in either scan branch (`scanOut = true` scanning `S.out` and
+  probing `W.in`, or `scanOut = false` scanning `W.in` and probing `S.out`), under
+  `SameSupport pairLatestIn pairExistsIn`, the single fused intersection loop yields the exact pair
+  `(unordCount, ordCount)` of the two separate intersection loops.
+- **`SgFuse.fused_binding_loop_eq`**: when both passes share the same trigger guard (`trigKeepU =
+  trigKeepO`) and binding guard (`bindKeepU = bindKeepO`), the single fused binding loop emits the
+  exact same `(sg_gather, sg_ord)` size lists into the two sinks as the two separate binding loops.
+- Generator: `plan_cpu_fusions`, `emit_fused_cpu`, `CpuEmitter::fused_pair_code`,
+  `CpuEmitter::fused_intersection_loop` (src/codegen/cpu_emitter.cpp).
+- Generated functions: `fused_clean_sg_gather__clean_sg_ord_trigger`,
+  `fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter`,
+  `fused_clean_sg_gather__clean_sg_ord_cpu`. Snapshot: tests/snapshots/fused_cpu.cpp.
+- Contracts: `SameSupport` (derived from `IsEarliest` and `IsLatest`, checked by `blz index-contracts`
+  contracts `pair_exists` and `pair_latest`), shared trigger and binding guards (`plan_cpu_fusions`
+  structural match in `src/codegen/cpu_emitter.cpp` + `mining_units` equal `window` and `sg_filter`
+  in `src/runtime/fusion.cpp`, checked by L2 `cpu`, `cpu-alone` and `cpu-chunks`, L3 and `test_fusion.cpp`).
+
 ## Contracts and their executable checks
 
 | Lean hypothesis | What it says of the C++ | Executable check |
@@ -263,6 +291,7 @@ intersection. Because the filters consume only verified window primitives (`TCsr
 | `Mono` (SlabScc) | `comp[e.dst] <= comp[e.src]` on every edge `e` of slab graph `G_k` | V-cert: `verify_slab_scc_cert` runs on every built slab in every run and throws `SlabCertError` on any violation; also checked by `blz index-contracts` (`slab_scc`) and `tests/unit/test_slab_scc.cpp` |
 | `slabEdges` (SlabScc) | `build_slab_runs` + `slab_edge_range` produce `{ e : (k - 1) * δ <= ts[e] < (k + 1) * δ }` for every run `r` with `k = slab_floor_div(ts, δ)` | `blz index-contracts`, contract `slab_scc` (all canonical graphs of bound A and SMOKE, windows 1..t); `L3 arithmetic` in `tests/unit/test_l3.cpp` (negative and INT32_MIN/INT32_MAX timestamps, windows 1..INT32_MAX); `tests/unit/test_slab_scc.cpp` |
 | `hsubS`, `hsubW`, `hasTwoDistinct`, `distinctCount` (SgFilter) | `TCsrView::range` is a subset of the node's full list (`list`, `range`), `PCsrView::degree` is the count of distinct neighbours in the full list, and `TCsrView::has_two_distinct` is true iff the range has >= 2 distinct neighbours | `blz index-contracts`, contracts `list`, `range` and `sg_deg2` (every subrange of every node's list in every canonical graph of SMOKE and bound A); L2 `cpu`, `cpu-alone` and `cpu-chunks` on `clean_all` (with `sg_filter` path hits) |
+| `SameSupport`, `htrig`, `hbind` (SgFuse) | `pair_latest != kNoTs` iff `pair_exists != kNoTs` (`sameSupport_of_earliest_latest` from `IsEarliest`/`IsLatest`), and both fused passes share identical trigger and binding guards (equal windows and `sg_filter`, structurally matched plans) | `blz index-contracts`, contracts `pair_exists` and `pair_latest`; `test_fusion.cpp` (`plan_cpu_fusions`, `cpu_units`); L2 `cpu`, `cpu-alone` and `cpu-chunks` (equal-window fused and different-window fallback, `cpu_fused` path hits); `L3 H10` and `L3 random` |
 
 ## Known gaps
 

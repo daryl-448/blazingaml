@@ -47,13 +47,19 @@ GeneratedFile emit_registry(const std::vector<ir::Pattern>& patterns, const std:
   w.line("namespace blz {");
   w.line();
   if (!fusions.empty()) {
-    w.line("// The fusions' launchers (fused_<id>_cuda.cu, SPEC v2 §8 S7).");
+    w.line("// The fusions' launchers (CUDA: fused_<id>_cuda.cu, SPEC v2 §8 S7; CPU: fused_cpu.cpp, SPEC v3 §5.3 H10).");
     w.line("namespace gen {");
     for (const Fusion& f : fusions) {
-      w.line("void fused_" + f.id +
-             "_cuda_bucket(const GraphView& g, const FusedParams& p, std::uint64_t first, std::uint32_t count, "
-             "std::uint32_t threshold, std::uint8_t* flags, void* stream);");
-      w.line("void fused_" + f.id + "_cuda(const GraphView& g, const FusedParams& p, const FusedRun& run);");
+      if (f.cpu) {
+        w.line("void fused_" + f.id +
+               "_cpu(const GraphView& g, const Params& p, std::span<const std::uint32_t> triggers, "
+               "BlockOut& out0, BlockOut& out1, int chunk);");
+      } else {
+        w.line("void fused_" + f.id +
+               "_cuda_bucket(const GraphView& g, const FusedParams& p, std::uint64_t first, std::uint32_t count, "
+               "std::uint32_t threshold, std::uint8_t* flags, void* stream);");
+        w.line("void fused_" + f.id + "_cuda(const GraphView& g, const FusedParams& p, const FusedRun& run);");
+      }
     }
     w.line("}  // namespace gen");
     w.line();
@@ -107,8 +113,13 @@ GeneratedFile emit_registry(const std::vector<ir::Pattern>& patterns, const std:
     for (std::size_t i = 0; i < fusions.size(); ++i) {
       const Fusion& f = fusions[i];
       const std::string n = std::to_string(i);
-      w.line("{" + quoted(f.name) + ", kFusionMembers_" + n + ", kFusionSlots_" + n + ", BLZ_CUDA_FN(gen::fused_" +
-             f.id + "_cuda_bucket), BLZ_CUDA_FN(gen::fused_" + f.id + "_cuda)},");
+      if (f.cpu) {
+        w.line("{" + quoted(f.name) + ", kFusionMembers_" + n + ", kFusionSlots_" + n +
+               ", nullptr, nullptr, &gen::fused_" + f.id + "_cpu},");
+      } else {
+        w.line("{" + quoted(f.name) + ", kFusionMembers_" + n + ", kFusionSlots_" + n + ", BLZ_CUDA_FN(gen::fused_" +
+               f.id + "_cuda_bucket), BLZ_CUDA_FN(gen::fused_" + f.id + "_cuda), nullptr},");
+      }
     }
     w.close("};");
   }

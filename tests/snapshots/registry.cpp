@@ -24,12 +24,13 @@
 
 namespace blz {
 
-// The fusions' launchers (fused_<id>_cuda.cu, SPEC v2 §8 S7).
+// The fusions' launchers (CUDA: fused_<id>_cuda.cu, SPEC v2 §8 S7; CPU: fused_cpu.cpp, SPEC v3 §5.3 H10).
 namespace gen {
 void fused_clean_fan_in__clean_deg_in_cuda_bucket(const GraphView& g, const FusedParams& p, std::uint64_t first, std::uint32_t count, std::uint32_t threshold, std::uint8_t* flags, void* stream);
 void fused_clean_fan_in__clean_deg_in_cuda(const GraphView& g, const FusedParams& p, const FusedRun& run);
 void fused_clean_fan_out__clean_deg_out_cuda_bucket(const GraphView& g, const FusedParams& p, std::uint64_t first, std::uint32_t count, std::uint32_t threshold, std::uint8_t* flags, void* stream);
 void fused_clean_fan_out__clean_deg_out_cuda(const GraphView& g, const FusedParams& p, const FusedRun& run);
+void fused_clean_sg_gather__clean_sg_ord_cpu(const GraphView& g, const Params& p, std::span<const std::uint32_t> triggers, BlockOut& out0, BlockOut& out1, int chunk);
 }  // namespace gen
 
 namespace {
@@ -58,10 +59,13 @@ constexpr const PatternInfo* kFusionMembers_0[] = {&kPatterns[2], &kPatterns[0]}
 constexpr std::uint32_t kFusionSlots_0[] = {0, 1};
 constexpr const PatternInfo* kFusionMembers_1[] = {&kPatterns[4], &kPatterns[1]};
 constexpr std::uint32_t kFusionSlots_1[] = {0, 1};
+constexpr const PatternInfo* kFusionMembers_2[] = {&kPatterns[8], &kPatterns[9]};
+constexpr std::uint32_t kFusionSlots_2[] = {0, 1};
 
 constexpr FusionInfo kFusions[] = {
-  {"clean_fan_in+clean_deg_in", kFusionMembers_0, kFusionSlots_0, BLZ_CUDA_FN(gen::fused_clean_fan_in__clean_deg_in_cuda_bucket), BLZ_CUDA_FN(gen::fused_clean_fan_in__clean_deg_in_cuda)},
-  {"clean_fan_out+clean_deg_out", kFusionMembers_1, kFusionSlots_1, BLZ_CUDA_FN(gen::fused_clean_fan_out__clean_deg_out_cuda_bucket), BLZ_CUDA_FN(gen::fused_clean_fan_out__clean_deg_out_cuda)},
+  {"clean_fan_in+clean_deg_in", kFusionMembers_0, kFusionSlots_0, BLZ_CUDA_FN(gen::fused_clean_fan_in__clean_deg_in_cuda_bucket), BLZ_CUDA_FN(gen::fused_clean_fan_in__clean_deg_in_cuda), nullptr},
+  {"clean_fan_out+clean_deg_out", kFusionMembers_1, kFusionSlots_1, BLZ_CUDA_FN(gen::fused_clean_fan_out__clean_deg_out_cuda_bucket), BLZ_CUDA_FN(gen::fused_clean_fan_out__clean_deg_out_cuda), nullptr},
+  {"clean_sg_gather+clean_sg_ord", kFusionMembers_2, kFusionSlots_2, nullptr, nullptr, &gen::fused_clean_sg_gather__clean_sg_ord_cpu},
 };
 
 }  // namespace

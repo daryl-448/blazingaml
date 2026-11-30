@@ -29,6 +29,9 @@ void add(CpuBlockTiming& a, const CpuBlockTiming& b) {
   a.sweep_direct_writes += b.sweep_direct_writes;
   a.sweep_tie_skipped += b.sweep_tie_skipped;
   a.sweep_range_rank_rows += b.sweep_range_rank_rows;
+  a.cpu_fuse_triggers += b.cpu_fuse_triggers;
+  a.cpu_fuse_bindings += b.cpu_fuse_bindings;
+  a.cpu_fuse_seconds += b.cpu_fuse_seconds;
 }
 
 void add(CudaBlockTiming& a, const CudaBlockTiming& b) {
@@ -74,8 +77,9 @@ ChunkDriver::~ChunkDriver() = default;
 
 std::uint32_t* ChunkDriver::rows_buffer(std::size_t slot, std::uint64_t cells) {
   if (!gpu_) {
-    host_.assign(cells, 0);
-    return host_.data();
+    if (host_.size() <= slot) host_.resize(slot + 1);
+    host_[slot].assign(cells, 0);
+    return host_[slot].data();
   }
   if (pinned_.size() <= slot) pinned_.resize(slot + 1);
   if (!pinned_[slot] || pinned_[slot]->size() < cells) {
@@ -86,7 +90,8 @@ std::uint32_t* ChunkDriver::rows_buffer(std::size_t slot, std::uint64_t cells) {
 }
 
 std::uint64_t ChunkDriver::row_buffer_bytes() const {
-  std::uint64_t b = host_.capacity() * sizeof(std::uint32_t) + vstats_.capacity() * sizeof(double);
+  std::uint64_t b = vstats_.capacity() * sizeof(double);
+  for (const std::vector<std::uint32_t>& h : host_) b += h.capacity() * sizeof(std::uint32_t);
   for (const std::unique_ptr<PinnedBuffer>& p : pinned_)
     if (p) b += p->size() * sizeof(std::uint32_t);
   return b;
@@ -162,12 +167,12 @@ BlockRun ChunkDriver::run_block(const ProfileBlock& pb, const TriggerSel& sel, B
   return r;
 }
 
-std::vector<BlockRun> ChunkDriver::run_fused(const CudaUnit& unit, const TriggerSel& sel, BlockSink& sink) {
+std::vector<BlockRun> ChunkDriver::run_fused(const MiningUnit& unit, const TriggerSel& sel, BlockSink& sink) {
   const std::size_t nslots = unit.blocks.size();
   const std::uint64_t rows = sel.rows();
   std::vector<BlockRun> runs(nslots);
-  std::vector<const BlockParams*> params;
-  std::vector<std::unique_ptr<BlockStream>> streams;
+  std::vector<const BlockParams*> params(nslots);
+  std::vector<std::unique_ptr<BlockStream>> streams(nslots);
   for (std::size_t sl = 0; sl < nslots; ++sl) {
     BlockRun& r = runs[sl];
     r.name = std::string(block_name(unit.blocks[sl]->block));
@@ -175,40 +180,68 @@ std::vector<BlockRun> ChunkDriver::run_fused(const CudaUnit& unit, const Trigger
     r.params = unit.blocks[sl]->params;
     r.params.work_limit = o_.work_limit;
     r.fusion = unit.fusion;
-    params.push_back(&r.params);
-    streams.push_back(sink.open({r.name, Cell::u32, rows, block_cols(r.params)}));
+    params[sl] = &r.params;
   }
+  const std::vector<std::size_t>& order = unit.profile_order;
+  for (const std::size_t sl : order)
+    streams[sl] = sink.open({runs[sl].name, Cell::u32, rows, block_cols(runs[sl].params)});
   std::vector<std::uint32_t*> outs(nslots);
+  std::vector<std::uint64_t> sat(nslots, 0);
   for (std::uint64_t a = 0; a < rows; a += o_.chunk_rows) {
     const std::uint64_t b = a + std::min(o_.chunk_rows, rows - a);
     for (std::size_t sl = 0; sl < nslots; ++sl) outs[sl] = rows_buffer(sl, (b - a) * block_cols(runs[sl].params));
-    const auto t0 = Clock::now();
-    const CudaMiner::FusedTiming ftm =
-        miner_->mine_fused(*dev_, *unit.fusion, params, sel.first + a, sel.first + b, o_.heavy_threshold, outs, o_.pack);
-    const double mine_s = since(t0);
-    for (std::size_t sl = 0; sl < nslots; ++sl) {
+    if (gpu_) {
+      const auto t0 = Clock::now();
+      const CudaMiner::FusedTiming ftm =
+          miner_->mine_fused(*dev_, *unit.fusion, params, sel.first + a, sel.first + b, o_.heavy_threshold, outs, o_.pack);
+      const double mine_s = since(t0);
+      for (std::size_t sl = 0; sl < nslots; ++sl) {
+        BlockRun& r = runs[sl];
+        r.mine_seconds += mine_s;
+        CudaBlockTiming t = ftm.group;  // the kernels and trigger counts are the fusion's
+        const CudaBlockTiming& own = ftm.slots[sl];
+        t.d2h_seconds = own.d2h_seconds;
+        t.pack_seconds = own.pack_seconds;
+        t.widen_seconds = own.widen_seconds;
+        t.d2h_width = own.d2h_width;
+        t.d2h_bytes = own.d2h_bytes;
+        t.saturated = own.saturated;
+        add(r.cuda, t);
+        sat[sl] = own.saturated;
+      }
+    } else {
+      const TriggerSel part = slice(sel, a, b);
+      const CpuFusedTiming ftm =
+          mine_cpu_fused(index_->view(), *unit.fusion, params, unit.extra, part, o_.schedule, outs);
+      // Split the shared fused pass evenly across its blocks plus each block's own remainder patterns,
+      // so the sum of block times stays non-overlapping; fused_seconds also records the full pass time.
+      const double share_s = ftm.fused.cpu_fuse_seconds / double(nslots);
+      for (std::size_t sl = 0; sl < nslots; ++sl) {
+        BlockRun& r = runs[sl];
+        const CpuBlockTiming& own = ftm.slots[sl];
+        r.mine_seconds += share_s + own.schedule_seconds + own.loop_seconds;
+        add(r.cpu, own);
+        if (sl == 0) add(r.cpu, ftm.fused);
+        else r.cpu.cpu_fuse_seconds += ftm.fused.cpu_fuse_seconds;
+        sat[sl] = own.saturated;
+      }
+    }
+    for (const std::size_t sl : order) {
       BlockRun& r = runs[sl];
-      r.mine_seconds += mine_s;
-      CudaBlockTiming t = ftm.group;  // the kernels and trigger counts are the fusion's
-      const CudaBlockTiming& own = ftm.slots[sl];
-      t.d2h_seconds = own.d2h_seconds;
-      t.pack_seconds = own.pack_seconds;
-      t.widen_seconds = own.widen_seconds;
-      t.d2h_width = own.d2h_width;
-      t.d2h_bytes = own.d2h_bytes;
-      t.saturated = own.saturated;
-      add(r.cuda, t);
       const auto t1 = Clock::now();
-      streams[sl]->put(std::span<const std::uint32_t>(outs[sl], (b - a) * block_cols(r.params)), own.saturated);
+      streams[sl]->put(std::span<const std::uint32_t>(outs[sl], (b - a) * block_cols(r.params)), sat[sl]);
       r.sink_seconds += since(t1);
     }
   }
-  for (std::size_t sl = 0; sl < nslots; ++sl) {
+  std::vector<BlockRun> ordered;
+  ordered.reserve(nslots);
+  for (const std::size_t sl : order) {
     const auto t1 = Clock::now();
     runs[sl].out = streams[sl]->finish();
     runs[sl].sink_seconds += since(t1);
+    ordered.push_back(std::move(runs[sl]));
   }
-  return runs;
+  return ordered;
 }
 
 BlockRun ChunkDriver::run_vstats(const TriggerSel& sel, BlockSink& sink) {
@@ -248,17 +281,18 @@ std::vector<BlockRun> ChunkDriver::run(std::span<const ProfileBlock* const> bloc
     throw std::runtime_error("--triggers sample: runs on the oracle and cpu backends (the preflight of SPEC v2 §2.5 "
                              "uses cpu); the CUDA kernels take an eid range");
   if (vstats && !prof_.vstats) throw std::runtime_error("vstats: " + prof_.file + " has no vstats (SPEC v3 R8)");
-  std::vector<CudaUnit> units = cuda_units(blocks, o_.fuse && o_.backend == Backend::cuda);
+  const bool do_fuse = o_.backend == Backend::cuda ? o_.fuse : (o_.backend == Backend::cpu && o_.cpu_fuse);
+  std::vector<MiningUnit> units = mining_units(blocks, o_.backend, do_fuse);
   // R11: a run that reaches the work limit aborts with no rows. lcyc is the one block that counts
   // work, so it runs first: an abort comes before any other block is mined.
   std::stable_partition(units.begin(), units.end(),
-                        [](const CudaUnit& u) { return u.blocks.front()->block == Block::lcyc; });
+                        [](const MiningUnit& u) { return u.blocks.front()->block == Block::lcyc; });
   std::vector<BlockRun> out;
   const auto done = [&](BlockRun r) {
     if (on_block) on_block(r);
     out.push_back(std::move(r));
   };
-  for (const CudaUnit& unit : units) {
+  for (const MiningUnit& unit : units) {
     if (unit.fusion) {
       for (BlockRun& r : run_fused(unit, sel, sink)) done(std::move(r));
     } else {

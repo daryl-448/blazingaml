@@ -104,3 +104,86 @@ TEST_CASE("fusion: cuda_units fuses exactly the blocks whose patterns are a fusi
   CHECK(names(cuda_units(std::vector<const ProfileBlock*>{&fan_in, prof.find(Block::deg_in)}, true)) ==
         std::vector<std::string>{"fan_in", "deg_in"});
 }
+
+TEST_CASE("fusion: blzc auto-detects CPU SG+sg_ord fusion and refuses drifted specs (SPEC v3 §5.3 H10)") {
+  const auto pats = library({"clean_sg_gather", "clean_sg_ord", "clean_sg_scatter"});
+  const auto fs = codegen::plan_cpu_fusions(pats);
+  REQUIRE(fs.size() == 1);
+  CHECK(fs[0].cpu);
+  CHECK(fs[0].id == "clean_sg_gather__clean_sg_ord");
+  CHECK(fs[0].name == "clean_sg_gather+clean_sg_ord");
+  CHECK(fs[0].members == std::vector<std::size_t>{0, 1});
+  CHECK(fs[0].slots == std::vector<std::uint32_t>{0, 1});
+
+  const std::string code = codegen::emit_fused_cpu(fs, pats).text;
+  CHECK(code.find("fused_clean_sg_gather__clean_sg_ord_cpu(") != std::string::npos);
+  CHECK(code.find("fused_clean_sg_gather__clean_sg_ord_trigger_sg_filter(") != std::string::npos);
+  CHECK(code.find("out0.emit(len_I_u, 2);") != std::string::npos);
+  CHECK(code.find("out1.emit(len_I_o, 2);") != std::string::npos);
+
+  // If sg_ord diverges (e.g. an extra filter or dropped order constraint), blzc emits no CPU fusion.
+  const std::string ord_text =
+      ir::read_text_file(std::string(BLZ_SOURCE_DIR) + "/patterns/clean/clean_sg_ord.yaml");
+  const std::string no_order = [&] {
+    std::string s = ord_text;
+    const auto pos = s.find("skip_if: \"e2.t > e3.t\"");
+    REQUIRE(pos != std::string::npos);
+    s.replace(pos, std::string("skip_if: \"e2.t > e3.t\"").size(), "skip_if: \"Y == W\"");
+    return s;
+  }();
+  CHECK(codegen::plan_cpu_fusions({pats[0], ir::compile_text(no_order, "drifted.yaml")}).empty());
+
+  // With --disable find_start, no CPU fusion is emitted.
+  const auto off_u = ir::compile_file(std::string(BLZ_SOURCE_DIR) + "/patterns/clean/clean_sg_gather.yaml", {},
+                                      ir::parse_disable("find_start"));
+  const auto off_o = ir::compile_file(std::string(BLZ_SOURCE_DIR) + "/patterns/clean/clean_sg_ord.yaml", {},
+                                      ir::parse_disable("find_start"));
+  CHECK(codegen::plan_cpu_fusions({off_u, off_o}).empty());
+  CHECK(codegen::emit_fused_cpu({}, {off_u, off_o}).text.find("no CPU fusions") != std::string::npos);
+}
+
+TEST_CASE("fusion: cpu_units fuses sg and sg_ord iff windows and sg_filter match (SPEC v3 §5.3 H10)") {
+  if (!disabled_optimizations().empty()) SKIP("CPU fusion is off in --disable builds");
+  const Profile prof = load_profile(std::string(BLZ_SOURCE_DIR) + "/configs/profiles/clean_default.yaml");
+  std::vector<const ProfileBlock*> all;
+  for (const ProfileBlock& b : prof.blocks) all.push_back(&b);
+
+  // Off: unfused.
+  CHECK(names(cpu_units(all, false)) ==
+        std::vector<std::string>{"fan_in", "fan_out", "deg_in", "deg_out", "sg", "sg_ord", "tcyc"});
+
+  // On with equal windows and sg_filter: sg + sg_ord fuse, keeping clean_sg_scatter in extra[0].
+  const auto fused = cpu_units(all, true);
+  CHECK(names(fused) ==
+        std::vector<std::string>{"fan_in", "fan_out", "deg_in", "deg_out", "clean_sg_gather+clean_sg_ord", "tcyc"});
+  const MiningUnit& u = fused[4];
+  REQUIRE(u.fusion != nullptr);
+  REQUIRE(u.fusion->cpu != nullptr);
+  CHECK(u.blocks == std::vector<const ProfileBlock*>{prof.find(Block::sg), prof.find(Block::sg_ord)});
+  CHECK(u.extra.size() == 2);
+  CHECK(u.extra[0] == std::vector<const PatternInfo*>{pattern("clean_sg_scatter")});
+  CHECK(u.extra[1].empty());
+  CHECK(u.profile_order == std::vector<std::size_t>{0, 1});
+
+  // Reversed profile order: still fuses, and profile_order preserves [sg_ord, sg].
+  const auto rev = cpu_units(std::vector<const ProfileBlock*>{prof.find(Block::sg_ord), prof.find(Block::sg)}, true);
+  REQUIRE(rev.size() == 1);
+  REQUIRE(rev[0].fusion != nullptr);
+  CHECK(rev[0].profile_order == std::vector<std::size_t>{1, 0});
+
+  // Different windows: must not fuse.
+  ProfileBlock sg_diff_w = *prof.find(Block::sg);
+  sg_diff_w.params.window += 1;
+  CHECK(names(cpu_units(std::vector<const ProfileBlock*>{&sg_diff_w, prof.find(Block::sg_ord)}, true)) ==
+        std::vector<std::string>{"sg", "sg_ord"});
+
+  // Different sg_filter: must not fuse.
+  ProfileBlock sg_diff_f = *prof.find(Block::sg);
+  sg_diff_f.params.sg_filter = !sg_diff_f.params.sg_filter;
+  CHECK(names(cpu_units(std::vector<const ProfileBlock*>{&sg_diff_f, prof.find(Block::sg_ord)}, true)) ==
+        std::vector<std::string>{"sg", "sg_ord"});
+
+  // Only one of the two selected: must not fuse.
+  CHECK(names(cpu_units(std::vector<const ProfileBlock*>{prof.find(Block::sg)}, true)) ==
+        std::vector<std::string>{"sg"});
+}

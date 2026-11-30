@@ -183,13 +183,19 @@ using FusedBucketFn = void (*)(const GraphView& g, const FusedParams& p, std::ui
                                std::uint32_t threshold, std::uint8_t* flags, void* stream);
 // fused_<id>_cuda: the light or heavy kernel over run.triggers.
 using FusedFn = void (*)(const GraphView& g, const FusedParams& p, const FusedRun& run);
+// fused_<id>_cpu: CPU-only fusion (SPEC v3 §5.3 H10): one trigger loop counts for two patterns
+// sharing their trigger scan and intersection (e.g. clean_sg_gather + clean_sg_ord), adding into
+// out0 and out1 with separate saturation counts.
+using CpuFusedFn = void (*)(const GraphView& g, const Params& p, std::span<const std::uint32_t> triggers,
+                            BlockOut& out0, BlockOut& out1, int chunk);
 
 struct FusionInfo {
   const char* name;                             // the members' names joined by '+'
   std::span<const PatternInfo* const> members;  // in fusion order, entries of registered_patterns()
   std::span<const std::uint32_t> slots;         // per member: its block's slot
-  FusedBucketFn cuda_bucket;                    // null in a build without CUDA
-  FusedFn cuda;                                 // null in a build without CUDA
+  FusedBucketFn cuda_bucket;                    // null in a build without CUDA, or for CPU-only fusions
+  FusedFn cuda;                                 // null in a build without CUDA, or for CPU-only fusions
+  CpuFusedFn cpu;                               // non-null iff CPU-only fusion (SPEC v3 §5.3 H10)
 };
 
 // Every fusion blzc compiled into this build (its --fuse groups), in that order.

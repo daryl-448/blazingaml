@@ -294,6 +294,22 @@ MUTANTS = [  # (name, module, old, new, where, claim)
      "    (htrig : trigKeep = false → ∀ x ∈ cands, size x ≤ 2) :",
      ["SgFilter.sg_trigger_filter_unchanged"],
      "SgFilter.sg_trigger_filter_unchanged"),
+    # SgFuse: CPU SG+sg_ord one-pass fusion (H10)
+    ("sg_fuse: drops SameSupport probe contract", "SgFuse",
+     "  ∀ y, (f y).isSome = (g y).isSome",
+     "  ∀ _y : α, True",
+     ["SgFuse.fusedStep_eq"],
+     "SgFuse.fusedStep_eq"),
+    ("sg_fuse: ord count takes unordered count", "SgFuse",
+     "      | some s => if (if scanOut then keep s p else keep p s) then o + 1 else o",
+     "      | some _ => o + 1",
+     ["SgFuse.fusedStep_eq"],
+     "SgFuse.fusedStep_eq"),
+    ("sg_fuse: drops shared binding guard equality", "SgFuse",
+     "    (hbind : ∀ b ∈ bs, bindKeepU b = bindKeepO b)",
+     "    (hbind : True)",
+     ["SgFuse.fused_binding_loop_eq"],
+     "SgFuse.fused_binding_loop_eq"),
 ]
 
 DECL = re.compile(r"^(?:@\[[^\]]*\]\s*)?(?:(?:private|protected|noncomputable)\s+)*"

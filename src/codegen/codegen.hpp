@@ -27,27 +27,37 @@ std::vector<GeneratedFile> emit_cpu(const ir::Pattern& p, const std::string& ste
 // BLZ_ENABLE_CUDA; always generated, so the snapshots do not depend on the build options.
 GeneratedFile emit_cuda(const ir::Pattern& p, const std::string& stem);
 
-// A fusion (blzc --fuse, SPEC v2 §8 S7): sweep-shaped patterns over the same trigger list, which one
-// CUDA kernel body counts with one scan (D-46). Each member writes its own block's rows; the
-// members' distinct blocks are the slots, numbered in the order the members first name them.
+// A fusion: either a CUDA scan fusion (blzc --fuse, SPEC v2 §8 S7, cpu == false) of sweep-shaped
+// patterns over one trigger list, or an auto-detected CPU SG-pair fusion (SPEC v3 §5.3 H10,
+// cpu == true) of two patterns whose plans match except for the second's intersection order
+// constraint. Each member writes its own block's rows; the members' distinct blocks are the slots,
+// numbered in the order the members first name them.
 struct Fusion {
   std::string id;                       // the members' names joined by "__": file and function names
   std::string name;                     // the members' names joined by "+"
-  std::vector<std::size_t> members;     // indices into the pattern list, in --fuse order
+  std::vector<std::size_t> members;     // indices into the pattern list, in fusion order
   std::vector<std::uint32_t> slots;     // per member: its block's slot
   std::vector<std::string> first_scans; // per member: the trigger role and direction of its first scan ("dst.in")
+  bool cpu = false;                     // true: CPU SG-pair fusion (H10); false: CUDA scan fusion (S7)
 };
-// The fusions named by `groups` (pattern names). Throws std::runtime_error on a group of fewer than
-// 2 or more than kMaxFusedMembers patterns, an unknown name, a pattern in two groups, a member with
-// `work_limit: true` (the fused kernels do not count bindings), two members that pin different
-// visibilities, a member without the sweep shape (Plan::sweep: its only stage is a root count over
-// the trigger's src.out or dst.in, bounded by the window alone), or members that scan different lists.
+// The CUDA scan fusions named by `groups` (pattern names). Throws std::runtime_error on a group of
+// fewer than 2 or more than kMaxFusedMembers patterns, an unknown name, a pattern in two groups, a
+// member with `work_limit: true` (the fused kernels do not count bindings), a member without the
+// sweep shape (Plan::sweep: its only stage is a root count over the trigger's src.out or dst.in,
+// bounded by the window alone), or members that scan different lists.
 std::vector<Fusion> plan_fusions(const std::vector<ir::Pattern>& patterns,
                                  const std::vector<std::vector<std::string>>& groups);
+// Auto-detected CPU SG-pair fusions (SPEC v3 §5.3 H10): pairs (unordered, ordered) of sg_deg2
+// patterns with full optimizations enabled whose plans match everywhere except the ordered
+// pattern's intersection order constraint. Returns empty when no pair matches.
+std::vector<Fusion> plan_cpu_fusions(const std::vector<ir::Pattern>& patterns);
 // fused_<id>_cuda.cu: the fusion's body (fused_<id>_kernels, one shared scan) and its launchers
 // fused_<id>_cuda_bucket and fused_<id>_cuda, which instantiate include/blz/cuda_kernels.cuh's
 // fused kernels.
 GeneratedFile emit_fused_cuda(const Fusion& f, const std::vector<ir::Pattern>& patterns);
+// fused_cpu.cpp: the CPU-only fused trigger loops and OpenMP drivers for every CPU fusion in
+// `fusions` (empty comment-only unit when none matched).
+GeneratedFile emit_fused_cpu(const std::vector<Fusion>& fusions, const std::vector<ir::Pattern>& patterns);
 
 namespace detail {
 // The warp-mode lowering of cpu_emitter.cpp: <pattern>_trigger_warp's definition.
