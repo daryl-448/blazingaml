@@ -64,7 +64,7 @@ the record:
 | src/runtime/clean_vstats.cpp, clean_vstats_cuda.cu | L2 clean_all, bit for bit |
 | `BLZ_DISABLE_OPTS=find_start,distinct_first,degree_order,count_only,sweep` (build/rel-noopt) | L2 rel-noopt: the unoptimised generated code against the oracle |
 | Memory and overflow | L2 dev (ASan + UBSan): cpu with each graph alone, and T4 |
-| src/runtime/chunk_driver.cpp: `ChunkDriver::run`, `run_block` (the chunked path and D-79's sweep path), `run_fused`, `run_vstats`, `rows_buffer`; triggers.cpp `slice`; block_sink.cpp: `BlockStream::put`, `finish`, `fnv1a_cells`, `MemorySink`, `HashSink` (`blz measure`'s hash path: the same streams, writing nothing) | L2 through the chunk driver (`blz fuzz-diff --chunk-rows`): `cpu-chunks`, `cuda-chunks`, `cuda-fuse-pack-chunks` in verify/codegen.sh and ctest `l2_smoke_chunks_*`, each stream's rows, vstats and tally (rows, puts, FNV-1a, instances) against the oracle's at every selection; L3 chunks; the unit tests in test_chunk_driver.cpp and test_block_sink.cpp; the model in verify/lean/Blz/Chunks.lean (`/verify-algorithms`) |
+| src/runtime/chunk_driver.cpp: `ChunkDriver::run`, `run_block` (the chunked path and D-79's sweep path), `run_fused`, `run_vstats`, `rows_buffer`, `next_set`, the sink worker `SinkPipe` (`kSinkWorkerRows`, 2^16, `MineOptions::sink_worker_rows`, `--no-sink-worker`; SPEC_V3 D-117, H15); triggers.cpp `slice`; block_sink.cpp: `BlockStream::put`, `put_clear`, `finish`, `fnv1a_cells`, `fnv1a_cells_clear`, `MemorySink`, `HashSink` (`blz measure`'s hash path: the same streams, writing nothing) | L2 through the chunk driver (`blz fuzz-diff --chunk-rows`): `cpu-chunks`, `cuda-chunks`, `cuda-fuse-pack-chunks` in verify/codegen.sh and ctest `l2_smoke_chunks_*`, each stream's rows, vstats and tally (rows, puts, FNV-1a, instances) against the oracle's at every selection, the last chunk size through the sink worker (`worker_puts`, required); L3 chunks; the unit tests in test_chunk_driver.cpp (H15: a worker's rows and tallies equal inline's at chunk sizes 1, 2 and 2^20 on every backend, a sink's throw, R11, on_block's order) and test_block_sink.cpp; a TSan build of the chunk driver tests at `OMP_NUM_THREADS=1` (D-117); the model in verify/lean/Blz/Chunks.lean (`/verify-algorithms`) |
 
 The harness is trusted code too. src/graph/exhaustive.{hpp,cpp} defines the domain. src/runtime/
 fuzz_diff.{hpp,cpp} does the comparison, the path hits and the counterexamples. Then come
@@ -122,7 +122,8 @@ and a load sampler, and `bench/e20.py report` writes results/e20_verification.{j
   over every trigger, the range [m/4, m − m/5) of each union and, on cpu, a 40 % sample. They
   compare every stream's rows, vstats and tally (rows, ⌈rows / k⌉ puts, FNV-1a, instances) with the
   oracle's at those triggers. Every check runs on clean_all. rel runs `cpu-chunks` in chunks of 1,
-  2 and 3 at SMOKE and of 3 and 1000 at A. rel-cuda runs `cuda-chunks` and `cuda-fuse-pack-chunks`
+  2 and 3 at SMOKE and of 3 and 1000 at A. The last chunk size of each runs through the sink worker
+  (H15, D-117), at about 0.5 us a put: it took the SMOKE check from 3.3 to 4.8 s. rel-cuda runs `cuda-chunks` and `cuda-fuse-pack-chunks`
   at H = 4: in chunks of 1000 at A, and in chunks of 1, 2 and 3 at CHUNKS_GPU = m=4,n=4,t=3
   (--smoke: m=3,n=4,t=3 at H = 2). They added 5.5 min to rel and 28 min to rel-cuda at 024be12,
   with the legacy profiles and the hybrid (the GPU's chunks of 1 to 3 at CHUNKS_GPU took 322 to
@@ -134,11 +135,13 @@ and a load sampler, and `bench/e20.py report` writes results/e20_verification.{j
   It records the check and layer that caught it, the counterexample's size and the seconds in
   build/mutants/report.json. `verify/mutants.py NAME` runs one mutant, and `--list` prints them all.
   `--escape` also confirms that each L3-only mutant passes the full-bound L2 checks that run its
-  path. `--keep` keeps the scratch builds for a faster rerun. The chunk driver's 8 mutants are
+  path. `--keep` keeps the scratch builds for a faster rerun. The chunk driver's 9 mutants are
   caught by `l2-smoke-cpu-chunks`, `l2-smoke-q8-chunks` (`whole_offset_rows`: clean_e16_q8's
   histogram sweep blocks are the only sweep rows of more than one cell) and
-  `l2-chunks-cuda-fuse-pack`, rungs that come after the direct smoke rungs. Those 8, the 5 mutants
-  then caught by `l3` and the baseline took 952 s with builds at b5b70af.
+  `l2-chunks-cuda-fuse-pack`, rungs that come after the direct smoke rungs. Those 8 (all but H15's
+  `sink_jobs_lifo`), the 5 mutants then caught by `l3` and the baseline took 952 s with builds at
+  b5b70af. The sink worker's ordering bug `sink_jobs_lifo` is caught by `l2-smoke-cpu-chunks`; its
+  race (the driver reusing a set the worker still reads) is left to TSan, as L2 sees it only by chance.
 - One check by hand: `build/rel/blz fuzz-diff --bound m=5,n=5,t=4 --profile <profile>
   [--batch-edges 1 --work-limit 1] [--chunk-rows 1,2,3]` (CUDA: `build/rel-cuda/blz fuzz-diff ...
   --backend cuda [--fuse --pack]`), or `build/rel/blz index-contracts --bound m=5,n=5,t=4`. Exit 2

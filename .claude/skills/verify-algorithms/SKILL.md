@@ -19,21 +19,25 @@ coverage record below is how a proof stays tied to the code.
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `15c0312`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
-generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (55 main
-theorems, 73 mutants; D-112 added `SgFuse.lean` and 3 proof mutants for H10's CPU SG+sg_ord fusion,
-D-113 `SgMarks.lean` and 6 for H11's SG trigger marks, D-115 `SgBits.lean` and 7 for H13's SG
-binding bits, D-116 3 for H14's trigger slab width W > 0 in `SlabScc.lean`); `blz index-contracts` checked every contract
-the proofs assume (including `slab_scc`, `sg_deg2`, `sg_marks` and `sg_bits`); and L2's chunked runs (`fuzz-diff --chunk-rows`) checked Chunks.lean's `Local`. Run:
+Sync commit: `8d5d557`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
+generated text is the text the models describe; `verify/algorithms.sh` passed (55 main theorems), and
+verify/lean is `15c0312`'s, where `--mutants` passed (73 mutants; D-112 added `SgFuse.lean` and 3
+proof mutants for H10's CPU SG+sg_ord fusion, D-113 `SgMarks.lean` and 6 for H11's SG trigger
+marks, D-115 `SgBits.lean` and 7 for H13's SG binding bits, D-116 3 for H14's trigger slab width
+W > 0 in `SlabScc.lean`); `blz index-contracts` checked every contract the proofs assume (including
+`slab_scc`, `sg_deg2`, `sg_marks` and `sg_bits`); and L2's chunked runs (`fuzz-diff --chunk-rows`)
+checked Chunks.lean's `Local`. D-117 (H15) left the chunk driver's loops and each stream's puts as
+Chunks.lean has them: its sink worker runs the same puts in order on another thread, and is listed
+out of the model, and `put_clear` hashes as `put` does. Run:
 
 ```
-git diff --stat 15c0312 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
+git diff --stat 8d5d557 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
   include/blz/sweep.hpp include/blz/slab_scc.hpp include/blz/sg_marks.hpp src/runtime/chunk_driver.cpp \
   src/runtime/block_sink.cpp src/runtime/triggers.cpp tests/snapshots verify/lean SPEC_V3.md patterns
 ```
 
 This compares the sync commit with the working tree, so uncommitted edits are listed too. Don't
-write `15c0312..HEAD`, which compares commits only and misses a change before it is committed.
+write `8d5d557..HEAD`, which compares commits only and misses a change before it is committed.
 If it lists nothing, the proofs still describe the code. If it lists files, read the matching rows
 of `verify/lean/COVERAGE.md`. The record, in short:
 
@@ -45,7 +49,7 @@ of `verify/lean/COVERAGE.md`. The record, in short:
 | `countDistinct_eq`, `scanBinding_isEarliest`, `tchain_hop_isLatest`, `scanBinding_eq_earliestIn`, `tchainAnswer_eq_latestIn` | Scan.lean | every distinct scan; `count_distinct` | include/blz/primitives.hpp; `CpuEmitter::check` |
 | `gsRow_eq`, `clean_gs_row` | Gs.lean | `clean_gs_trigger`: clean_gs.hpp | count stages |
 | `Sweep.sweep_correct`, `Sweep.clear_zero`, `Sweep.range_rank_count`, `Sweep.tie_group_same_count` | Sweep.lean | the `*_cpu` drivers in clean_{fan,deg}_{in,out}_cpu.cpp | `sweep_count` (include/blz/sweep.hpp), `CpuEmitter::sweep_driver` |
-| `Chunks.chunks_cover`, `mem_chunks`, `length_chunks`, `slice_eids`, `runChunked_flatten`, `runBlock_flatten`, `stream_hash`, `runBlock_hash` | Chunks.lean | none: hand-written C++ | `ChunkDriver::run_block`, `run_fused`, `run_vstats` (src/runtime/chunk_driver.cpp); `slice` (triggers.cpp); `BlockStream::put` (block_sink.cpp), the hash `blz mine` writes and `blz measure` prints |
+| `Chunks.chunks_cover`, `mem_chunks`, `length_chunks`, `slice_eids`, `runChunked_flatten`, `runBlock_flatten`, `stream_hash`, `runBlock_hash` | Chunks.lean | none: hand-written C++ | `ChunkDriver::run_block`, `run_fused`, `run_vstats` (src/runtime/chunk_driver.cpp); `slice` (triggers.cpp); `BlockStream::put` and `put_clear` (block_sink.cpp), the hash `blz mine` writes and `blz measure` prints |
 | `SlabScc.cppFloorDiv_bounds`, `slab_contains_window`, `slab_contains_trigger`, `closed_walk_same_label`, `slab_scc_keeps_cycle`, `slab_scc_greedy_keeps_cycle`, `filter_rows_unchanged` | SlabScc.lean (clean R4 `≤` cycles) | `clean_tcyc_trigger_slab`: tests/snapshots/clean_tcyc_cpu.cpp | `slab_scc_cycle` (plan.cpp), `CpuEmitter` slab driver, `slab_floor_div` / `SlabSccCache` / `verify_slab_scc_cert` (include/blz/slab_scc.hpp) |
 | `SgFilter.hasTwoDistinct_iff`, `pcsrDegree_ge2_of_two`, `ordInter_subset_unord`, `sg_filter_keeps_unordered`, `sg_filter_keeps_ordered`, `sg_filter_emits_unchanged`, `sg_trigger_filter_unchanged` | SgFilter.lean (clean R6a/R6b SG) | `clean_sg_{gather,scatter,ord}_trigger_sg_filter`: tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp | `sg_deg2_plan` (plan.cpp), `CpuEmitter` SG filter driver, `PCsrView::degree` / `TCsrView::has_two_distinct` (include/blz/primitives.hpp) |
 | `SgFuse.sameSupport_of_earliest_latest`, `fused_inter_counts_eq`, `fused_binding_loop_eq` | SgFuse.lean (clean R6a/R6b CPU fusion) | `fused_clean_sg_gather__clean_sg_ord_trigger[_sg_filter]`: tests/snapshots/fused_cpu.cpp | `plan_cpu_fusions`, `emit_fused_cpu`, `CpuEmitter::fused_pair_code`, `fused_intersection_loop` (cpu_emitter.cpp) |
@@ -57,7 +61,7 @@ Every theorem takes its contracts on the code as hypotheses (`hfirst`, `hlast`, 
 COVERAGE.md's last table names the executable check of each: `blz index-contracts` (contracts
 `range`, `distinct_first`, `distinct_first_ts`, `pair_exists`, `pair_latest`, `list`, `slab_scc`,
 `sg_deg2`, `sg_marks`, `sg_bits`), `blzc_snapshots`, E403, and for the chunks L2 through the chunk driver (`blz fuzz-diff
---chunk-rows`) and the unit test of `fnv1a_cells`. Those checks belong to `/verify-codegen`.
+--chunk-rows`) and the unit tests of `fnv1a_cells` and `fnv1a_cells_clear`. Those checks belong to `/verify-codegen`.
 
 There are two ways a model goes stale, and `verify/algorithms.sh` notices neither, because Lean
 does not read C++:
@@ -70,7 +74,7 @@ does not read C++:
   with their model by hand. The models' docstrings quote the C++ they transcribe: `Sweep.enter`,
   `leave` and `clear` for `sweep_count`, Scan.lean for the primitives, `chunksFrom` and `runBlock`
   for `run_block`'s two loops (`run_fused` and `run_vstats` are `runChunked`), `slice` for
-  triggers.cpp's `slice`, and `fnvStep` and `streamHash` for `BlockStream::put`. Then run
+  triggers.cpp's `slice`, and `fnvStep` and `streamHash` for `BlockStream::put` and `put_clear`. Then run
   `/verify-codegen`, which runs the real code.
 
 A green `verify/algorithms.sh` after a C++ edit proves only that the proofs still check. It says
