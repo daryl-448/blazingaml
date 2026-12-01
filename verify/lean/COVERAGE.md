@@ -171,8 +171,9 @@ part (D-63's shape). That is H7's premise, "rows depend only on the trigger".
   slot's answer) and of `run_vstats`, one backend call per chunk, concatenated, are what one call
   for the whole selection writes.
 - **`runBlock_flatten`**: the same for `run_block`, for any part size P ≥ 1 and chunk size k ≥ 1.
-  Each part [a, b) is mined into a buffer, and each chunk [c, e) of it is put from
-  `buf + (c - a) * cols`, (e − c) · cols cells. P = `chunk_rows` is the chunked path, one put per
+  Each part [a, b) is mined into a buffer and queued as one sink job, which puts each chunk [c, e)
+  of it from cell (c − a) · cols, (e − c) · cols cells (`SinkPipe::run`, steps of
+  min(k, b − a) · cols cells). P = `chunk_rows` is the chunked path, one put per
   part. P = max(rows, 1) is D-79's sweep path, one call and ⌈rows / k⌉ puts.
   - Contracts: `Local`, and `hcols` (each row has `block_cols(params)` cells).
 - **`stream_hash`**: `BlockStream::put` continues the stream's FNV-1a from its last value, so the

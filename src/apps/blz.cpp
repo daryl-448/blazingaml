@@ -241,6 +241,8 @@ std::vector<const blz::ProfileBlock*> select_blocks(const blz::Profile& prof, co
     if (!b) throw std::runtime_error("unknown block '" + name + "'");
     const blz::ProfileBlock* pb = prof.find(*b);
     if (!pb) throw std::runtime_error("block '" + name + "' is not in " + prof.file);
+    if (std::find(blocks.begin(), blocks.end(), pb) != blocks.end())
+      throw std::runtime_error("block '" + name + "' is listed twice");  // two streams of one file
     blocks.push_back(pb);
     p = q + 1;
   }

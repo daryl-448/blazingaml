@@ -106,12 +106,14 @@ class SinkPipe {
     d.stream = sink.open(spec);
     return d;
   }
-  // Queued until send(). `zero`: the put re-zeroes the cells it read (BlockStream::put_clear).
-  void put(Delivery& d, std::span<std::uint32_t> cells, std::uint64_t saturated, bool zero) {
-    batch_.push_back({Job::u32, &d, cells, {}, saturated, zero});
+  // Queued until send(): one put of each `chunk_cells` cells of `cells` (> 0), in order, the lost
+  // emits with the first. `zero`: each put re-zeroes the cells it read (BlockStream::put_clear).
+  void put(Delivery& d, std::span<std::uint32_t> cells, std::uint64_t chunk_cells, std::uint64_t saturated,
+           bool zero) {
+    batch_.push_back({Job::u32, &d, cells, {}, chunk_cells, saturated, zero});
   }
-  void put(Delivery& d, std::span<const double> cells) { batch_.push_back({Job::f64, &d, {}, cells, 0, false}); }
-  void finish(Delivery& d) { batch_.push_back({Job::finish, &d, {}, {}, 0, false}); }
+  void put(Delivery& d, std::span<const double> cells) { batch_.push_back({Job::f64, &d, {}, cells, 0, 0, false}); }
+  void finish(Delivery& d) { batch_.push_back({Job::finish, &d, {}, {}, 0, 0, false}); }
   // Hands the queued jobs to the worker, or runs them; returns the last one's number.
   std::uint64_t send() {
     if (!worker_) {
@@ -139,13 +141,14 @@ class SinkPipe {
     const std::lock_guard<std::mutex> lk(mu_);
     return done_ >= n;
   }
-  // Until job `n` has run; the time goes to d's wait.
-  void wait(std::uint64_t n, Delivery* d) {
+  // Until job `n` has run; the time goes to the waits of `ds`, split evenly.
+  void wait(std::uint64_t n, std::span<Delivery* const> ds) {
     std::unique_lock<std::mutex> lk(mu_);
     if (done_ < n && !error_) {
       const auto t0 = Clock::now();
       done_cv_.wait(lk, [&] { return done_ >= n || error_; });
-      if (d) d->wait_seconds += since(t0);
+      const double t = since(t0) / double(std::max<std::size_t>(ds.size(), 1));
+      for (Delivery* d : ds) d->wait_seconds += t;
     }
     if (error_) std::rethrow_exception(error_);
   }
@@ -166,6 +169,7 @@ class SinkPipe {
     Delivery* d;
     std::span<std::uint32_t> u32_cells;
     std::span<const double> f64_cells;
+    std::uint64_t chunk_cells;  // u32: the cells of each put
     std::uint64_t saturated;
     bool zero;
   };
@@ -173,11 +177,19 @@ class SinkPipe {
   void run(const Job& j) {
     const auto t0 = Clock::now();
     BlockStream& s = *j.d->stream;
+    std::uint64_t puts = 0;
     if (j.kind == Job::u32) {
-      if (j.zero) s.put_clear(j.u32_cells, j.saturated);
-      else s.put(j.u32_cells, j.saturated);
+      std::uint64_t sat = j.saturated;
+      for (std::size_t c = 0; c < j.u32_cells.size(); c += j.chunk_cells, ++puts) {
+        const std::span<std::uint32_t> cells =
+            j.u32_cells.subspan(c, std::min<std::size_t>(j.chunk_cells, j.u32_cells.size() - c));
+        if (j.zero) s.put_clear(cells, sat);
+        else s.put(cells, sat);
+        sat = 0;
+      }
     } else if (j.kind == Job::f64) {
       s.put(j.f64_cells);
+      puts = 1;
     } else {
       j.d->out = s.finish();
       j.d->stream.reset();
@@ -185,7 +197,7 @@ class SinkPipe {
     const double t = since(t0);
     j.d->seconds += t;
     if (!worker_) j.d->wait_seconds += t;
-    else if (j.kind != Job::finish) ++j.d->worker_puts;
+    else j.d->worker_puts += puts;
   }
 
   void work() {
@@ -249,7 +261,7 @@ ChunkDriver::~ChunkDriver() = default;
 ChunkDriver::RowSet& ChunkDriver::next_set(SinkPipe& pipe) {
   RowSet& set = sets_[next_];
   if (pipe.worker()) next_ ^= 1;
-  pipe.wait(set.release, set.last);
+  pipe.wait(set.release, set.holders);
   return set;
 }
 
@@ -339,16 +351,13 @@ ChunkDriver::Queued ChunkDriver::run_block(const ProfileBlock& pb, const Trigger
     RowSet& set = next_set(pipe);
     std::uint32_t* buf = rows_buffer(set, 0, (b - a) * cols);
     const auto t0 = Clock::now();
-    std::uint64_t sat = mine_part(pb, r, slice(sel, a, b), buf, slab_cache ? &*slab_cache : nullptr,
-                                  sg_marks ? &*sg_marks : nullptr);
+    const std::uint64_t sat = mine_part(pb, r, slice(sel, a, b), buf, slab_cache ? &*slab_cache : nullptr,
+                                        sg_marks ? &*sg_marks : nullptr);
     r.mine_seconds += since(t0);
-    for (std::uint64_t c = a; c < b; c += o_.chunk_rows) {
-      const std::uint64_t e = c + std::min(o_.chunk_rows, b - c);
-      pipe.put(d, {buf + (c - a) * cols, (e - c) * cols}, sat, !gpu_);
-      sat = 0;  // a whole part's lost emits go with its first chunk
-    }
+    // A whole part reaches the stream in chunks of chunk_rows rows, its lost emits with the first.
+    pipe.put(d, {buf, (b - a) * cols}, std::min(o_.chunk_rows, b - a) * cols, sat, !gpu_);
     set.release = pipe.send();
-    set.last = &d;
+    set.holders.assign(1, &d);
   }
   if (slab_cache) {
     r.cpu.slab_built += slab_cache->slabs_built();
@@ -428,10 +437,12 @@ std::vector<ChunkDriver::Queued> ChunkDriver::run_fused(const MiningUnit& unit, 
         sat[sl] = own.saturated;
       }
     }
-    for (std::size_t sl = 0; sl < nslots; ++sl)
-      pipe.put(*streams[sl], {outs[sl], (b - a) * block_cols(runs[sl].params)}, sat[sl], !gpu_);
+    for (std::size_t sl = 0; sl < nslots; ++sl) {
+      const std::uint64_t cells = (b - a) * block_cols(runs[sl].params);
+      pipe.put(*streams[sl], {outs[sl], cells}, cells, sat[sl], !gpu_);
+    }
     set.release = pipe.send();
-    set.last = streams[nslots - 1];
+    set.holders = streams;  // a wait for the set is split across the unit's blocks, as its mining time
   }
   std::vector<Queued> out;
   for (std::size_t sl = 0; sl < nslots; ++sl) {
@@ -465,7 +476,7 @@ ChunkDriver::Queued ChunkDriver::run_vstats(const TriggerSel& sel, BlockSink& si
     r.mine_seconds += since(t0);
     pipe.put(d, std::span<const double>(buf));
     set.release = pipe.send();
-    set.last = &d;
+    set.holders.assign(1, &d);
   }
   pipe.finish(d);
   pipe.send();
@@ -490,13 +501,18 @@ std::vector<BlockRun> ChunkDriver::run(std::span<const ProfileBlock* const> bloc
   // The worker is one of the run's threads: the team mines with one fewer, so that no thread of the
   // run waits for a core (a worker that shared one with the team ran 1.8x slower, SPEC v3 D-117).
   struct Threads {
-    int n = omp_get_max_threads();
-    ~Threads() { omp_set_num_threads(n); }
+    int n = 0;  // the team's size to restore, once it was cut
+    ~Threads() {
+      if (n > 0) omp_set_num_threads(n);
+    }
   } threads;
-  if (pipe.worker() && threads.n > 1) omp_set_num_threads(threads.n - 1);
+  if (const int n = omp_get_max_threads(); pipe.worker() && n > 1) {
+    threads.n = n;
+    omp_set_num_threads(n - 1);
+  }
   for (RowSet& set : sets_) {
     set.release = 0;
-    set.last = nullptr;
+    set.holders.clear();
   }
   next_ = 0;
   std::vector<BlockRun> out;
@@ -506,7 +522,7 @@ std::vector<BlockRun> ChunkDriver::run(std::span<const ProfileBlock* const> bloc
   const auto deliver = [&](bool all) {
     while (!queued.empty()) {
       Delivery& d = *queued.front().second;
-      if (all) pipe.wait(d.last, &d);
+      if (all) pipe.wait(d.last, std::span<Delivery* const>(&queued.front().second, 1));
       else if (!pipe.done(d.last)) return;
       BlockRun r = std::move(queued.front().first);
       queued.pop_front();

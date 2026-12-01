@@ -110,7 +110,7 @@ class ChunkDriver {
     std::vector<std::unique_ptr<PinnedBuffer>> pinned;
     std::vector<double> vstats;
     std::uint64_t release = 0;
-    Delivery* last = nullptr;  // the stream of job `release`
+    std::vector<Delivery*> holders;  // the streams of its puts: a wait for the set is theirs
   };
   // A block's run whose stream finish is queued, and its stream.
   using Queued = std::pair<BlockRun, Delivery*>;

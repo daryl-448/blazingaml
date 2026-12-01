@@ -173,10 +173,11 @@ MUTANTS = [
            "for (std::uint64_t a = 0; a + part_rows <= rows; a += part_rows) {",
            "cpu", "l2-smoke-cpu-chunks", "run_block drops the last partial chunk", "P15 U3b"),
     Mutant("whole_offset_rows", DRIVER,
-           "buf + (c - a) * cols,",
-           "buf + (c - a),",
+           "std::min(o_.chunk_rows, b - a) * cols, sat,",
+           "std::min(o_.chunk_rows, b - a), sat,",
            "cpu", "l2-smoke-q8-chunks",
-           "a sweep block's whole buffer is put in chunks at an offset in rows, not cells (D-79)", "P15 U3b"),
+           "a sweep block's whole buffer is put in chunks counted in rows, not cells (D-79)",
+           "P15 U3b, moved to the sink job's chunk size at H15 review"),
     Mutant("hash_restarts", "src/runtime/block_sink.cpp",
            "tally_.fnv1a = fnv1a_cells_clear(cells, tally_.fnv1a, tally_.instances);",
            "tally_.fnv1a = fnv1a_cells_clear(cells, kFnv1aBasis, tally_.instances);",
@@ -201,7 +202,7 @@ MUTANTS = [
            "pipe.put(*streams[nslots - 1 - sl],",
            "cuda", "l2-chunks-cuda-fuse-pack", "a fused unit puts each slot's rows into the other slot's stream",
            "P15 U3b"),
-    # The sink worker (SPEC v3 H15): fuzz-diff --chunk-rows puts every other chunk size on one.
+    # The sink worker (SPEC v3 H15): fuzz-diff --chunk-rows puts its last chunk size on one.
     Mutant("sink_jobs_lifo", DRIVER,
            "jobs_.push_back(j);",
            "jobs_.push_front(j);",
