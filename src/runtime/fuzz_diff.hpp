@@ -175,6 +175,7 @@ struct FuzzDiff {
   std::array<ChunkHits, kAllBlocks.size()> chunk_hits{};
   ChunkHits vstats_chunk_hits;
   std::uint64_t whole_streams = 0, fused_streams = 0, range_runs = 0, sampled_runs = 0;
+  std::uint64_t worker_puts = 0;  // the puts a sink worker ran (H15)
   std::vector<std::uint64_t> bad_seeds;      // the mismatching cases' ids, ascending
   std::vector<std::uint64_t> limited_seeds;  // ascending: limited in some block
   std::optional<Counterexample> counterexample;

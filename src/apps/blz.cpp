@@ -395,7 +395,8 @@ nlohmann::json block_json(const blz::BlockRun& r, const blz::Profile& prof, cons
     if (o.backend != blz::Backend::oracle) j["sides"] = r.vstats_sides;
   }
   j["mine_seconds"] = r.mine_seconds;
-  j["write_seconds"] = r.sink_seconds;  // the sink: hash, tally and the file
+  j["write_seconds"] = r.sink_seconds;  // the sink: hash, tally, the file and the buffers' re-zero
+  j["write_wait_seconds"] = r.sink_wait_seconds;  // the part the driver waited for (SPEC v3 H15)
   j["output_fnv1a"] = r.out.fnv1a;
   j["chunks"] = r.out.chunks;
   j["whole"] = r.whole;
@@ -1168,10 +1169,11 @@ nlohmann::json chunk_driver_hits(const blz::FuzzDiff& d, const blz::Profile& pro
   if (prof.vstats) one("vstats", d.vstats_chunk_hits);
   std::printf("  chunk driver: %llu streams, %llu puts, %llu streams of more than one put (fewest in a block: %llu, "
               "%s); %llu sweep streams mined once and put in chunks, %llu fused streams; %llu range runs, %llu sample "
-              "runs\n",
+              "runs; %llu puts by a sink worker\n",
               (unsigned long long)streams, (unsigned long long)puts, (unsigned long long)multi,
               (unsigned long long)fewest, fewest_name.c_str(), (unsigned long long)d.whole_streams,
-              (unsigned long long)d.fused_streams, (unsigned long long)d.range_runs, (unsigned long long)d.sampled_runs);
+              (unsigned long long)d.fused_streams, (unsigned long long)d.range_runs, (unsigned long long)d.sampled_runs,
+              (unsigned long long)d.worker_puts);
   return {{"by_block", by},
           {"streams", streams},
           {"puts", puts},
@@ -1180,7 +1182,8 @@ nlohmann::json chunk_driver_hits(const blz::FuzzDiff& d, const blz::Profile& pro
           {"whole_streams", d.whole_streams},
           {"fused_streams", d.fused_streams},
           {"range_runs", d.range_runs},
-          {"sampled_runs", d.sampled_runs}};
+          {"sampled_runs", d.sampled_runs},
+          {"worker_puts", d.worker_puts}};
 }
 
 // A fuzz-diff counterexample (SPEC v3 §4.3) in the code's terms, on stdout (blz::counterexample_text)
@@ -1680,6 +1683,7 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
                           {"sg_marks", o.sg_marks},
                           {"sg_bits", o.sg_bits},
                           {"sweep_batch_rows", o.sweep_batch_rows},
+                          {"sink_worker_rows", o.sink_worker_rows},
                           {"work_limit", o.work_limit},
                           {"disabled_optimizations", disabled_json()}}},
                         {"chunk_rows", o.chunk_rows},
@@ -1716,10 +1720,20 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
       for (const blz::BlockRun& r : br) {
         instances += r.out.instances;
         saturated += r.out.saturated;
-        const double bs = r.mine_seconds + r.sink_seconds;
-        jb[r.name] = {{"seconds", bs},       {"mine_seconds", r.mine_seconds}, {"sink_seconds", r.sink_seconds},
-                      {"output_fnv1a", r.out.fnv1a}, {"rows", r.out.rows}, {"chunks", r.out.chunks},
-                      {"instances", r.out.instances}, {"saturated", r.out.saturated}, {"whole", r.whole}};
+        // The driver's time on the block: its mining and the part of its sink the driver waited for
+        // (all of it inline; SPEC v3 H15).
+        const double bs = r.mine_seconds + r.sink_wait_seconds;
+        jb[r.name] = {{"seconds", bs},
+                      {"mine_seconds", r.mine_seconds},
+                      {"sink_seconds", r.sink_seconds},
+                      {"sink_wait_seconds", r.sink_wait_seconds},
+                      {"worker_puts", r.worker_puts},
+                      {"output_fnv1a", r.out.fnv1a},
+                      {"rows", r.out.rows},
+                      {"chunks", r.out.chunks},
+                      {"instances", r.out.instances},
+                      {"saturated", r.out.saturated},
+                      {"whole", r.whole}};
         if (r.cpu.slab_built > 0 || r.cpu.slab_triggers_filtered > 0)
           jb[r.name]["slab_scc"] = {{"slabs_built", r.cpu.slab_built},
                                     {"build_seconds", r.cpu.slab_build_seconds},
@@ -1770,7 +1784,7 @@ int measure(const std::string& graph, const std::string& profile_path, const blz
         }
       if (rep_errors == 0) {
         seconds.push_back(s);
-        for (const blz::BlockRun& r : br) block_seconds[r.name].push_back(r.mine_seconds + r.sink_seconds);
+        for (const blz::BlockRun& r : br) block_seconds[r.name].push_back(r.mine_seconds + r.sink_wait_seconds);
       }
       jr.update({{"seconds", s},
                  {"index_build_seconds", driver.build_seconds()},
@@ -1835,7 +1849,8 @@ int main(int argc, char** argv) {
   int threads = 0;
   std::uint64_t edges = 0;  // mine --edges (0: every edge)
   std::uint32_t heavy = blz::kDefaultHeavyThreshold;
-  bool fuse = false, pack = false, no_cpu_fuse = false, no_sg_marks = false, no_sg_bits = false, no_sweep_batch = false;
+  bool fuse = false, pack = false, no_cpu_fuse = false, no_sg_marks = false, no_sg_bits = false, no_sweep_batch = false,
+       no_sink_worker = false;
   std::uint64_t work_limit = blz::kDefaultWorkLimit, chunk_rows = blz::kDefaultChunkRows;
   // The flags of mine and measure that choose the backend and its options (blz::MineOptions).
   const auto add_backend_flags = [&](CLI::App* sub) {
@@ -1856,6 +1871,8 @@ int main(int argc, char** argv) {
     sub->add_flag("--no-sweep-batch", no_sweep_batch,
                   "cpu backend: one store per sweep row, never the batched row scatter (SPEC v3 §5.3 H12)");
     sub->add_option("--chunk-rows", chunk_rows, "triggers per chunk: rows reach the sink in chunks (SPEC v3 H7, §5.1)");
+    sub->add_flag("--no-sink-worker", no_sink_worker,
+                  "put the rows on the sink on the mining thread, never on a sink worker (SPEC v3 H15)");
   };
   const auto mine_options = [&](const std::string& quirks) {
     blz::MineOptions o;
@@ -1871,6 +1888,7 @@ int main(int argc, char** argv) {
     o.work_limit = work_limit;
     o.quirks = blz::parse_quirks(quirks);
     o.chunk_rows = chunk_rows;
+    if (no_sink_worker) o.sink_worker_rows = UINT64_MAX;
     if (threads > 0) omp_set_num_threads(threads);
     return o;
   };

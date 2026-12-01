@@ -41,8 +41,11 @@ std::uint64_t fnv1a_bytes(const void* data, std::size_t bytes, std::uint64_t h) 
   return h;
 }
 
-std::uint64_t fnv1a_cells(std::span<const std::uint32_t> cells, std::uint64_t h, std::uint64_t& sum) {
-  const std::uint32_t* c = cells.data();
+namespace {
+
+template <bool kClear, class Cell32>
+std::uint64_t fnv1a_u32(std::span<Cell32> cells, std::uint64_t h, std::uint64_t& sum) {
+  Cell32* c = cells.data();
   const std::size_t n = cells.size();
   std::uint64_t s = 0;
   for (std::size_t i = 0; i < n;) {
@@ -52,6 +55,7 @@ std::uint64_t fnv1a_cells(std::span<const std::uint32_t> cells, std::uint64_t h,
       i += 8;
       continue;
     }
+    if constexpr (kClear) c[i] = 0;
     ++i;
     s += v;
     if (v < 0x100u) {  // the byte, then 3 zero bytes
@@ -65,6 +69,16 @@ std::uint64_t fnv1a_cells(std::span<const std::uint32_t> cells, std::uint64_t h,
   }
   sum += s;
   return h;
+}
+
+}  // namespace
+
+std::uint64_t fnv1a_cells(std::span<const std::uint32_t> cells, std::uint64_t h, std::uint64_t& sum) {
+  return fnv1a_u32<false>(cells, h, sum);
+}
+
+std::uint64_t fnv1a_cells_clear(std::span<std::uint32_t> cells, std::uint64_t h, std::uint64_t& sum) {
+  return fnv1a_u32<true>(cells, h, sum);
 }
 
 std::uint64_t fnv1a_cells(std::span<const double> cells, std::uint64_t h) {
@@ -98,6 +112,13 @@ void BlockStream::put(std::span<const std::uint32_t> cells, std::uint64_t satura
   tally_.fnv1a = fnv1a_cells(cells, tally_.fnv1a, tally_.instances);
   tally_.saturated += saturated;
   write(cells.data(), cells.size_bytes());
+}
+
+void BlockStream::put_clear(std::span<std::uint32_t> cells, std::uint64_t saturated) {
+  take(cells.size(), Cell::u32);
+  write(cells.data(), cells.size_bytes());  // before the cells are cleared
+  tally_.fnv1a = fnv1a_cells_clear(cells, tally_.fnv1a, tally_.instances);
+  tally_.saturated += saturated;
 }
 
 void BlockStream::put(std::span<const double> cells) {

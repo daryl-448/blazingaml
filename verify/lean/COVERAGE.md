@@ -50,7 +50,7 @@ theorem, and the last section names the executable check that verifies it on the
 | Mining a selection in chunks of `chunk_rows` triggers, not in one call (H7) | `ChunkDriver::run_block`, `run_fused`, `run_vstats` (src/runtime/chunk_driver.cpp) | `Chunks.chunks_cover`, `Chunks.mem_chunks`, `Chunks.runChunked_flatten`, `Chunks.runBlock_flatten` |
 | A sweep block mined once over the selection and put on its stream in chunks (D-79) | `run_block` when `r.whole` | `Chunks.runBlock_flatten` (any part size P ≥ 1) |
 | A chunk's rows as `slice(sel, a, b)`: a sub-range, or a sample's eids a … b − 1 | `slice` (src/runtime/triggers.cpp) | `Chunks.slice_eids` |
-| The block's FNV-1a continued across puts, not taken over the whole block | `BlockStream::put` (src/runtime/block_sink.cpp) | `Chunks.stream_hash`, `Chunks.runBlock_hash` |
+| The block's FNV-1a continued across puts, not taken over the whole block | `BlockStream::put`, and `put_clear`, which hashes as `put` does and then zeroes the cells (H15) (src/runtime/block_sink.cpp) | `Chunks.stream_hash`, `Chunks.runBlock_hash` |
 | Slab SCC root and binding filter for clean tcyc (H1; trigger slab width, H14) | `clean_tcyc_trigger_slab`, `clean_tcyc_cpu` (tests/snapshots/clean_tcyc_cpu.cpp), `include/blz/slab_scc.hpp` | `SlabScc.cppFloorDiv_bounds`, `SlabScc.slab_contains_window`, `SlabScc.slab_contains_trigger`, `SlabScc.closed_walk_same_label`, `SlabScc.slab_scc_keeps_cycle`, `SlabScc.slab_scc_greedy_keeps_cycle`, `SlabScc.filter_rows_unchanged` |
 | SG fallback degree-2 root and binding filter for clean sg and sg_ord (H2) | `clean_sg_{gather,scatter,ord}_trigger_sg_filter`, `clean_sg_{gather,scatter,ord}_cpu` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp), `include/blz/primitives.hpp` | `SgFilter.hasTwoDistinct_iff`, `SgFilter.pcsrDegree_ge2_of_two`, `SgFilter.ordInter_subset_unord`, `SgFilter.sg_filter_keeps_unordered`, `SgFilter.sg_filter_keeps_ordered`, `SgFilter.sg_filter_emits_unchanged`, `SgFilter.sg_trigger_filter_unchanged` |
 | CPU SG + sg_ord one-pass fusion (H10) | `fused_clean_sg_gather__clean_sg_ord_trigger{,_sg_filter}`, `fused_clean_sg_gather__clean_sg_ord_cpu` (tests/snapshots/fused_cpu.cpp), `plan_cpu_fusions` (src/codegen/cpu_emitter.cpp), `mining_units` (src/runtime/fusion.cpp) | `SgFuse.sameSupport_of_earliest_latest`, `SgFuse.fused_inter_counts_eq`, `SgFuse.fused_binding_loop_eq` |
@@ -189,6 +189,13 @@ part (D-63's shape). That is H7's premise, "rows depend only on the trigger".
   R11) and the abort path, the sinks' bytes (NpySink's file, MemorySink's map), and the pinned
   buffers' reuse. L2's chunked runs and the unit tests (tests/unit/test_chunk_driver.cpp,
   test_block_sink.cpp) cover them.
+- Out of the model too: the sink worker (H15). A run of at least `sink_worker_rows` triggers hands
+  its puts and finishes, in the order the model has them, to one thread that runs them first in,
+  first out (`SinkPipe`), so each stream receives the model's puts. The driver mines into the other
+  of two row buffer sets meanwhile, and takes a set back only after its last put ran, which re-zeroed
+  the cells it read (`put_clear`). The unit tests (a worker's rows and tallies equal the inline
+  path's at chunk sizes 1, 2 and 2^20 on every backend; on_block's order; a sink's throw; R11), a
+  TSan run of them, and L2's chunked runs at their last chunk size cover it.
 
 ### SlabScc.lean: slab SCC filter for clean tcyc (H1, H14)
 
@@ -362,7 +369,7 @@ anything that emits.
 | `hlower` | every driver's lower(t) is t − δ + 1 (the open window, R2) | the generated `lower` lambdas (`blzc_snapshots`) |
 | `Local` (Chunks) | a backend's rows for a part are its triggers' rows, the same as for the whole selection: `mine_cpu`, `CudaMiner::mine` and `mine_fused`, and `CleanVstats::rows` for an eid range or a sample's eids | L2 through the chunk driver: `blz fuzz-diff --chunk-rows` runs each backend through `ChunkDriver` into a `MemorySink` over every selection kind it takes (all, a range, and on the CPU a sample) and compares every block's and vstats' rows with the oracle's at those triggers (ctest `l2_smoke_chunks_*`, label fast; the `*-chunks` checks of verify/codegen.sh); past L2's bound, the L3 property "L3 chunks: graphs past the bound through the chunk driver at chunk sizes 1 to m + 1" |
 | `hcols` (Chunks) | a block's row has `block_cols(params)` cells | the stream's own guard: `BlockStream::put` throws on a partial row, and fuzz-diff's chunked runs report a throw as a mismatch |
-| `hcells` (Chunks) | `fnv1a_cells` is byte-wise FNV-1a over the cells' bytes, from any value | the unit test "fnv1a_cells: equals FNV-1a over the bytes, from any start and with any split", and L2's chunked runs, which compare each stream's `fnv1a` with `fnv1a_bytes` over the oracle's rows |
+| `hcells` (Chunks) | `fnv1a_cells` and `fnv1a_cells_clear` are byte-wise FNV-1a over the cells' bytes, from any value | the unit tests "fnv1a_cells: equals FNV-1a over the bytes, from any start and with any split" and "fnv1a_cells_clear: fnv1a_cells' hash and sum, and every cell zero after, at any split", and L2's chunked runs, which compare each stream's `fnv1a` with `fnv1a_bytes` over the oracle's rows |
 | `hk` (Chunks) | `chunk_rows` ≥ 1 | `ChunkDriver`'s constructor throws `--chunk-rows must be > 0`; a sweep block's part is max(rows, 1) |
 | `Mono` (SlabScc) | `comp[e.dst] <= comp[e.src]` on every edge `e` of slab graph `G_k` | V-cert: `verify_slab_scc_cert` runs on every built slab in every run and throws `SlabCertError` on any violation; also checked by `blz index-contracts` (`slab_scc`) and `tests/unit/test_slab_scc.cpp` |
 | `slabEdges` (SlabScc) | `build_slab_runs(g, W)` + `slab_edge_range(g, runs, r, W, δ)` produce `{ e : k * W - δ <= ts[e] < (k + 1) * W }` for every run `r` with `k = slab_floor_div(ts, W)` | `blz index-contracts`, contract `slab_scc` (all canonical graphs of bound A and SMOKE, windows 1..t, at `W = δ` and `W = SlabSccCache::default_width(δ)`); `L3 arithmetic` in `tests/unit/test_l3.cpp` (negative and INT32_MIN/INT32_MAX timestamps, windows 1..INT32_MAX, both widths); `tests/unit/test_slab_scc.cpp` (fuzz graphs with negative timestamps and empty slabs, `W = δ..4δ`) |

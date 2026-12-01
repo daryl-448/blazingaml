@@ -382,6 +382,7 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.fused_streams += b.fused_streams;
   a.range_runs += b.range_runs;
   a.sampled_runs += b.sampled_runs;
+  a.worker_puts += b.worker_puts;
   a.bad_seeds.insert(a.bad_seeds.end(), b.bad_seeds.begin(), b.bad_seeds.end());
   a.limited_seeds.insert(a.limited_seeds.end(), b.limited_seeds.begin(), b.limited_seeds.end());
 }
@@ -890,6 +891,7 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
     ++hit.streams;
     hit.puts += br.out.chunks;
     hit.multi += br.out.chunks > 1;
+    r.d.worker_puts += br.worker_puts;
     if (!br.block) {  // vstats
       const std::vector<double> want = at_triggers(x.vstats, kVstatsCols, sel);
       const auto it = sink.mem.f64.find("vstats");
@@ -974,6 +976,7 @@ std::string chunk_path(const MineOptions& o, std::uint64_t k, const TriggerSel& 
   if (o.fuse) p += " fused";
   if (o.pack) p += " packed";
   if (o.backend == Backend::cpu && o.sweep_batch_rows == 0) p += " sweep_batch";
+  if (o.sink_worker_rows == 0) p += " sink worker";
   return p + ", " + sel.spec;
 }
 
@@ -1017,6 +1020,9 @@ FuzzDiff fuzz_diff_chunks(const Profile& prof, const DiffSource& src, std::span<
           // H12: the small cases' sweep blocks take the batched row scatter at every other chunk
           // size, from the first, and one store per row at the rest (their rows are below the default).
           o.sweep_batch_rows = ki % 2 == 0 ? 0 : kSweepBatchRows;
+          // H15: a sink worker at the last chunk size, and inline at the rest (the cases are below its
+          // default). Not at every size: a worker's handoff costs a chunk of 2 rows about 0.5 us.
+          o.sink_worker_rows = ki + 1 == chunk_rows.size() ? 0 : kSinkWorkerRows;
           ChunkDriver d(EdgeStream{c.g.src, c.g.dst, c.g.ts, c.g.n}, c.amount, pw, o);
           for (const TriggerSel& sel : sels) chunked_run(r, d, pw, want[wi], m, w, sel, k, chunk_path(o, k, sel));
         }

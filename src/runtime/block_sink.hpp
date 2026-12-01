@@ -17,10 +17,12 @@ namespace blz {
 // FNV-1a 64 over the bytes, continuing from `h`. The cell forms give the same value as the bytes
 // in memory order (little-endian), but multiply by FNV's prime to a power over a run of zero bytes
 // and over a small cell's zero high bytes: on HI-Small clean_default's 670 MB of rows, 0.07 s
-// instead of 0.69 s (D-78). fnv1a_cells also adds the cells into `sum`.
+// instead of 0.69 s (D-78). fnv1a_cells also adds the cells into `sum`; fnv1a_cells_clear then
+// zeroes each nonzero cell, in the same pass (SPEC v3 H15).
 inline constexpr std::uint64_t kFnv1aBasis = 1469598103934665603ULL;
 std::uint64_t fnv1a_bytes(const void* data, std::size_t bytes, std::uint64_t h = kFnv1aBasis);
 std::uint64_t fnv1a_cells(std::span<const std::uint32_t> cells, std::uint64_t h, std::uint64_t& sum);
+std::uint64_t fnv1a_cells_clear(std::span<std::uint32_t> cells, std::uint64_t h, std::uint64_t& sum);
 std::uint64_t fnv1a_cells(std::span<const double> cells, std::uint64_t h);
 inline std::uint64_t fnv1a(std::span<const std::uint32_t> cells) {
   std::uint64_t sum = 0;
@@ -59,6 +61,8 @@ class BlockStream {
   // std::logic_error on the wrong type, a partial row, more rows than the spec, or after finish().
   void put(std::span<const std::uint32_t> cells, std::uint64_t saturated = 0);
   void put(std::span<const double> cells);
+  // put, then the cells are zero: the chunk driver's row buffers go back zeroed (SPEC v3 H15).
+  void put_clear(std::span<std::uint32_t> cells, std::uint64_t saturated);
   // After the last row: std::logic_error unless every row came.
   StreamTally finish();
 
@@ -75,6 +79,9 @@ class BlockStream {
   bool finished_ = false;
 };
 
+// The chunk driver's sink worker (SPEC v3 H15) puts and finishes a run's streams on its own thread,
+// one at a time, while the driver opens the next ones: a sink's open must not race its streams'
+// commits, and what the commits write is the caller's to read once the run has returned.
 class BlockSink {
  public:
   virtual ~BlockSink() = default;

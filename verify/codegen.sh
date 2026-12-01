@@ -186,6 +186,7 @@ def missing(name, build, r):
         zero += [what for what, key, wanted in [
             ("run over a range", "range_runs", True), ("run over a sample", "sampled_runs", check == "cpu-chunks"),
             ("sweep stream put in chunks", "whole_streams", check == "cpu-chunks"),
+            ("put by a sink worker", "worker_puts", True),
             ("fused stream", "fused_streams", check == "cuda-fuse-pack-chunks" or (check == "cpu-chunks" and build != "rel-noopt"))] if wanted and not cd[key]]
     return "no " + ", ".join(zero) if zero else None
 

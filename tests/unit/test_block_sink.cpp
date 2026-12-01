@@ -1,6 +1,8 @@
 // SPEC v3 §5.1, H7: the block sinks. The cell hashes equal FNV-1a over the bytes, a stream's hash
 // continued across chunks equals the whole block's, and an unfinished .npy stream leaves no file.
+// H15: a put that clears its cells takes the same bytes and tally as a put, and leaves them zero.
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -79,9 +81,58 @@ TEST_CASE("fnv1a_cells: equals FNV-1a over the bytes, from any start and with an
   }
   std::uint64_t sum = 0;
   CHECK(fnv1a_cells(std::span<const std::uint32_t>(), kFnv1aBasis, sum) == kFnv1aBasis);
+  CHECK(fnv1a_cells_clear(std::span<std::uint32_t>(), kFnv1aBasis, sum) == kFnv1aBasis);
   const std::vector<double> d = test_doubles(500);
   CHECK(fnv1a_cells(d, kFnv1aBasis) == fnv1a_bytes(d.data(), d.size() * sizeof(double)));
   CHECK(fnv1a(test_cells(3, 100)) == fnv1a_bytes(test_cells(3, 100).data(), 400));
+}
+
+TEST_CASE("fnv1a_cells_clear: fnv1a_cells' hash and sum, and every cell zero after, at any split") {
+  for (std::uint64_t seed = 0; seed < 20; ++seed) {
+    const std::vector<std::uint32_t> v = test_cells(seed, 400 + seed * 37);
+    std::uint64_t want_sum = 0;
+    const std::uint64_t want = fnv1a_cells(v, kFnv1aBasis, want_sum);
+    for (std::size_t cut = 0; cut <= v.size(); cut += 1 + seed) {
+      std::vector<std::uint32_t> w = v;
+      const std::span<std::uint32_t> all(w);
+      std::uint64_t sum = 0;
+      const std::uint64_t h = fnv1a_cells_clear(all.first(cut), kFnv1aBasis, sum);
+      CHECK(std::all_of(w.begin(), w.begin() + std::ptrdiff_t(cut), [](std::uint32_t c) { return c == 0; }));
+      CHECK(std::equal(w.begin() + std::ptrdiff_t(cut), w.end(), v.begin() + std::ptrdiff_t(cut)));  // the rest kept
+      CHECK(fnv1a_cells_clear(all.subspan(cut), h, sum) == want);
+      CHECK(sum == want_sum);
+      CHECK(std::all_of(w.begin(), w.end(), [](std::uint32_t c) { return c == 0; }));
+    }
+  }
+}
+
+TEST_CASE("block streams: put_clear takes put's bytes and tally, and leaves the cells zero") {
+  const std::string dir = test_tmp("put_clear");
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  const std::vector<std::uint32_t> v = test_cells(13, 3 * 41);
+  NpySink npy(dir);
+  MemorySink mem;
+  HashSink hash;
+  for (BlockSink* sink : std::initializer_list<BlockSink*>{&npy, &mem, &hash}) {
+    std::unique_ptr<BlockStream> a = sink->open({"a", Cell::u32, 41, 3}), b = sink->open({"b", Cell::u32, 41, 3});
+    std::vector<std::uint32_t> w = v;
+    for (std::uint64_t r = 0; r < 41; r += 7) {
+      const std::size_t at = r * 3, n = std::min<std::uint64_t>(7, 41 - r) * 3;
+      a->put(std::span<const std::uint32_t>(v).subspan(at, n), r);
+      b->put_clear(std::span<std::uint32_t>(w).subspan(at, n), r);
+      CHECK(std::all_of(w.begin() + std::ptrdiff_t(at), w.begin() + std::ptrdiff_t(at + n),
+                        [](std::uint32_t c) { return c == 0; }));
+    }
+    const StreamTally ta = a->finish(), tb = b->finish();
+    CHECK(tb.fnv1a == ta.fnv1a);
+    CHECK(tb.rows == ta.rows);
+    CHECK(tb.chunks == ta.chunks);
+    CHECK(tb.instances == ta.instances);
+    CHECK(tb.saturated == ta.saturated);
+  }
+  CHECK(slurp(dir + "/a.npy") == slurp(dir + "/b.npy"));
+  CHECK(mem.u32.at("b") == v);
 }
 
 TEST_CASE("block streams: the tally of chunks equals the whole block's, at every chunk size") {
