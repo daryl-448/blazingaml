@@ -1,27 +1,30 @@
 import Blz.EarliestWitness
 
 /-!
-# Slab SCC filter soundness (SPEC v3 §5.3 H1, §4.4 V-proof)
+# Slab SCC filter soundness (SPEC v3 §5.3 H1, H14, §4.4 V-proof)
 
 `clean_tcyc_trigger_slab` (tests/snapshots/clean_tcyc_cpu.cpp) and `include/blz/slab_scc.hpp`
-partition time into slabs of width δ using floor division `slab_floor_div(t, δ)`. For a trigger
-`U -> V` at timestamp `t` in slab `k = slab_floor_div(t, δ)`, slab graph `G_k` contains every edge
-with timestamp in `[(k - 1) * δ, (k + 1) * δ)`, equivalently `slab_floor_div(ts, δ) ∈ {k - 1, k}`.
-Per-run V-cert verifies label monotonicity `comp[e.dst] <= comp[e.src]` on every edge of `G_k`.
-The generated loop skips the trigger when `comp[V] != comp[U]` and skips any hop binding `c` when
-`comp[c] != comp[U]`.
+partition time into trigger slabs of width `W` (`SlabSccCache::default_width`: `2 * δ`; H1 used
+`W = δ`) using floor division `slab_floor_div(t, W)`. For a trigger `U -> V` at timestamp `t` in
+slab `k = slab_floor_div(t, W)`, slab graph `G_k` (`slab_edge_range`) contains every edge with
+timestamp in `[k * W - δ, (k + 1) * W)`. Per-run V-cert verifies label monotonicity
+`comp[e.dst] <= comp[e.src]` on every edge of `G_k`. The generated loop skips the trigger when
+`comp[V] != comp[U]` and skips any hop binding `c` when `comp[c] != comp[U]`.
 
-This module proves three facts for all sizes and all integers (positive, zero and negative):
+This module proves three facts for all sizes, all widths `W > 0` and all integers (positive, zero
+and negative):
 1. **Slab containment** (`cppFloorDiv_bounds`, `slab_contains_window`, `slab_contains_trigger`):
-   `cppFloorDiv` (C++ `/` adjusted on negative remainder) equals floor division for `δ > 0`, and
-   `[(k - 1) * δ, (k + 1) * δ)` contains both `(t - δ, t]` and `t`, matching bucket adjacency
-   `cppFloorDiv t' δ ∈ {k - 1, k}`.
+   `cppFloorDiv` (C++ `/` adjusted on negative remainder) equals floor division for `W > 0`, and
+   `[k * W - δ, (k + 1) * W)` contains both `[t - δ, t]` and `t`.
 2. **Closed walk under monotone labels** (`walk_mono`, `closed_walk_same_label`): when every edge
    `a -> b` of `E` satisfies `label b ≤ label a`, every vertex on any closed walk has one label.
 3. **Filter leaves rows unchanged** (`slab_scc_keeps_cycle`, `slab_scc_greedy_keeps_cycle`,
    `filter_rows_unchanged`): every clean R4 temporal cycle satisfies both the root check
    `label V = label U` and every binding check `label c = label U`, so filtering candidate
    instances by a predicate that every valid instance passes leaves the emitted rows unchanged.
+
+That `slab_edge_range`'s eid range `[e_lo, e_hi)` is exactly the edges with timestamp in
+`[k * W - δ, (k + 1) * W)` is a contract, checked on the C++ by `blz index-contracts` (`slab_scc`).
 -/
 namespace Blz
 
@@ -83,44 +86,22 @@ theorem cppFloorDiv_bounds {t w : Int} (hw : 0 < w) :
       rw [Int.add_mul, Int.one_mul, Int.mul_comm]
     omega
 
-/-- Floor division is uniquely pinned by `k * w ≤ t < (k + 1) * w`. -/
-theorem cppFloorDiv_eq_of_bounds {t w k : Int} (hw : 0 < w) (hlo : k * w ≤ t) (hhi : t < (k + 1) * w) :
-    cppFloorDiv t w = k := by
-  have ⟨b1, b2⟩ := cppFloorDiv_bounds (t := t) hw
-  have hlt1 : cppFloorDiv t w < k + 1 := by
-    by_cases h : cppFloorDiv t w < k + 1
-    · exact h
-    · have h1 : (k + 1) * w ≤ cppFloorDiv t w * w := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
-      omega
-  have hlt2 : k < cppFloorDiv t w + 1 := by
-    by_cases h : k < cppFloorDiv t w + 1
-    · exact h
-    · have h1 : (cppFloorDiv t w + 1) * w ≤ k * w := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
-      omega
+/-- **Slab containment for the window `(t - δ, t]`** (and even `[t - δ, t]`): for any `t, t' : Int`
+(including negative timestamps), trigger slab width `W > 0` and `k = cppFloorDiv t W`, if
+`t - δ ≤ t' ≤ t` then `t' ∈ [k * W - δ, (k + 1) * W)`. At `W = δ` this is H1's
+`[(k - 1) * δ, (k + 1) * δ)`. -/
+theorem slab_contains_window {t t' W δ : Int} (hW : 0 < W) (hlo : t - δ ≤ t') (hhi : t' ≤ t) :
+    let k := cppFloorDiv t W
+    k * W - δ ≤ t' ∧ t' < (k + 1) * W := by
+  dsimp only
+  have ⟨hb1, hb2⟩ := cppFloorDiv_bounds (t := t) hW
   omega
 
-/-- **Slab containment for the window `(t - δ, t]`** (and even `[t - δ, t]`): for any `t, t' : Int`
-(including negative timestamps) and `δ > 0`, if `t - δ ≤ t' ≤ t` and `k = cppFloorDiv t δ`, then
-`t' ∈ [(k - 1) * δ, (k + 1) * δ)` and `cppFloorDiv t' δ ∈ {k - 1, k}`. -/
-theorem slab_contains_window {t t' δ : Int} (hδ : 0 < δ) (hlo : t - δ ≤ t') (hhi : t' ≤ t) :
-    let k := cppFloorDiv t δ
-    ((k - 1) * δ ≤ t' ∧ t' < (k + 1) * δ) ∧ (cppFloorDiv t' δ = k - 1 ∨ cppFloorDiv t' δ = k) := by
-  dsimp only
-  have ⟨hb1, hb2⟩ := cppFloorDiv_bounds (t := t) hδ
-  have hk_lo : (cppFloorDiv t δ - 1) * δ = cppFloorDiv t δ * δ - δ := by rw [Int.sub_mul, Int.one_mul]
-  have hrange : (cppFloorDiv t δ - 1) * δ ≤ t' ∧ t' < (cppFloorDiv t δ + 1) * δ := ⟨by omega, by omega⟩
-  refine ⟨hrange, ?_⟩
-  by_cases hmid : t' < cppFloorDiv t δ * δ
-  · left
-    exact cppFloorDiv_eq_of_bounds hδ hrange.1 (by rw [Int.sub_add_cancel]; exact hmid)
-  · right
-    exact cppFloorDiv_eq_of_bounds hδ (by omega) hrange.2
-
-/-- The trigger timestamp `t` itself lies in its own slab `[(k - 1) * δ, (k + 1) * δ)`. -/
-theorem slab_contains_trigger {t δ : Int} (hδ : 0 < δ) :
-    let k := cppFloorDiv t δ
-    (k - 1) * δ ≤ t ∧ t < (k + 1) * δ :=
-  (slab_contains_window hδ (by omega) (Int.le_refl t)).1
+/-- The trigger timestamp `t` itself lies in its own slab graph `[k * W - δ, (k + 1) * W)`. -/
+theorem slab_contains_trigger {t W δ : Int} (hW : 0 < W) (hδ : 0 < δ) :
+    let k := cppFloorDiv t W
+    k * W - δ ≤ t ∧ t < (k + 1) * W :=
+  slab_contains_window hW (by omega) (Int.le_refl t)
 
 /-! ### 2. One label on a closed walk under monotone labels (V-cert) -/
 
@@ -174,20 +155,22 @@ theorem closed_walk_same_label {E : List Edge} {label : Nat → Nat} (hm : Mono 
 
 /-! ### 3. Clean R4 tcyc witness preservation and unchanged rows -/
 
-/-- The slab graph `G_k` of `E_all` for trigger time `t` and span `δ`. -/
-def slabEdges (E_all : List Edge) (t δ : Int) : List Edge :=
-  let k := cppFloorDiv t δ
-  E_all.filter fun e => decide ((k - 1) * δ ≤ e.ts) && decide (e.ts < (k + 1) * δ)
+/-- The slab graph `G_k` of `E_all` for trigger time `t`, trigger slab width `W` and span `δ`:
+`slab_edge_range`'s `[k * W - δ, (k + 1) * W)` with `k = slab_floor_div(t, W)`. -/
+def slabEdges (E_all : List Edge) (t W δ : Int) : List Edge :=
+  let k := cppFloorDiv t W
+  E_all.filter fun e => decide (k * W - δ ≤ e.ts) && decide (e.ts < (k + 1) * W)
 
-theorem mem_slabEdges {E_all : List Edge} {t δ : Int} {e : Edge} :
-    e ∈ slabEdges E_all t δ ↔ e ∈ E_all ∧ (cppFloorDiv t δ - 1) * δ ≤ e.ts ∧ e.ts < (cppFloorDiv t δ + 1) * δ := by
+theorem mem_slabEdges {E_all : List Edge} {t W δ : Int} {e : Edge} :
+    e ∈ slabEdges E_all t W δ ↔
+      e ∈ E_all ∧ cppFloorDiv t W * W - δ ≤ e.ts ∧ e.ts < (cppFloorDiv t W + 1) * W := by
   simp [slabEdges, Bool.and_eq_true]
 
-/-- A clean R4 witness over `E_win` yields a directed walk in `E_slab = slabEdges E_all t δ`. -/
-theorem walk_of_witness {E_all E_win : List Edge} {t δ : Int} (hδ : 0 < δ)
+/-- A clean R4 witness over `E_win` yields a directed walk in `E_slab = slabEdges E_all t W δ`. -/
+theorem walk_of_witness {E_all E_win : List Edge} {t W δ : Int} (hW : 0 < W)
     (hwin : ∀ e ∈ E_win, e ∈ E_all ∧ t - δ < e.ts ∧ e.ts ≤ t) :
     ∀ {a : Nat} {cs : List Nat} {lo : Int} {ts : List Int},
-      Witness .le lo t (hopLists E_win (a :: cs)) ts → Walk (slabEdges E_all t δ) a cs
+      Witness .le lo t (hopLists E_win (a :: cs)) ts → Walk (slabEdges E_all t W δ) a cs
   | _, [], _, _, _ => .nil
   | a, b :: cs, lo, ts, hw => by
     cases ts with
@@ -196,27 +179,28 @@ theorem walk_of_witness {E_all E_win : List Edge} {t δ : Int} (hδ : 0 < δ)
       obtain ⟨hτ, _, _, hrest⟩ := Witness.uncons hw
       have he_win : (⟨a, b, τ⟩ : Edge) ∈ E_win := mem_hopTs hτ
       have ⟨he_all, hlo, hhi⟩ := hwin _ he_win
-      have hbounds := (slab_contains_window hδ (by omega) hhi).1
-      have he_slab : (⟨a, b, τ⟩ : Edge) ∈ slabEdges E_all t δ :=
+      have hbounds := slab_contains_window (W := W) (δ := δ) hW (by omega) hhi
+      have he_slab : (⟨a, b, τ⟩ : Edge) ∈ slabEdges E_all t W δ :=
         mem_slabEdges.2 ⟨he_all, hbounds.1, hbounds.2⟩
-      exact .cons he_slab (walk_of_witness hδ hwin hrest)
+      exact .cons he_slab (walk_of_witness hW hwin hrest)
 
 /-- **Soundness of the slab SCC filter for clean R4 `tcyc`**: if trigger `U -> V` at `t` closes a
-clean R4 cycle `V -> c_1 -> ... -> U` in `(t - δ, t]` (`δ > 0`), and `label` passes V-cert
-(`Mono (slabEdges E_all t δ) label`), then `label V = label U` (root check passes) and
-`label c = label U` for every vertex `c` on the cycle (every binding check passes). -/
+clean R4 cycle `V -> c_1 -> ... -> U` in `(t - δ, t]` (`δ > 0`), and `label` passes V-cert on the
+slab graph of any trigger slab width `W > 0` (`Mono (slabEdges E_all t W δ) label`), then
+`label V = label U` (root check passes) and `label c = label U` for every vertex `c` on the cycle
+(every binding check passes). -/
 theorem slab_scc_keeps_cycle {E_all E_win : List Edge} {label : Nat → Nat}
-    {U V : Nat} {t δ : Int} {cs : List Nat} {ts : List Int}
-    (hδ : 0 < δ) (htrig : (⟨U, V, t⟩ : Edge) ∈ E_all)
+    {U V : Nat} {t W δ : Int} {cs : List Nat} {ts : List Int}
+    (hW : 0 < W) (hδ : 0 < δ) (htrig : (⟨U, V, t⟩ : Edge) ∈ E_all)
     (hwin : ∀ e ∈ E_win, e ∈ E_all ∧ t - δ < e.ts ∧ e.ts ≤ t)
-    (hmono : Mono (slabEdges E_all t δ) label)
+    (hmono : Mono (slabEdges E_all t W δ) label)
     (hend : (V :: cs).getLast? = some U)
     (hw : Witness .le (t - δ + 1) t (hopLists E_win (V :: cs)) ts) :
     label V = label U ∧ ∀ c ∈ cs, label c = label U := by
-  have htb := slab_contains_trigger (t := t) hδ
-  have htrig_slab : (⟨U, V, t⟩ : Edge) ∈ slabEdges E_all t δ :=
+  have htb := slab_contains_trigger (t := t) hW hδ
+  have htrig_slab : (⟨U, V, t⟩ : Edge) ∈ slabEdges E_all t W δ :=
     mem_slabEdges.2 ⟨htrig, htb.1, htb.2⟩
-  have hwalk := walk_of_witness hδ hwin hw
+  have hwalk := walk_of_witness hW hwin hw
   have ⟨hV, hall⟩ := closed_walk_same_label hmono htrig_slab hwalk hend
   exact ⟨hV, fun c hc => hall c (List.mem_cons_of_mem V hc)⟩
 
@@ -225,14 +209,14 @@ theorem slab_scc_keeps_cycle {E_all E_win : List Edge} {label : Nat → Nat}
 theorem slab_scc_greedy_keeps_cycle {E_all E_win : List Edge} {label : Nat → Nat}
     {first : List Int → Int → Int → Option Int}
     (hfirst : ∀ L b hi, IsEarliest L b hi (first L b hi))
-    {U V : Nat} {t δ : Int} {cs : List Nat} {ts : List Int}
-    (hδ : 0 < δ) (htrig : (⟨U, V, t⟩ : Edge) ∈ E_all)
+    {U V : Nat} {t W δ : Int} {cs : List Nat} {ts : List Int}
+    (hW : 0 < W) (hδ : 0 < δ) (htrig : (⟨U, V, t⟩ : Edge) ∈ E_all)
     (hwin : ∀ e ∈ E_win, e ∈ E_all ∧ t - δ < e.ts ∧ e.ts ≤ t)
-    (hmono : Mono (slabEdges E_all t δ) label)
+    (hmono : Mono (slabEdges E_all t W δ) label)
     (hend : (V :: cs).getLast? = some U)
     (hg : greedy .le first (t - δ + 1) t (t - δ + 1) (hopLists E_win (V :: cs)) = some ts) :
     label V = label U ∧ ∀ c ∈ cs, label c = label U :=
-  slab_scc_keeps_cycle hδ htrig hwin hmono hend
+  slab_scc_keeps_cycle hW hδ htrig hwin hmono hend
     (greedy_sound hfirst (fun _ => Iff.rfl) (Int.le_refl _) hg)
 
 /-- **Filter leaves rows unchanged**: for any candidate list `cands`, validity predicate `valid`,

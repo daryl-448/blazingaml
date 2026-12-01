@@ -1,7 +1,9 @@
-// SPEC v3 §5.3 H1, §4.4: slab SCC filter for clean tcyc on CPU. Covers int64 floor division
-// including negative timestamps and INT32 extremes, slab run partitioning and eid ranges, V-cert
-// label monotonicity aborting on a planted split component, planner recognition, hand-checked clean
-// tcyc parity with and without the filter, and path hits on fuzz graphs.
+// SPEC v3 §5.3 H1, H14, §4.4: slab SCC filter for clean tcyc on CPU. Covers int64 floor division
+// including negative timestamps and INT32 extremes, slab run partitioning and eid ranges at trigger
+// slab widths W = delta (H1's ranges and labels, byte for byte) and W > delta (the naive ts filter
+// [k * W - delta, (k + 1) * W)), V-cert label monotonicity aborting on a planted split component,
+// planner recognition, hand-checked clean tcyc parity with and without the filter, rows at every
+// width on fuzz graphs, and path hits.
 #include <catch2/catch_test_macros.hpp>
 #include <algorithm>
 #include <array>
@@ -45,6 +47,28 @@ const PatternInfo* clean_tcyc_pat() {
     if (std::string(p.name) == "clean_tcyc") return &p;
   FAIL("clean_tcyc not registered");
   return nullptr;
+}
+
+// H1's slab_edge_range (before H14, at W = delta): slabs k - 1 and k, from the runs alone.
+std::pair<std::uint32_t, std::uint32_t> h1_edge_range(const std::vector<SlabRun>& runs, std::size_t r) {
+  const std::uint32_t e_lo = (r > 0 && runs[r - 1].id == runs[r].id - 1) ? runs[r - 1].begin : runs[r].begin;
+  return {e_lo, runs[r].end};
+}
+
+// The eids with ts in [k * width - span, (k + 1) * width), as [first, last) from a scan of every edge;
+// REQUIREs that they are contiguous.
+std::pair<std::uint32_t, std::uint32_t> naive_edge_range(const GraphView& g, std::int64_t k, std::int64_t width,
+                                                         std::int64_t span) {
+  std::uint32_t lo = g.m, hi = 0;
+  for (std::uint32_t e = 0; e < g.m; ++e) {
+    const std::int64_t t = g.ts[e];
+    if (t >= k * width - span && t < (k + 1) * width) {
+      REQUIRE((lo == g.m || hi == e));
+      lo = std::min(lo, e);
+      hi = e + 1;
+    }
+  }
+  return {lo, hi};
 }
 
 }  // namespace
@@ -92,11 +116,75 @@ TEST_CASE("slab_scc: runs, eid ranges and negative-timestamp slab containment") 
   CHECK(runs[3].end == 6);
 
   // Slab -1 covers [-6, 0): runs 0 and 1 -> [0, 3).
-  CHECK(slab_edge_range(runs, 1) == std::pair<std::uint32_t, std::uint32_t>{0, 3});
+  CHECK(slab_edge_range(idx.view(), runs, 1, 3, 3) == std::pair<std::uint32_t, std::uint32_t>{0, 3});
   // Slab 0 covers [-3, 3): runs 1 and 2 -> [2, 5).
-  CHECK(slab_edge_range(runs, 2) == std::pair<std::uint32_t, std::uint32_t>{2, 5});
+  CHECK(slab_edge_range(idx.view(), runs, 2, 3, 3) == std::pair<std::uint32_t, std::uint32_t>{2, 5});
   // Slab 2 has no slab 1 before it: [5, 6) only.
-  CHECK(slab_edge_range(runs, 3) == std::pair<std::uint32_t, std::uint32_t>{5, 6});
+  CHECK(slab_edge_range(idx.view(), runs, 3, 3, 3) == std::pair<std::uint32_t, std::uint32_t>{5, 6});
+
+  // Width 6, delta 3: slab -1 = [-6, 0) holds e0..e2, slab 0 = [0, 6) e3, e4, slab 1 = [6, 12) e5.
+  const std::vector<SlabRun> wide = build_slab_runs(idx.view(), 6);
+  REQUIRE(wide.size() == 3);
+  CHECK((wide[0].id == -1 && wide[0].begin == 0 && wide[0].end == 3));
+  CHECK((wide[1].id == 0 && wide[1].begin == 3 && wide[1].end == 5));
+  CHECK((wide[2].id == 1 && wide[2].begin == 5 && wide[2].end == 6));
+  // G_-1 covers [-9, 0), G_0 [-3, 6) from e2 (-2), G_1 [3, 12) from e5 (7), past the gap.
+  CHECK(slab_edge_range(idx.view(), wide, 0, 6, 3) == std::pair<std::uint32_t, std::uint32_t>{0, 3});
+  CHECK(slab_edge_range(idx.view(), wide, 1, 6, 3) == std::pair<std::uint32_t, std::uint32_t>{2, 5});
+  CHECK(slab_edge_range(idx.view(), wide, 2, 6, 3) == std::pair<std::uint32_t, std::uint32_t>{5, 6});
+}
+
+TEST_CASE("slab_scc: width delta gives H1's ranges and labels byte for byte; wider widths the naive ts filter") {
+  // Fuzz graphs of both settings with their timestamps spread by 3 and shifted below 0, so slabs
+  // straddle 0 and some are empty (gaps), at windows 1..5 and the graph's own.
+  std::uint64_t graphs = 0, ranges = 0, gaps = 0, labels = 0;
+  for (const FuzzSetting setting : {FuzzSetting::dense, FuzzSetting::sparse})
+    for (std::uint64_t seed = 0; seed < 60; ++seed) {
+      FuzzGraph fg = fuzz_graph(seed, setting);
+      for (std::int32_t& t : fg.ts) t = 3 * t - 50;
+      const GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n, SelfLoops::drop);
+      const GraphView g = idx.view();
+      ++graphs;
+      for (const std::int64_t span : {std::int64_t(1), std::int64_t(2), std::int64_t(3), std::int64_t(5),
+                                      std::int64_t(fg.window)})
+        for (const std::int64_t c : {1, 2, 3, 4}) {
+          const std::int64_t width = c * span;
+          const std::vector<SlabRun> runs = build_slab_runs(g, width);
+          SlabSccCache cache(g, span, 0, g.m, SlabSccCache::kDefaultCompBudget, width);
+          REQUIRE(cache.width() == width);
+          for (std::size_t r = 0; r < runs.size(); ++r) {
+            INFO("seed " << seed << ", span " << span << ", width " << width << ", run " << r);
+            const auto got = slab_edge_range(g, runs, r, width, span);
+            CHECK(got == naive_edge_range(g, runs[r].id, width, span));
+            ++ranges;
+            if (r > 0 && runs[r - 1].id + 1 < runs[r].id) ++gaps;
+            if (c != 1) continue;
+            REQUIRE(got == h1_edge_range(runs, r));
+            SlabSccScratch sc(g.n);
+            std::vector<std::uint32_t> want;
+            std::uint32_t plo = 0, phi = 0;
+            sc.build(g, got.first, got.second, runs[r].id, want, plo, phi);
+            CHECK(std::memcmp(cache.labels(r), want.data(), g.n * sizeof(std::uint32_t)) == 0);
+            ++labels;
+          }
+        }
+    }
+  CHECK(graphs == 120);
+  CHECK(ranges > 0);
+  CHECK(gaps > 0);
+  CHECK(labels > 0);
+}
+
+TEST_CASE("slab_scc: the default trigger slab width is twice the window, saturating") {
+  CHECK(SlabSccCache::default_width(1) == 2);
+  CHECK(SlabSccCache::default_width(86400) == 172800);
+  CHECK(SlabSccCache::default_width(INT32_MAX) == 2 * std::int64_t(INT32_MAX));
+  CHECK(SlabSccCache::default_width(std::numeric_limits<std::int64_t>::max()) ==
+        std::numeric_limits<std::int64_t>::max());
+  const Graph g({{0, 1, -5}, {1, 0, 7}});
+  const GraphIndex idx(g.src, g.dst, g.ts, g.n, SelfLoops::drop);
+  CHECK(SlabSccCache(idx.view(), 3).width() == 6);
+  CHECK(SlabSccCache(idx.view(), 3, 0, UINT32_MAX, SlabSccCache::kDefaultCompBudget, 4).width() == 4);
 }
 
 TEST_CASE("slab_scc: V-cert rejects a planted split component and aborts the run") {
@@ -185,6 +273,40 @@ TEST_CASE("slab_scc: sparse-time fuzz graphs filter triggers and bindings with z
   CHECK(bind_filt > 0);
 }
 
+TEST_CASE("slab_scc: rows at trigger slab widths delta to 4 * delta equal the plain rows on fuzz graphs") {
+  const PatternInfo* pat = clean_tcyc_pat();
+  const std::vector<std::uint32_t> bins = {2, 3, 4, 5, 6, 7, 8, 9, 10};
+  std::uint64_t trig_filt[4] = {}, bind_filt[4] = {}, multi_slab = 0;
+  for (const FuzzSetting setting : {FuzzSetting::dense, FuzzSetting::sparse})
+    for (std::uint64_t seed = 0; seed < 100; ++seed) {
+      const FuzzGraph fg = fuzz_graph(seed, setting);
+      const GraphIndex idx(fg.src, fg.dst, fg.ts, fg.n, SelfLoops::drop);
+      const GraphView g = idx.view();
+      const std::uint64_t m = fg.src.size();
+      BlockParams plain{fg.window, bins}, filt{fg.window, bins};
+      plain.slab_scc = false;
+      TriggerSel all;
+      all.last = m;
+      std::vector<std::uint32_t> want(m * bins.size(), 0);
+      mine_cpu(g, std::span(&pat, 1), plain, all, Schedule::dynamic, want.data());
+      for (std::int64_t c = 1; c <= 4; ++c) {
+        INFO(fuzz_setting_name(setting) << " seed " << seed << ", width " << c << " * " << fg.window);
+        SlabSccCache cache(g, fg.window, 0, g.m, SlabSccCache::kDefaultCompBudget, c * fg.window);
+        if (c == 2 && cache.runs().size() > 1) ++multi_slab;
+        std::vector<std::uint32_t> got(m * bins.size(), 0);
+        const CpuBlockTiming tm = mine_cpu(g, std::span(&pat, 1), filt, all, Schedule::dynamic, got.data(), &cache);
+        REQUIRE(got == want);
+        trig_filt[c - 1] += tm.slab_triggers_filtered;
+        bind_filt[c - 1] += tm.slab_bindings_filtered;
+      }
+    }
+  for (int c = 0; c < 4; ++c) {
+    CHECK(trig_filt[c] > 0);
+    CHECK(bind_filt[c] > 0);
+  }
+  CHECK(multi_slab > 0);
+}
+
 TEST_CASE("slab_scc: multi-slab multi-thread batch schedule is byte-identical to single-slab single-thread") {
   // Deterministic 12-slab graph with uneven slab sizes (exercising LPT reordering) and >16,384
   // edges per multi-slab batch so SlabSccCache takes the multi-thread path. Vertices change role
@@ -240,32 +362,8 @@ TEST_CASE("slab_scc: multi-slab multi-thread batch schedule is byte-identical to
 
   const GraphIndex idx(src, dst, ts, n, SelfLoops::drop);
   const GraphView g = idx.view();
-  const std::vector<SlabRun> runs = build_slab_runs(g, span);
-  REQUIRE(runs.size() == kSlabs);
 
-  // Fresh per-slab reference (no slot reuse, single-threaded).
-  std::vector<std::vector<std::uint32_t>> fresh_ref(kSlabs);
-  for (std::size_t r = 0; r < kSlabs; ++r) {
-    SlabSccScratch sc(g.n);
-    const auto [e_lo, e_hi] = slab_edge_range(runs, r);
-    std::uint32_t plo = 0, phi = 0;
-    sc.build(g, e_lo, e_hi, runs[r].id, fresh_ref[r], plo, phi);
-  }
-
-  // Old-style schedule: 1 slab per batch, 1 thread.
-  SlabSccCache serial_cache(g, span, 0, g.m, /*comp_budget=*/1);
-  REQUIRE(serial_cache.batch_cap() == 1);
-  std::vector<std::vector<std::uint32_t>> serial_labels(kSlabs);
-  for (std::size_t r = 0; r < kSlabs; ++r) {
-    const std::uint32_t* p = serial_cache.labels(r);
-    serial_labels[r].assign(p, p + g.n);
-    REQUIRE(std::memcmp(serial_labels[r].data(), fresh_ref[r].data(), g.n * sizeof(std::uint32_t)) == 0);
-  }
-  CHECK(serial_cache.max_threads_used() == 1);
-  CHECK(serial_cache.slabs_built() == kSlabs);
-
-  // Production default schedule: all slabs in one parallel batch with >1 thread, on a fixed team
-  // so OMP_NUM_THREADS=1 or a dynamic team cannot shrink it to one.
+  // Production schedules on a fixed team, so OMP_NUM_THREADS=1 or a dynamic team cannot shrink it to one.
   struct OmpTeam {
     int n = omp_get_max_threads(), dyn = omp_get_dynamic();
     OmpTeam() {
@@ -276,24 +374,59 @@ TEST_CASE("slab_scc: multi-slab multi-thread batch schedule is byte-identical to
       omp_set_num_threads(n);
       omp_set_dynamic(dyn);
     }
-  } const team;
-  SlabSccCache prod_cache(g, span, 0, g.m);
-  REQUIRE(prod_cache.batch_cap() == kSlabs);
-  for (std::size_t r = 0; r < kSlabs; ++r) {
-    const std::uint32_t* p = prod_cache.labels(r);
-    REQUIRE(std::memcmp(p, serial_labels[r].data(), g.n * sizeof(std::uint32_t)) == 0);
-  }
-  CHECK(prod_cache.max_threads_used() > 1);
-  CHECK(prod_cache.slabs_built() == kSlabs);
+  };
 
-  // Rolling multi-batch parallel schedule (4 slabs per batch, 3 batches, slot reuse across batches).
-  const std::uint64_t four_slab_budget = 4ULL * std::uint64_t(g.n) * sizeof(std::uint32_t);
-  SlabSccCache rolling_cache(g, span, 0, g.m, four_slab_budget);
-  REQUIRE(rolling_cache.batch_cap() == 4);
-  for (std::size_t r = 0; r < kSlabs; ++r) {
-    const std::uint32_t* p = rolling_cache.labels(r);
-    REQUIRE(std::memcmp(p, serial_labels[r].data(), g.n * sizeof(std::uint32_t)) == 0);
+  // At H1's width (12 slabs) and the default width (6 slabs of two H1 slabs each, H14).
+  for (const std::int64_t width : {span, SlabSccCache::default_width(span)}) {
+    INFO("width " << width);
+    const std::vector<SlabRun> runs = build_slab_runs(g, width);
+    const std::size_t slabs = runs.size();
+    REQUIRE(slabs == (width == span ? kSlabs : kSlabs / 2));
+
+    // Fresh per-slab reference (no slot reuse, single-threaded).
+    std::vector<std::vector<std::uint32_t>> fresh_ref(slabs);
+    for (std::size_t r = 0; r < slabs; ++r) {
+      SlabSccScratch sc(g.n);
+      const auto [e_lo, e_hi] = slab_edge_range(g, runs, r, width, span);
+      std::uint32_t plo = 0, phi = 0;
+      sc.build(g, e_lo, e_hi, runs[r].id, fresh_ref[r], plo, phi);
+    }
+
+    // Old-style schedule: 1 slab per batch, 1 thread.
+    SlabSccCache serial_cache(g, span, 0, g.m, /*comp_budget=*/1, width);
+    REQUIRE(serial_cache.batch_cap() == 1);
+    std::vector<std::vector<std::uint32_t>> serial_labels(slabs);
+    for (std::size_t r = 0; r < slabs; ++r) {
+      const std::uint32_t* p = serial_cache.labels(r);
+      serial_labels[r].assign(p, p + g.n);
+      REQUIRE(std::memcmp(serial_labels[r].data(), fresh_ref[r].data(), g.n * sizeof(std::uint32_t)) == 0);
+    }
+    CHECK(serial_cache.max_threads_used() == 1);
+    CHECK(serial_cache.slabs_built() == slabs);
+
+    // Production schedule: all slabs in one parallel batch with >1 thread; the default width when
+    // width is the default.
+    const OmpTeam team;
+    SlabSccCache prod_cache(g, span, 0, g.m, SlabSccCache::kDefaultCompBudget,
+                            width == SlabSccCache::default_width(span) ? 0 : width);
+    REQUIRE(prod_cache.width() == width);
+    REQUIRE(prod_cache.batch_cap() == slabs);
+    for (std::size_t r = 0; r < slabs; ++r) {
+      const std::uint32_t* p = prod_cache.labels(r);
+      REQUIRE(std::memcmp(p, serial_labels[r].data(), g.n * sizeof(std::uint32_t)) == 0);
+    }
+    CHECK(prod_cache.max_threads_used() > 1);
+    CHECK(prod_cache.slabs_built() == slabs);
+
+    // Rolling multi-batch parallel schedule (4 slabs per batch, slot reuse across batches).
+    const std::uint64_t four_slab_budget = 4ULL * std::uint64_t(g.n) * sizeof(std::uint32_t);
+    SlabSccCache rolling_cache(g, span, 0, g.m, four_slab_budget, width);
+    REQUIRE(rolling_cache.batch_cap() == 4);
+    for (std::size_t r = 0; r < slabs; ++r) {
+      const std::uint32_t* p = rolling_cache.labels(r);
+      REQUIRE(std::memcmp(p, serial_labels[r].data(), g.n * sizeof(std::uint32_t)) == 0);
+    }
+    CHECK(rolling_cache.max_threads_used() > 1);
+    CHECK(rolling_cache.slabs_built() == slabs);
   }
-  CHECK(rolling_cache.max_threads_used() > 1);
-  CHECK(rolling_cache.slabs_built() == kSlabs);
 }

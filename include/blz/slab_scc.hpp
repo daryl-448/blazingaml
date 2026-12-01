@@ -2,11 +2,12 @@
 // Slab SCC filter for clean cycle patterns (SPEC v3 §5.3 H1, §4.4): host-only structure that the
 // generated <pattern>_cpu driver (in <stem>_cpu.cpp) uses on CPU.
 //
-// Cut time into slabs of width delta = p.span using int64 floor division: slab(t) = floor(t / delta).
-// For a trigger e = (u -> v) at time t in slab k = slab(t), every edge in the clean window
-// (t - delta, t] and the trigger edge itself have timestamp in [(k - 1) * delta, (k + 1) * delta),
-// equivalently slab(ts) in {k - 1, k}. Because the edge stream is sorted by ts, those edges form a
-// single contiguous eid range [e_lo, e_hi) in the stream.
+// Cut time into trigger slabs of width W (SlabSccCache::default_width: 2 * delta, delta = p.span)
+// using int64 floor division: slab(t) = floor(t / W). For a trigger e = (u -> v) at time t in slab
+// k = slab(t), every edge in the clean window (t - delta, t] and the trigger edge itself have
+// timestamp in [k * W - delta, (k + 1) * W). Because the edge stream is sorted by ts, those edges
+// form a single contiguous eid range [e_lo, e_hi) in the stream. At W = delta this is
+// [(k - 1) * delta, (k + 1) * delta), slabs k - 1 and k.
 //
 // For each slab graph G_k = [e_lo, e_hi), we compute SCC labels `comp[0..n-1]` in reverse
 // topological order via core-compacted iterative Tarjan SCC (nodes with out-degree 0 get 0; nodes
@@ -40,7 +41,7 @@ inline std::int64_t slab_floor_div(std::int64_t t, std::int64_t w) {
   return r < 0 ? q - 1 : q;
 }
 
-// Maximal contiguous eid run [begin, end) of edges sharing slab id = slab_floor_div(ts[e], span).
+// Maximal contiguous eid run [begin, end) of edges sharing slab id = slab_floor_div(ts[e], width).
 struct SlabRun {
   std::int64_t id = 0;
   std::uint32_t begin = 0, end = 0;
@@ -59,19 +60,20 @@ struct SlabSccStats {
   double build_seconds = 0;
 };
 
-// Partition [0, g.m) into non-empty slab runs in O(S log m) via binary search over sorted g.ts.
-inline std::vector<SlabRun> build_slab_runs(const GraphView& g, std::int64_t span) {
+// Partition [0, g.m) into non-empty slab runs of width `width` in O(S log m) via binary search over
+// sorted g.ts.
+inline std::vector<SlabRun> build_slab_runs(const GraphView& g, std::int64_t width) {
   std::vector<SlabRun> runs;
-  if (g.m == 0 || span <= 0) return runs;
+  if (g.m == 0 || width <= 0) return runs;
   std::uint32_t pos = 0;
   while (pos < g.m) {
     const std::int64_t t0 = std::int64_t(g.ts[pos]);
-    const std::int64_t k = slab_floor_div(t0, span);
+    const std::int64_t k = slab_floor_div(t0, width);
     std::uint32_t nxt = g.m;
-    // Upper timestamp boundary of slab k is (k + 1) * span. Avoid int64 overflow for huge spans.
+    // Upper timestamp boundary of slab k is (k + 1) * width. Avoid int64 overflow for huge widths.
     const std::int64_t t_last = std::int64_t(g.ts[g.m - 1]);
-    if (slab_floor_div(t_last, span) > k) {
-      const std::int64_t hi_ts = (k + 1) * span;
+    if (slab_floor_div(t_last, width) > k) {
+      const std::int64_t hi_ts = (k + 1) * width;
       std::uint32_t a = pos + 1, b = g.m;
       while (a < b) {
         const std::uint32_t mid = a + (b - a) / 2;
@@ -86,11 +88,23 @@ inline std::vector<SlabRun> build_slab_runs(const GraphView& g, std::int64_t spa
   return runs;
 }
 
-// Contiguous eid range [e_lo, e_hi) of slab graph G_k = { e' : slab(ts[e']) in {k - 1, k} }.
-inline std::pair<std::uint32_t, std::uint32_t> slab_edge_range(const std::vector<SlabRun>& runs, std::size_t r) {
+// Contiguous eid range [e_lo, e_hi) of slab graph G_k = { e' : ts[e'] in [k * width - span, (k + 1) * width) }
+// for run r of build_slab_runs(g, width), k = runs[r].id: e_lo is the first eid with ts >= k * width - span.
+inline std::pair<std::uint32_t, std::uint32_t> slab_edge_range(const GraphView& g, const std::vector<SlabRun>& runs,
+                                                               std::size_t r, std::int64_t width, std::int64_t span) {
   const std::uint32_t e_hi = runs[r].end;
-  const std::uint32_t e_lo = (r > 0 && runs[r - 1].id == runs[r].id - 1) ? runs[r - 1].begin : runs[r].begin;
-  return {e_lo, e_hi};
+  // k * width is 0 or -width when width > |ts| for a ts of run r, else at most 2^32 in size, so it
+  // fits; the halo start saturates (precondition: span > 0).
+  constexpr std::int64_t kMin = std::numeric_limits<std::int64_t>::min();
+  const std::int64_t k_ts = runs[r].id * width;
+  const std::int64_t lo_ts = k_ts < kMin + span ? kMin : k_ts - span;
+  std::uint32_t a = 0, b = runs[r].begin;
+  while (a < b) {
+    const std::uint32_t mid = a + (b - a) / 2;
+    if (std::int64_t(g.ts[mid]) < lo_ts) a = mid + 1;
+    else b = mid;
+  }
+  return {a, e_hi};
 }
 
 // Index of the SlabRun in [lo, hi) containing eid `e` (precondition: e in [runs[lo].begin, runs[hi-1].end)).
@@ -271,16 +285,28 @@ class SlabSccCache {
   //     (`flags` + `local_id`) plus `4 * |V_touched| + 36 * nc + 4 * |E_core|` dynamic (loose
   //     worst case `45 * g.n + 4 * max|E_k|` per thread if every vertex enters the core); the
   //     vectors keep their capacity across slabs, so the allocation can exceed the payload.
-  //   - At HI-Medium (`n = 2,077,023`, 7.92 MiB/slab, 6 threads): <= 32 slots (253.5 MiB labels;
-  //     28 slots / 221.8 MiB on clean_default, 5 slots / 39.6 MiB on clean_wc) + 59.4 MiB fixed
-  //     scratch + ~145 MiB dynamic scratch (~426 MiB total on clean_default, +158 MiB vs 64 MiB).
+  //   - At HI-Medium (`n = 2,077,023`, 7.92 MiB/slab, 6 threads, W = 2 * span): <= 32 slots
+  //     (253.5 MiB labels; 14 slots / 110.9 MiB on clean_default, 3 slots / 23.8 MiB on clean_wc)
+  //     + one scratch per thread, 42.5 MiB (clean_default) or 75.1 MiB (clean_wc) after the
+  //     largest graph in a serial build (build/p16/attempts/h14a/limiter_profile.txt).
   static constexpr std::uint64_t kDefaultCompBudget = 256ULL << 20;
   static constexpr std::size_t kMaxBatchSlots = 64;
   static constexpr int kLargeGraphMaxThreads = 6;
+  // Trigger slab width W = kWidthSpans * span (SPEC v3 §5.3 H14, D-116). Each edge lies in the graph
+  // of its own slab and, within span of the next slab's start, in that one's too: about
+  // (1 + 1 / kWidthSpans) * m edges labelled instead of 2 * m at W = span. Of 1 to 4, only 2 beat 1
+  // on all five E19 CPU workloads; 3 and 4 put clean_wc's dense weeks in one graph.
+  static constexpr std::int64_t kWidthSpans = 2;
+  static std::int64_t default_width(std::int64_t span) {
+    constexpr std::int64_t kMax = std::numeric_limits<std::int64_t>::max();
+    return span > kMax / kWidthSpans ? kMax : kWidthSpans * span;
+  }
 
+  // `width` > 0 overrides default_width(span) (tests and the T4 contract).
   SlabSccCache(const GraphView& g, std::int64_t span, std::uint32_t trig_first = 0,
-               std::uint32_t trig_last = UINT32_MAX, std::uint64_t comp_budget = kDefaultCompBudget)
-      : g_(g), span_(span), runs_(build_slab_runs(g, span)) {
+               std::uint32_t trig_last = UINT32_MAX, std::uint64_t comp_budget = kDefaultCompBudget,
+               std::int64_t width = 0)
+      : g_(g), span_(span), width_(width > 0 ? width : default_width(span)), runs_(build_slab_runs(g, width_)) {
     if (runs_.empty()) return;
     const std::uint32_t last = std::min(trig_last, g.m);
     if (trig_first >= last) {
@@ -296,6 +322,7 @@ class SlabSccCache {
 
   const std::vector<SlabRun>& runs() const { return runs_; }
   std::int64_t span() const { return span_; }
+  std::int64_t width() const { return width_; }
   std::size_t batch_cap() const { return batch_cap_; }
   int max_threads_used() const { return max_threads_used_; }
   std::uint64_t slabs_built() const { return slabs_built_; }
@@ -332,16 +359,15 @@ class SlabSccCache {
     std::uint64_t total_edges = 0;
     std::vector<std::size_t> order(count);
     std::iota(order.begin(), order.end(), std::size_t(0));
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> range(count);
     for (std::size_t i = 0; i < count; ++i) {
-      const auto [e_lo, e_hi] = slab_edge_range(runs_, lo + i);
-      total_edges += e_hi - e_lo;
+      range[i] = slab_edge_range(g_, runs_, lo + i, width_, span_);
+      total_edges += range[i].second - range[i].first;
     }
     // Dispatch heaviest slabs first (LPT) so a late large slab does not create a barrier tail.
     if (count > 1) {
       std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-        const auto [a0, a1] = slab_edge_range(runs_, lo + a);
-        const auto [b0, b1] = slab_edge_range(runs_, lo + b);
-        const std::uint32_t ea = a1 - a0, eb = b1 - b0;
+        const std::uint32_t ea = range[a].second - range[a].first, eb = range[b].second - range[b].first;
         return ea != eb ? ea > eb : a < b;
       });
     }
@@ -375,7 +401,7 @@ class SlabSccCache {
         try {
           const std::size_t i = order[std::size_t(idx)];
           const std::size_t r = lo + i;
-          const auto [e_lo, e_hi] = slab_edge_range(runs_, r);
+          const auto [e_lo, e_hi] = range[i];
           Slot& sl = slots_[i];
           scratch->build(g_, e_lo, e_hi, runs_[r].id, sl.comp, sl.prev_lo, sl.prev_hi);
         } catch (...) {
@@ -398,7 +424,7 @@ class SlabSccCache {
   }
 
   GraphView g_;
-  std::int64_t span_ = 0;
+  std::int64_t span_ = 0, width_ = 0;
   std::vector<SlabRun> runs_;
   std::size_t run_first_ = 0, run_last_ = 0, batch_cap_ = 1;
   std::size_t batch_lo_ = 0, batch_hi_ = 0;

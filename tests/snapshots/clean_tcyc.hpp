@@ -3,7 +3,7 @@
 // const K_MAX = 10
 // planner: work estimate (sorted schedule, CUDA bucketing): the window size of hop_1.h1 (V.out), two binary searches
 // planner: CUDA heavy kernel: root checks close_2 on lane 0; the lanes stride over the scan of hop_1 and each runs every stage nested in its own bindings; lane bin counts are summed across the warp
-// planner: slab SCC filter (SPEC v3 §5.3 H1), CPU only, when Params::slab_scc: every emit closes a cycle U -> V -> ... -> U in (t - delta, t], which lies inside slab graph G_k = [(k - 1) * delta, (k + 1) * delta); skip a trigger whose endpoints have different SCC labels and any binding whose node differs from U's label
+// planner: slab SCC filter (SPEC v3 §5.3 H1, H14), CPU only, when Params::slab_scc: every emit closes a cycle U -> V -> ... -> U in (t - delta, t], which lies inside slab graph G_k = [k * W - delta, (k + 1) * W) of trigger slab k = floor(t / W); skip a trigger whose endpoints have different SCC labels and any binding whose node differs from U's label
 #pragma once
 #include <cstdint>
 #include <span>

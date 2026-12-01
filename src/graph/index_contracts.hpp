@@ -25,11 +25,12 @@ enum class Contract {
   distinct_first_ts,  // distinct_first_ts(j, lo): no earlier entry with j's neighbour has ts >= lo
   pair_exists,        // pair_exists(x, y, lo, hi, e): the earliest ts of an entry with neighbour y in those bounds, or kNoTs
   pair_latest,        // pair_latest(x, y, lo, hi, e): the latest one, or kNoTs
-  // Slab SCC filter (include/blz/slab_scc.hpp, SPEC v3 §5.3 H1): slab_floor_div, build_slab_runs,
-  // slab_edge_range, slab_run_of, and SlabSccScratch::build + V-cert on every window 1..t: runs
-  // partition [0, m) by floor(ts / delta), slab_edge_range equals [(k - 1) * delta, (k + 1) * delta)
-  // exactly, labels are monotone on every slab edge, and comp[u] == comp[v] iff u and v are mutually
-  // reachable in the slab graph (on every non-loop slab edge).
+  // Slab SCC filter (include/blz/slab_scc.hpp, SPEC v3 §5.3 H1, H14): slab_floor_div, build_slab_runs,
+  // slab_edge_range, slab_run_of, and SlabSccScratch::build + V-cert on every window delta = 1..t at
+  // trigger slab widths W = delta and SlabSccCache::default_width(delta): runs partition [0, m) by
+  // floor(ts / W), slab_edge_range equals [k * W - delta, (k + 1) * W) exactly, labels are monotone
+  // on every slab edge, and comp[u] == comp[v] iff u and v are mutually reachable in the slab graph
+  // (on every non-loop slab edge).
   slab_scc,
   // SG fallback degree-2 filter primitives (include/blz/primitives.hpp, SPEC v3 §5.3 H2):
   // PCsrView::degree and TCsrView::has_two_distinct against exact distinct neighbour counts on

@@ -238,8 +238,10 @@ struct Direction {
     }
   }
 
-  // slab_scc (SPEC v3 §5.3 H1): slab run partition, eid ranges against [(k - 1)*delta, (k + 1)*delta),
-  // label monotonicity (V-cert) and exact SCC agreement on every non-loop slab edge, for windows 1..t.
+  // slab_scc (SPEC v3 §5.3 H1, H14): for windows delta = 1..t and trigger slab widths W = delta and
+  // SlabSccCache::default_width(delta): slab run partition by floor(ts / W), eid ranges against
+  // [k * W - delta, (k + 1) * W), label monotonicity (V-cert) and exact SCC agreement on every
+  // non-loop slab edge.
   void check_slab_scc(const GraphView& v, std::int32_t windows) {
     const std::uint32_t n = g.n;
     const std::uint32_t m = std::uint32_t(g.src.size());
@@ -247,33 +249,39 @@ struct Direction {
     std::vector<std::uint32_t> comp;
     std::uint32_t prev_lo = 0, prev_hi = 0;
     std::vector<std::uint8_t> reach(std::size_t(n) * n);
+    std::vector<std::pair<std::int32_t, std::int64_t>> cases;  // (delta, W)
     for (std::int32_t delta = 1; delta <= windows; ++delta) {
-      const std::vector<SlabRun> runs = build_slab_runs(v, delta);
+      cases.emplace_back(delta, delta);
+      cases.emplace_back(delta, SlabSccCache::default_width(delta));
+    }
+    for (const auto& [delta, width] : cases) {
+      const std::string at = "delta " + std::to_string(delta) + ", width " + std::to_string(width);
+      const std::vector<SlabRun> runs = build_slab_runs(v, width);
       std::string err;
       std::uint32_t cursor = 0;
       for (std::size_t r = 0; r < runs.size() && err.empty(); ++r) {
         if (runs[r].begin != cursor || runs[r].begin >= runs[r].end || runs[r].end > m)
-          err = "delta " + std::to_string(delta) + ": bad run " + std::to_string(r);
+          err = at + ": bad run " + std::to_string(r);
         else if (r > 0 && runs[r].id <= runs[r - 1].id)
-          err = "delta " + std::to_string(delta) + ": non-increasing slab id at run " + std::to_string(r);
+          err = at + ": non-increasing slab id at run " + std::to_string(r);
         for (std::uint32_t e = runs[r].begin; e < runs[r].end && err.empty(); ++e) {
-          const std::int64_t want_k = slab_floor_div(g.ts[e], delta);
+          const std::int64_t want_k = slab_floor_div(g.ts[e], width);
           if (want_k != runs[r].id || slab_run_of(runs, e) != r)
-            err = "delta " + std::to_string(delta) + ": eid " + std::to_string(e) + " mapped to wrong run";
+            err = at + ": eid " + std::to_string(e) + " mapped to wrong run";
         }
         cursor = runs[r].end;
       }
-      if (err.empty() && cursor != m) err = "delta " + std::to_string(delta) + ": runs end at " + std::to_string(cursor);
+      if (err.empty() && cursor != m) err = at + ": runs end at " + std::to_string(cursor);
       for (std::size_t r = 0; r < runs.size() && err.empty(); ++r) {
-        const auto [e_lo, e_hi] = slab_edge_range(runs, r);
+        const auto [e_lo, e_hi] = slab_edge_range(v, runs, r, width, delta);
         const std::int64_t k = runs[r].id;
-        const std::int64_t ts_lo = (k - 1) * std::int64_t(delta), ts_hi = (k + 1) * std::int64_t(delta);
+        const std::int64_t ts_lo = k * width - delta, ts_hi = (k + 1) * width;
         for (std::uint32_t e = 0; e < m && err.empty(); ++e) {
           const bool in_range = e >= e_lo && e < e_hi;
           const bool in_ts = std::int64_t(g.ts[e]) >= ts_lo && std::int64_t(g.ts[e]) < ts_hi;
           if (in_range != in_ts)
-            err = "delta " + std::to_string(delta) + ", slab " + std::to_string(k) + ": eid " + std::to_string(e) +
-                  " range [" + std::to_string(e_lo) + "," + std::to_string(e_hi) + ") disagrees with ts [" +
+            err = at + ", slab " + std::to_string(k) + ": eid " + std::to_string(e) + " range [" +
+                  std::to_string(e_lo) + "," + std::to_string(e_hi) + ") disagrees with ts [" +
                   std::to_string(ts_lo) + "," + std::to_string(ts_hi) + ")";
         }
         if (!err.empty()) break;
@@ -296,13 +304,12 @@ struct Direction {
         for (std::uint32_t e = e_lo; e < e_hi && err.empty(); ++e) {
           const std::uint32_t u = g.src[e], w = g.dst[e];
           if (comp[w] > comp[u])
-            err = "delta " + std::to_string(delta) + ", slab " + std::to_string(k) + ": monotonicity failed at eid " +
-                  std::to_string(e);
+            err = at + ", slab " + std::to_string(k) + ": monotonicity failed at eid " + std::to_string(e);
           if (u != w) {
             const bool same_scc = reach[std::size_t(u) * n + w] && reach[std::size_t(w) * n + u];
             if ((comp[u] == comp[w]) != same_scc)
-              err = "delta " + std::to_string(delta) + ", slab " + std::to_string(k) + ": edge " + std::to_string(e) +
-                    " (" + std::to_string(u) + "->" + std::to_string(w) + ") comp eq " +
+              err = at + ", slab " + std::to_string(k) + ": edge " + std::to_string(e) + " (" +
+                    std::to_string(u) + "->" + std::to_string(w) + ") comp eq " +
                     std::to_string(comp[u] == comp[w]) + ", want same_scc " + std::to_string(same_scc);
           }
         }

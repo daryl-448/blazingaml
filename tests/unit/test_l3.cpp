@@ -959,26 +959,28 @@ TEST_CASE("L3 arithmetic: timestamps at the int32 limits and windows from 1 to I
   Hits hits;
   check(60, [&] {
     const Case c = *cases(extremes);
-    // Check slab floor-division and interval containment at extreme and negative int32 timestamps.
+    // Check slab floor-division and interval containment at extreme and negative int32 timestamps, at
+    // trigger slab widths w and SlabSccCache::default_width(w) (H14).
     const GraphIndex idx(c.g.src, c.g.dst, c.g.ts, c.g.n, SelfLoops::drop);
     const GraphView& gv = idx.view();
-    for (const std::int32_t w : c.windows) {
-      const std::vector<SlabRun> runs = build_slab_runs(gv, w);
-      for (std::size_t r = 0; r < runs.size(); ++r) {
-        const std::int64_t k = runs[r].id;
-        for (std::uint32_t e = runs[r].begin; e < runs[r].end; ++e) {
-          const std::int64_t t = std::int64_t(gv.ts[e]);
-          RC_ASSERT(k * std::int64_t(w) <= t);
-          RC_ASSERT(t < (k + 1) * std::int64_t(w));
-        }
-        const auto [e_lo, e_hi] = slab_edge_range(runs, r);
-        const std::int64_t lo_ts = (k - 1) * std::int64_t(w), hi_ts = (k + 1) * std::int64_t(w);
-        for (std::uint32_t e = 0; e < gv.m; ++e) {
-          const std::int64_t t = std::int64_t(gv.ts[e]);
-          RC_ASSERT((e >= e_lo && e < e_hi) == (t >= lo_ts && t < hi_ts));
+    for (const std::int32_t w : c.windows)
+      for (const std::int64_t width : {std::int64_t(w), SlabSccCache::default_width(w)}) {
+        const std::vector<SlabRun> runs = build_slab_runs(gv, width);
+        for (std::size_t r = 0; r < runs.size(); ++r) {
+          const std::int64_t k = runs[r].id;
+          for (std::uint32_t e = runs[r].begin; e < runs[r].end; ++e) {
+            const std::int64_t t = std::int64_t(gv.ts[e]);
+            RC_ASSERT(k * width <= t);
+            RC_ASSERT(t < (k + 1) * width);
+          }
+          const auto [e_lo, e_hi] = slab_edge_range(gv, runs, r, width, w);
+          const std::int64_t lo_ts = k * width - w, hi_ts = (k + 1) * width;
+          for (std::uint32_t e = 0; e < gv.m; ++e) {
+            const std::int64_t t = std::int64_t(gv.ts[e]);
+            RC_ASSERT((e >= e_lo && e < e_hi) == (t >= lo_ts && t < hi_ts));
+          }
         }
       }
-    }
     diff_property(c, hits);
   });
   hits.print();

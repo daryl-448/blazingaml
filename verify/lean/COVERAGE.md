@@ -2,7 +2,7 @@
 
 L1 (SPEC v3 §4.3) proves T3 (§4.1) for all sizes: each algorithmic shortcut the generated code takes
 over the literal rule of §3.2 gives the rule's answer. `verify/algorithms.sh` builds this project
-from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 70 proof
+from scratch and fails on `sorryAx`; `verify/algorithms.sh --mutants` also runs the 73 proof
 mutants in `mutants.py` (ctest `verify_algorithms`, label `verify`). Toolchain: Lean 4.36.0, core
 only.
 
@@ -51,7 +51,7 @@ theorem, and the last section names the executable check that verifies it on the
 | A sweep block mined once over the selection and put on its stream in chunks (D-79) | `run_block` when `r.whole` | `Chunks.runBlock_flatten` (any part size P ≥ 1) |
 | A chunk's rows as `slice(sel, a, b)`: a sub-range, or a sample's eids a … b − 1 | `slice` (src/runtime/triggers.cpp) | `Chunks.slice_eids` |
 | The block's FNV-1a continued across puts, not taken over the whole block | `BlockStream::put` (src/runtime/block_sink.cpp) | `Chunks.stream_hash`, `Chunks.runBlock_hash` |
-| Slab SCC root and binding filter for clean tcyc (H1) | `clean_tcyc_trigger_slab`, `clean_tcyc_cpu` (tests/snapshots/clean_tcyc_cpu.cpp), `include/blz/slab_scc.hpp` | `SlabScc.cppFloorDiv_bounds`, `SlabScc.slab_contains_window`, `SlabScc.slab_contains_trigger`, `SlabScc.closed_walk_same_label`, `SlabScc.slab_scc_keeps_cycle`, `SlabScc.slab_scc_greedy_keeps_cycle`, `SlabScc.filter_rows_unchanged` |
+| Slab SCC root and binding filter for clean tcyc (H1; trigger slab width, H14) | `clean_tcyc_trigger_slab`, `clean_tcyc_cpu` (tests/snapshots/clean_tcyc_cpu.cpp), `include/blz/slab_scc.hpp` | `SlabScc.cppFloorDiv_bounds`, `SlabScc.slab_contains_window`, `SlabScc.slab_contains_trigger`, `SlabScc.closed_walk_same_label`, `SlabScc.slab_scc_keeps_cycle`, `SlabScc.slab_scc_greedy_keeps_cycle`, `SlabScc.filter_rows_unchanged` |
 | SG fallback degree-2 root and binding filter for clean sg and sg_ord (H2) | `clean_sg_{gather,scatter,ord}_trigger_sg_filter`, `clean_sg_{gather,scatter,ord}_cpu` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp), `include/blz/primitives.hpp` | `SgFilter.hasTwoDistinct_iff`, `SgFilter.pcsrDegree_ge2_of_two`, `SgFilter.ordInter_subset_unord`, `SgFilter.sg_filter_keeps_unordered`, `SgFilter.sg_filter_keeps_ordered`, `SgFilter.sg_filter_emits_unchanged`, `SgFilter.sg_trigger_filter_unchanged` |
 | CPU SG + sg_ord one-pass fusion (H10) | `fused_clean_sg_gather__clean_sg_ord_trigger{,_sg_filter}`, `fused_clean_sg_gather__clean_sg_ord_cpu` (tests/snapshots/fused_cpu.cpp), `plan_cpu_fusions` (src/codegen/cpu_emitter.cpp), `mining_units` (src/runtime/fusion.cpp) | `SgFuse.sameSupport_of_earliest_latest`, `SgFuse.fused_inter_counts_eq`, `SgFuse.fused_binding_loop_eq` |
 | SG trigger marks: one forward pass per node gives every trigger's sg_filter tests, and the driver skips a trigger whose mark is 0 (H11) | `clean_sg_{gather,scatter,ord}_sg_marks` and the `marks` skip in `clean_sg_{gather,scatter,ord}_cpu` (tests/snapshots/clean_sg_{gather,scatter,ord}_cpu.cpp) and `fused_clean_sg_gather__clean_sg_ord_cpu` (tests/snapshots/fused_cpu.cpp), `sg_mark_sweep` (include/blz/sg_marks.hpp), `SgMarkCache` (src/runtime/cpu_backend.cpp) | `SgMarks.marks_nonempty`, `SgMarks.marks_two_distinct`, `SgMarks.marks_two_distinct_eq`, `SgMarks.marks_store_zero`, `SgMarks.marks_skip_unchanged` |
@@ -190,20 +190,23 @@ part (D-63's shape). That is H7's premise, "rows depend only on the trigger".
   buffers' reuse. L2's chunked runs and the unit tests (tests/unit/test_chunk_driver.cpp,
   test_block_sink.cpp) cover them.
 
-### SlabScc.lean: slab SCC filter for clean tcyc (H1)
+### SlabScc.lean: slab SCC filter for clean tcyc (H1, H14)
 
 `clean_tcyc_trigger_slab` (tests/snapshots/clean_tcyc_cpu.cpp) and `include/blz/slab_scc.hpp` cut
-time into slabs of width δ using floor division `slab_floor_div(t, δ)`. Slab graph `G_k` holds every
-edge with `ts ∈ [(k - 1) * δ, (k + 1) * δ)`, equivalently `slab(ts) ∈ {k - 1, k}`. Per-run V-cert
+time into trigger slabs of width `W` (`SlabSccCache::default_width`: `2 * δ` since H14; H1 used
+`W = δ`) using floor division `slab_floor_div(t, W)`. Slab graph `G_k` (`slab_edge_range`) holds every
+edge with `ts ∈ [k * W - δ, (k + 1) * W)`: its own slab and a halo of `δ` before it. Per-run V-cert
 (`verify_slab_scc_cert`) checks label monotonicity `comp[dst] ≤ comp[src]` on every edge of `G_k`
 and aborts on failure. The generated trigger skips `U → V` when `comp[V] ≠ comp[U]` and skips every
 hop binding `c` when `comp[c] ≠ comp[U]`.
 
 - **`SlabScc.cppFloorDiv_bounds`**: `cppFloorDiv` (the C++ `slab_floor_div` formula `t / w - (t % w < 0)`)
   satisfies `k * w ≤ t < (k + 1) * w` for every `t : Int` (positive, zero or negative) and `0 < w`.
-- **`SlabScc.slab_contains_window`** and **`SlabScc.slab_contains_trigger`**: for `0 < δ`, any edge
-  in `[t - δ, t]` (so `(t - δ, t]` and `t` itself) lies in `[(k - 1) * δ, (k + 1) * δ)` and has
-  `cppFloorDiv t' δ ∈ {k - 1, k}` where `k = cppFloorDiv t δ`.
+- **`SlabScc.slab_contains_window`** and **`SlabScc.slab_contains_trigger`**: for any width `0 < W`
+  (and `0 < δ` for the trigger), any edge in `[t - δ, t]` (so `(t - δ, t]` and `t` itself) lies in
+  `[k * W - δ, (k + 1) * W)` where `k = cppFloorDiv t W`. The halo `k * W - δ` is the closed
+  window's end; `k * W - δ + 1` would do for the open window `(t - δ, t]` and integer timestamps, so
+  the code mutant at `+ 1` is equivalent for rows (T4 still flags it, as it checks the exact range).
 - **`SlabScc.closed_walk_same_label`**: under V-cert's `Mono E label` (`∀ e ∈ E, label e.dst ≤ label e.src`),
   every vertex on a closed walk `U → V → ... → U` in `E` has `label x = label U`.
 - **`SlabScc.slab_scc_keeps_cycle`** and **`SlabScc.slab_scc_greedy_keeps_cycle`**: every clean R4
@@ -214,8 +217,10 @@ hop binding `c` when `comp[c] ≠ comp[U]`.
 - Generator: `slab_scc_cycle` (src/ir/plan.cpp), `CpuEmitter` (`slab_scc_`, src/codegen/cpu_emitter.cpp).
 - Generated functions: `clean_tcyc_trigger_slab`, `clean_tcyc_cpu`. Snapshot: tests/snapshots/clean_tcyc_cpu.cpp.
 - Contracts: `Mono` (checked on every run by `verify_slab_scc_cert`), `slab_edge_range` matching
-  `[(k - 1) * δ, (k + 1) * δ)` (checked by `blz index-contracts` contract `slab_scc` and `L3 arithmetic`),
-  and `hfirst` as in `EarliestWitness.lean`.
+  `[k * W - δ, (k + 1) * W)` (checked by `blz index-contracts` contract `slab_scc` at `W = δ` and
+  `W = default_width(δ)`, `L3 arithmetic` at both, and `tests/unit/test_slab_scc.cpp` at `W = δ` to
+  `4δ` against a naive scan and, at `W = δ`, against H1's run-based range), and `hfirst` as in
+  `EarliestWitness.lean`.
 - Out of the model: Tarjan's SCC producer (covered by per-run V-cert `verify_slab_scc_cert` and T4
   `slab_scc`), the rolling-batch slab cache and OpenMP grouping (`SlabSccCache`, `for_each_slab_batch`;
   covered by L2 `cpu` and `cpu-chunks` and L3).
@@ -360,7 +365,7 @@ anything that emits.
 | `hcells` (Chunks) | `fnv1a_cells` is byte-wise FNV-1a over the cells' bytes, from any value | the unit test "fnv1a_cells: equals FNV-1a over the bytes, from any start and with any split", and L2's chunked runs, which compare each stream's `fnv1a` with `fnv1a_bytes` over the oracle's rows |
 | `hk` (Chunks) | `chunk_rows` ≥ 1 | `ChunkDriver`'s constructor throws `--chunk-rows must be > 0`; a sweep block's part is max(rows, 1) |
 | `Mono` (SlabScc) | `comp[e.dst] <= comp[e.src]` on every edge `e` of slab graph `G_k` | V-cert: `verify_slab_scc_cert` runs on every built slab in every run and throws `SlabCertError` on any violation; also checked by `blz index-contracts` (`slab_scc`) and `tests/unit/test_slab_scc.cpp` |
-| `slabEdges` (SlabScc) | `build_slab_runs` + `slab_edge_range` produce `{ e : (k - 1) * δ <= ts[e] < (k + 1) * δ }` for every run `r` with `k = slab_floor_div(ts, δ)` | `blz index-contracts`, contract `slab_scc` (all canonical graphs of bound A and SMOKE, windows 1..t); `L3 arithmetic` in `tests/unit/test_l3.cpp` (negative and INT32_MIN/INT32_MAX timestamps, windows 1..INT32_MAX); `tests/unit/test_slab_scc.cpp` |
+| `slabEdges` (SlabScc) | `build_slab_runs(g, W)` + `slab_edge_range(g, runs, r, W, δ)` produce `{ e : k * W - δ <= ts[e] < (k + 1) * W }` for every run `r` with `k = slab_floor_div(ts, W)` | `blz index-contracts`, contract `slab_scc` (all canonical graphs of bound A and SMOKE, windows 1..t, at `W = δ` and `W = SlabSccCache::default_width(δ)`); `L3 arithmetic` in `tests/unit/test_l3.cpp` (negative and INT32_MIN/INT32_MAX timestamps, windows 1..INT32_MAX, both widths); `tests/unit/test_slab_scc.cpp` (fuzz graphs with negative timestamps and empty slabs, `W = δ..4δ`) |
 | `hsubS`, `hsubW`, `hasTwoDistinct`, `distinctCount` (SgFilter) | `TCsrView::range` is a subset of the node's full list (`list`, `range`), `PCsrView::degree` is the count of distinct neighbours in the full list, and `TCsrView::has_two_distinct` is true iff the range has >= 2 distinct neighbours | `blz index-contracts`, contracts `list`, `range` and `sg_deg2` (every subrange of every node's list in every canonical graph of SMOKE and bound A); L2 `cpu`, `cpu-alone` and `cpu-chunks` on `clean_all` (with `sg_filter` path hits) |
 | `SameSupport`, `htrig`, `hbind` (SgFuse) | `pair_latest != kNoTs` iff `pair_exists != kNoTs` (`sameSupport_of_earliest_latest` from `IsEarliest`/`IsLatest`), and both fused passes share identical trigger and binding guards (equal windows and `sg_filter`, structurally matched plans) | `blz index-contracts`, contracts `pair_exists` and `pair_latest`; `test_fusion.cpp` (`plan_cpu_fusions`, `cpu_units`); L2 `cpu`, `cpu-alone` and `cpu-chunks` (equal-window fused and different-window fallback, `cpu_fused` path hits); `L3 H10` and `L3 random` |
 | `hsorted`, `htsorted`, `hlower` (SgMarks) | a node's trigger and window lists are sorted by ts, and the driver's lower(t) is t − δ + 1, non-decreasing; `sg_mark_sweep` with its eid clipping gives each listed trigger in [first, last) the test's value and leaves the others at 1 | `blz index-contracts`, contracts `list` and `sg_marks` (every canonical graph of SMOKE and bound A, all four direction pairs, both tests, windows 1..t, three eid ranges); the generated `lower` lambdas (`blzc_snapshots`); L2 `cpu`, `cpu-alone` and `cpu-chunks` on `clean_all` (`sg_marks` path hits); `L3 random` (`sg_marks` hits and skips) |
