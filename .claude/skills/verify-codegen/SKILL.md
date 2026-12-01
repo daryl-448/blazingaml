@@ -136,9 +136,10 @@ and a load sampler, and `bench/e20.py report` writes results/e20_verification.{j
   build/mutants/report.json. `verify/mutants.py NAME` runs one mutant, and `--list` prints them all.
   `--escape` also confirms that each L3-only mutant passes the full-bound L2 checks that run its
   path. `--keep` keeps the scratch builds for a faster rerun. The chunk driver's 9 mutants are
-  caught by `l2-smoke-cpu-chunks`, `l2-smoke-q8-chunks` (`whole_offset_rows`: clean_e16_q8's
-  histogram sweep blocks are the only sweep rows of more than one cell) and
-  `l2-chunks-cuda-fuse-pack`, rungs that come after the direct smoke rungs. Those 8 (all but H15's
+  caught by `l2-smoke-cpu-chunks` and `l2-chunks-cuda-fuse-pack`, rungs that come after the direct
+  smoke rungs. `whole_offset_rows` needed `l2-smoke-q8-chunks` (clean_e16_q8's histogram sweep
+  blocks are the only sweep rows of more than one cell) until H15's review made a part one sink
+  job whose chunk size every block's put uses; `l2-smoke-cpu-chunks` now catches it first. Those 8 (all but H15's
   `sink_jobs_lifo`), the 5 mutants then caught by `l3` and the baseline took 952 s with builds at
   b5b70af. The sink worker's ordering bug `sink_jobs_lifo` is caught by `l2-smoke-cpu-chunks`; its
   race (the driver reusing a set the worker still reads) is left to TSan, as L2 sees it only by chance.
