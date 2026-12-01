@@ -161,7 +161,7 @@ def missing(name, build, r):
     op = r["path_hits"]["optimised_paths"]
     need = {"cuda": ["light_kernel_triggers", "heavy_kernel_triggers"],
             "cuda-fuse-pack": ["light_kernel_triggers", "heavy_kernel_triggers", "fused_rows"]}
-    slab = ["slab_scc_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"]
+    slab = ["slab_scc_rows", "slab_scc_multi_slab_rows", "slab_scc_triggers_filtered", "slab_scc_bindings_filtered"]
     sg = ["sg_filter_rows", "sg_filter_triggers_filtered", "sg_filter_bindings_filtered",
           "sg_marks_rows", "sg_marks_skipped", "sg_bits_rows", "sg_bits_skipped"] * (build != "rel-noopt")
     cpu_fuse = ["cpu_fused_rows", "cpu_fused_triggers", "cpu_fused_bindings"] * (build != "rel-noopt")

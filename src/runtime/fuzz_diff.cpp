@@ -354,6 +354,7 @@ void add(FuzzDiff& a, const FuzzDiff& b) {
   a.sweep_range_rank_rows += b.sweep_range_rank_rows;
   a.sweep_batched_rows += b.sweep_batched_rows;
   a.slab_scc_rows += b.slab_scc_rows;
+  a.slab_scc_multi_slab_rows += b.slab_scc_multi_slab_rows;
   a.slab_scc_triggers_filtered += b.slab_scc_triggers_filtered;
   a.slab_scc_bindings_filtered += b.slab_scc_bindings_filtered;
   a.sg_filter_rows += b.sg_filter_rows;
@@ -536,6 +537,7 @@ CaseResult check_cpu(const Run& run, const DiffCase& c) {
         }
         if (q.slab_scc) {
           r.d.slab_scc_rows += m;
+          if (tm.slab_built > 1) r.d.slab_scc_multi_slab_rows += m;
           r.d.slab_scc_triggers_filtered += tm.slab_triggers_filtered;
           r.d.slab_scc_bindings_filtered += tm.slab_bindings_filtered;
         }
@@ -940,6 +942,7 @@ void chunked_run(CaseResult& r, ChunkDriver& d, const Profile& pw, const Want& x
     }
     if (d.options().backend == Backend::cpu && has(pb, &PatternInfo::cpu_slab_scc) && br.params.slab_scc) {
       r.d.slab_scc_rows += n;
+      if (br.cpu.slab_built > 1) r.d.slab_scc_multi_slab_rows += n;
       r.d.slab_scc_triggers_filtered += br.cpu.slab_triggers_filtered;
       r.d.slab_scc_bindings_filtered += br.cpu.slab_bindings_filtered;
     }

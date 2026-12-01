@@ -1109,7 +1109,7 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
     line = "sweep rows " + n(d.sweep_rows) + " (direct " + n(d.sweep_direct_writes) + ", tie-skipped " +
            n(d.sweep_tie_skipped) + ", range-rank " + n(d.sweep_range_rank_rows) + ", batched " +
            n(d.sweep_batched_rows) + "), slab-scc rows " +
-           n(d.slab_scc_rows) + " (filtered " +
+           n(d.slab_scc_rows) + " (" + n(d.slab_scc_multi_slab_rows) + " in runs of 2+ slabs; filtered " +
            n(d.slab_scc_triggers_filtered) + " triggers, " + n(d.slab_scc_bindings_filtered) +
            " bindings), sg-filter rows " + n(d.sg_filter_rows) + " (filtered " + n(d.sg_filter_triggers_filtered) +
            " triggers, " + n(d.sg_filter_bindings_filtered) + " bindings), sg-marks rows " + n(d.sg_marks_rows) +
@@ -1129,6 +1129,7 @@ nlohmann::json optimised_paths(const blz::FuzzDiff& d, const std::string& backen
           {"sweep_range_rank_rows", d.sweep_range_rank_rows},
           {"sweep_batched_rows", d.sweep_batched_rows},
           {"slab_scc_rows", d.slab_scc_rows},
+          {"slab_scc_multi_slab_rows", d.slab_scc_multi_slab_rows},
           {"slab_scc_triggers_filtered", d.slab_scc_triggers_filtered},
           {"slab_scc_bindings_filtered", d.slab_scc_bindings_filtered},
           {"sg_filter_rows", d.sg_filter_rows},
