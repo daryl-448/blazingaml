@@ -19,21 +19,21 @@ coverage record below is how a proof stays tied to the code.
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `de39cea`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
+Sync commit: `15c0312`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
 generated text is the text the models describe; `verify/algorithms.sh --mutants` passed (55 main
-theorems, 70 mutants; D-112 added `SgFuse.lean` and 3 proof mutants for H10's CPU SG+sg_ord fusion,
+theorems, 73 mutants; D-112 added `SgFuse.lean` and 3 proof mutants for H10's CPU SG+sg_ord fusion,
 D-113 `SgMarks.lean` and 6 for H11's SG trigger marks, D-115 `SgBits.lean` and 7 for H13's SG
-binding bits); `blz index-contracts` checked every contract
+binding bits, D-116 3 for H14's trigger slab width W > 0 in `SlabScc.lean`); `blz index-contracts` checked every contract
 the proofs assume (including `slab_scc`, `sg_deg2`, `sg_marks` and `sg_bits`); and L2's chunked runs (`fuzz-diff --chunk-rows`) checked Chunks.lean's `Local`. Run:
 
 ```
-git diff --stat de39cea -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
+git diff --stat 15c0312 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
   include/blz/sweep.hpp include/blz/slab_scc.hpp include/blz/sg_marks.hpp src/runtime/chunk_driver.cpp \
   src/runtime/block_sink.cpp src/runtime/triggers.cpp tests/snapshots verify/lean SPEC_V3.md patterns
 ```
 
 This compares the sync commit with the working tree, so uncommitted edits are listed too. Don't
-write `de39cea..HEAD`, which compares commits only and misses a change before it is committed.
+write `15c0312..HEAD`, which compares commits only and misses a change before it is committed.
 If it lists nothing, the proofs still describe the code. If it lists files, read the matching rows
 of `verify/lean/COVERAGE.md`. The record, in short:
 
@@ -93,7 +93,7 @@ verify/algorithms.sh --mutants
 
 It builds a fresh copy of verify/lean in a temporary directory from an empty `.lake`. It fails on
 any build error, on `declaration uses sorry`, and on any main theorem whose axioms go beyond `propext`, `Classical.choice` and `Quot.sound` (Axioms.lean
-lists the 55 main theorems). With `--mutants` it then runs the 70 proof mutants of
+lists the 55 main theorems). With `--mutants` it then runs the 73 proof mutants of
 verify/lean/mutants.py. Each must fail to build at the declarations recorded for it. ctest runs the full form as `verify_algorithms` (label verify)
 when lake is found at configure time.
 
