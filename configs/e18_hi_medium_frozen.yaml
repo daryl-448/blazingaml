@@ -1,0 +1,92 @@
+# E18 frozen recipe (SPEC v3 §6.4 step 2), written by bench/e18.py freeze before any
+# test label is read. Commit it; `test` scores this booster once.
+dataset: hi_medium
+frozen: '2026-12-02'
+rung: '7'
+set: W
+xgb: S5
+xgb_settings:
+  scale_pos_weight: 5
+base:
+  ids: v1
+  raw: S2
+  base_score: null
+blocks:
+- - W
+  - fan_in
+  - clean_wc_hi_medium
+- - W
+  - fan_out
+  - clean_wc_hi_medium
+- - W
+  - deg_in
+  - clean_wc_hi_medium
+- - W
+  - deg_out
+  - clean_wc_hi_medium
+- - W
+  - sg
+  - clean_wc_hi_medium
+- - W
+  - sg_ord
+  - clean_wc_hi_medium
+- - W
+  - tcyc
+  - clean_wc_hi_medium
+columns: 40
+column_names:
+- src_id
+- dst_id
+- Amount Sent
+- Sent Currency
+- Amount Received
+- Received Currency
+- Payment Format
+- W:fan_in
+- W:fan_out
+- W:deg_in
+- W:deg_out
+- W:sg[2,3)
+- W:sg[3,4)
+- W:sg[4,5)
+- W:sg[5,6)
+- W:sg[6,8)
+- W:sg[8,10)
+- W:sg[10,13)
+- W:sg[13,16)
+- W:sg[16,20)
+- W:sg[20,inf)
+- W:sg_ord[2,3)
+- W:sg_ord[3,4)
+- W:sg_ord[4,5)
+- W:sg_ord[5,6)
+- W:sg_ord[6,8)
+- W:sg_ord[8,10)
+- W:sg_ord[10,13)
+- W:sg_ord[13,16)
+- W:sg_ord[16,20)
+- W:sg_ord[20,inf)
+- W:tcyc[2,3)
+- W:tcyc[3,4)
+- W:tcyc[4,5)
+- W:tcyc[5,6)
+- W:tcyc[6,7)
+- W:tcyc[7,8)
+- W:tcyc[8,9)
+- W:tcyc[9,10)
+- W:tcyc[10,inf)
+validation:
+  f1_x100: 44.201117318435756
+  precision: 0.6787920384351407
+  recall: 0.3277004638833665
+  pr_auc: 0.4196717389236102
+  tp: 2967
+  fp: 1404
+  fn: 6087
+  tn: 6369436
+model: features/e18/hi_medium/fits/r7_aefc6b30d6548101.ubj
+model_sha256: 2b2e78c849d556347b0584a45f0f333ae6faa44b3a3bef6f944e5cd34a5f7662
+fit_key: aefc6b30d6548101
+ladder_git:
+  sha: dacf5bcdb00d3019b843fe315498d4bf23cdcb0c
+  dirty: true

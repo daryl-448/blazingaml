@@ -726,5 +726,10 @@
   "dirty": true
  },
  "machine": "local (archlinux, AMD Ryzen 5 3600 6-Core Processor, 12 threads, 15910 MB)",
- "fits": 7
+ "fits": 7,
+ "frozen": {
+  "file": "configs/e18_hi_medium_frozen.yaml",
+  "rung": "7",
+  "date": "2026-12-02"
+ }
 }

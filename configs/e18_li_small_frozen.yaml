@@ -1,0 +1,146 @@
+# E18 frozen recipe (SPEC v3 §6.4 step 2), written by bench/e18.py freeze before any
+# test label is read. Commit it; `test` scores this booster once.
+dataset: li_small
+frozen: '2026-12-02'
+rung: '6'
+set: W+vs
+xgb: R0
+xgb_settings: {}
+base:
+  ids: v1
+  raw: S2
+  base_score: null
+blocks:
+- - W
+  - fan_in
+  - clean_wc_li_small
+- - W
+  - fan_out
+  - clean_wc_li_small
+- - W
+  - deg_in
+  - clean_wc_li_small
+- - W
+  - deg_out
+  - clean_wc_li_small
+- - W
+  - sg
+  - clean_wc_li_small
+- - W
+  - sg_ord
+  - clean_wc_li_small
+- - W
+  - tcyc
+  - clean_wc_li_small
+- - A
+  - vstats
+  - clean_all
+columns: 92
+column_names:
+- src_id
+- dst_id
+- Amount Sent
+- Sent Currency
+- Amount Received
+- Received Currency
+- Payment Format
+- W:fan_in
+- W:fan_out
+- W:deg_in
+- W:deg_out
+- W:sg[2,3)
+- W:sg[3,4)
+- W:sg[4,5)
+- W:sg[5,6)
+- W:sg[6,8)
+- W:sg[8,10)
+- W:sg[10,13)
+- W:sg[13,16)
+- W:sg[16,20)
+- W:sg[20,inf)
+- W:sg_ord[2,3)
+- W:sg_ord[3,4)
+- W:sg_ord[4,5)
+- W:sg_ord[5,6)
+- W:sg_ord[6,8)
+- W:sg_ord[8,10)
+- W:sg_ord[10,13)
+- W:sg_ord[13,16)
+- W:sg_ord[16,20)
+- W:sg_ord[20,inf)
+- W:tcyc[2,3)
+- W:tcyc[3,4)
+- W:tcyc[4,5)
+- W:tcyc[5,6)
+- W:tcyc[6,7)
+- W:tcyc[7,8)
+- W:tcyc[8,9)
+- W:tcyc[9,10)
+- W:tcyc[10,inf)
+- A:vs_u_out_fan
+- A:vs_u_out_deg
+- A:vs_u_out_ratio
+- A:vs_u_out_age_mean
+- A:vs_u_out_age_sum
+- A:vs_u_out_age_var
+- A:vs_u_out_age_skew
+- A:vs_u_out_age_kurt
+- A:vs_u_out_amount_mean
+- A:vs_u_out_amount_sum
+- A:vs_u_out_amount_var
+- A:vs_u_out_amount_skew
+- A:vs_u_out_amount_kurt
+- A:vs_u_in_fan
+- A:vs_u_in_deg
+- A:vs_u_in_ratio
+- A:vs_u_in_age_mean
+- A:vs_u_in_age_sum
+- A:vs_u_in_age_var
+- A:vs_u_in_age_skew
+- A:vs_u_in_age_kurt
+- A:vs_u_in_amount_mean
+- A:vs_u_in_amount_sum
+- A:vs_u_in_amount_var
+- A:vs_u_in_amount_skew
+- A:vs_u_in_amount_kurt
+- A:vs_v_out_fan
+- A:vs_v_out_deg
+- A:vs_v_out_ratio
+- A:vs_v_out_age_mean
+- A:vs_v_out_age_sum
+- A:vs_v_out_age_var
+- A:vs_v_out_age_skew
+- A:vs_v_out_age_kurt
+- A:vs_v_out_amount_mean
+- A:vs_v_out_amount_sum
+- A:vs_v_out_amount_var
+- A:vs_v_out_amount_skew
+- A:vs_v_out_amount_kurt
+- A:vs_v_in_fan
+- A:vs_v_in_deg
+- A:vs_v_in_ratio
+- A:vs_v_in_age_mean
+- A:vs_v_in_age_sum
+- A:vs_v_in_age_var
+- A:vs_v_in_age_skew
+- A:vs_v_in_age_kurt
+- A:vs_v_in_amount_mean
+- A:vs_v_in_amount_sum
+- A:vs_v_in_amount_var
+- A:vs_v_in_amount_skew
+- A:vs_v_in_amount_kurt
+validation:
+  f1_x100: 6.984866123399301
+  precision: 0.9375
+  recall: 0.036275695284159616
+  pr_auc: 0.09933788554696046
+  tp: 30
+  fp: 2
+  fn: 797
+  tn: 1383761
+model: features/e18/li_small/fits/r6_6ffe408d6bd856f3.ubj
+model_sha256: 1bf7ba7fb8d79bf8489257780943eb1d117cf4cbde8aa3dc983f4131d3fc0c66
+fit_key: 6ffe408d6bd856f3
+ladder_git:
+  sha: 7b6e81bc9abf67f714ad84f25206df7a05105c10
+  dirty: true

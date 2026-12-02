@@ -1,0 +1,92 @@
+# E18 frozen recipe (SPEC v3 §6.4 step 2), written by bench/e18.py freeze before any
+# test label is read. Commit it; `test` scores this booster once.
+dataset: transxion
+frozen: '2026-12-02'
+rung: '7'
+set: D
+xgb: S5
+xgb_settings:
+  scale_pos_weight: 5
+base:
+  ids: v1
+  raw: S2
+  base_score: null
+blocks:
+- - D
+  - fan_in
+  - clean_default
+- - D
+  - fan_out
+  - clean_default
+- - D
+  - deg_in
+  - clean_default
+- - D
+  - deg_out
+  - clean_default
+- - D
+  - sg
+  - clean_default
+- - D
+  - sg_ord
+  - clean_default
+- - D
+  - tcyc
+  - clean_default
+columns: 40
+column_names:
+- src_id
+- dst_id
+- Amount Sent
+- Sent Currency
+- Amount Received
+- Received Currency
+- Payment Format
+- D:fan_in
+- D:fan_out
+- D:deg_in
+- D:deg_out
+- D:sg[2,3)
+- D:sg[3,4)
+- D:sg[4,5)
+- D:sg[5,6)
+- D:sg[6,8)
+- D:sg[8,10)
+- D:sg[10,13)
+- D:sg[13,16)
+- D:sg[16,20)
+- D:sg[20,inf)
+- D:sg_ord[2,3)
+- D:sg_ord[3,4)
+- D:sg_ord[4,5)
+- D:sg_ord[5,6)
+- D:sg_ord[6,8)
+- D:sg_ord[8,10)
+- D:sg_ord[10,13)
+- D:sg_ord[13,16)
+- D:sg_ord[16,20)
+- D:sg_ord[20,inf)
+- D:tcyc[2,3)
+- D:tcyc[3,4)
+- D:tcyc[4,5)
+- D:tcyc[5,6)
+- D:tcyc[6,7)
+- D:tcyc[7,8)
+- D:tcyc[8,9)
+- D:tcyc[9,10)
+- D:tcyc[10,inf)
+validation:
+  f1_x100: 44.19889502762431
+  precision: 0.3445800430725054
+  recall: 0.6161745827984596
+  pr_auc: 0.2997295735564345
+  tp: 480
+  fp: 913
+  fn: 299
+  tn: 604141
+model: features/e18/transxion/fits/r7_c7a726d606584aac.ubj
+model_sha256: 5e1a1c8840e5a6d3ba95160bb05bda518a02b9b7f3de78d932ba90d22a647561
+fit_key: c7a726d606584aac
+ladder_git:
+  sha: 7b6e81bc9abf67f714ad84f25206df7a05105c10
+  dirty: true
