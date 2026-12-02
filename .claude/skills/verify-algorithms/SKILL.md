@@ -19,25 +19,27 @@ coverage record below is how a proof stays tied to the code.
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `8d5d557`. At it, COVERAGE.md matched the code: `blzc_snapshots` passed, so the
-generated text is the text the models describe; `verify/algorithms.sh` passed (55 main theorems), and
-verify/lean is `15c0312`'s, where `--mutants` passed (73 mutants; D-112 added `SgFuse.lean` and 3
+Sync commit: `4d56755` (P17's exit, E20 in results/e20_verification.{json,md}). At it, COVERAGE.md
+matched the code: `blzc_snapshots` passed on rel and rel-cuda, so the generated text is the text the
+models describe; `verify/algorithms.sh` passed (55 main theorems) and `--mutants` passed (73 of 73
+mutants; verify/lean is unchanged since `15c0312`; D-112 added `SgFuse.lean` and 3
 proof mutants for H10's CPU SG+sg_ord fusion, D-113 `SgMarks.lean` and 6 for H11's SG trigger
 marks, D-115 `SgBits.lean` and 7 for H13's SG binding bits, D-116 3 for H14's trigger slab width
 W > 0 in `SlabScc.lean`); `blz index-contracts` checked every contract the proofs assume (including
 `slab_scc`, `sg_deg2`, `sg_marks` and `sg_bits`); and L2's chunked runs (`fuzz-diff --chunk-rows`)
 checked Chunks.lean's `Local`. D-117 (H15) left the chunk driver's loops and each stream's puts as
 Chunks.lean has them: its sink worker runs the same puts in order on another thread, and is listed
-out of the model, and `put_clear` hashes as `put` does. Run:
+out of the model, and `put_clear` hashes as `put` does; its review fix `0170c58` queues each part as
+one sink job, which COVERAGE.md's `runBlock_flatten` row describes. Run:
 
 ```
-git diff --stat 8d5d557 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
+git diff --stat 4d56755 -- src/ir/plan.cpp src/codegen/cpu_emitter.cpp include/blz/primitives.hpp \
   include/blz/sweep.hpp include/blz/slab_scc.hpp include/blz/sg_marks.hpp src/runtime/chunk_driver.cpp \
   src/runtime/block_sink.cpp src/runtime/triggers.cpp tests/snapshots verify/lean SPEC_V3.md patterns
 ```
 
 This compares the sync commit with the working tree, so uncommitted edits are listed too. Don't
-write `8d5d557..HEAD`, which compares commits only and misses a change before it is committed.
+write `4d56755..HEAD`, which compares commits only and misses a change before it is committed.
 If it lists nothing, the proofs still describe the code. If it lists files, read the matching rows
 of `verify/lean/COVERAGE.md`. The record, in short:
 

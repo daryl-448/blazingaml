@@ -1,6 +1,7 @@
 # BlazingAML — SPEC v3: clean semantics, formal verification, hillclimbing
 
-Status: draft for review · Date: 2026-11-22 · Scope: HI-Small, LI-Small, HI-Medium, TransXion;
+Status: done on 2026-12-02: v3 core (P12–P17) is complete and AC-V3-0 … AC-V3-5 hold (§7 P17) ·
+Date: 2026-11-22 · Scope: HI-Small, LI-Small, HI-Medium, TransXion;
 C++20 (OpenMP + CUDA); `local` first, A30 campaigns with the user's approval.
 
 This document plans v3. It builds on `SPEC.md` (v1) and `SPEC_V2.md` (v2), which stay the record
@@ -912,12 +913,50 @@ of 0 gives skew and kurtosis 0 (D-58).
 
 ### P17 — Exit
 
-- [ ] Depends on: P16.
-- [ ] Change: E18 (§6.4) per dataset; an optional A30 campaign (CUDA parity on sm_80 and E19 on the
-      A30) with the user's approval; the status of this spec.
-- [ ] Unit: `ctest -L fast`; every verify skill green at the final commit.
-- [ ] Live: AC-V3-0 … AC-V3-5 checked and recorded.
-- [ ] Perf: E19 final table.
+- [x] Depends on: P16.
+- [x] Change: E18 (§6.4) per dataset (D-119 … D-123); an optional A30 campaign (CUDA parity on
+      sm_80 and E19 on the A30) with the user's approval; the status of this spec. The A30
+      campaign did not run: it needs the user's approval and was not approved. CUDA on sm_80
+      stands from P13's A30 runs (`results/p13_a30.json`, `results/ac_v3_1_a30.json`).
+- [x] Unit: `ctest -L fast` (the presets' label): 205/205 on rel and 190/190 on rel-cuda at
+      `4d56755`. Every verify skill is green there: E20's full run (D-125).
+- [x] Live: AC-V3-0 … AC-V3-5 checked and recorded (below).
+- [x] Perf: E19 final table: `results/e19_hillclimb_local.{json,md}` at `h15a` (D-118).
+
+**Outcome (2026-12-02): done, and with it v3 core (§2.4).** Each criterion of §2.3, checked at the
+final code (`4d56755`; no later commit changes code, D-125):
+
+- **AC-V3-0 holds, as retired.** The legacy semantics were retired (D-105) and deleted (D-108).
+  Until then the hashes held: P12 on cpu and cuda (`results/ac1_cpu_p12_run.log`,
+  `results/ac1_cuda_p12_run.log`), and P15's chunked mining (`results/p15_chunks_local.json`). They
+  stand in `results/`, and the code was last runnable at `3f7b780`.
+- **AC-V3-1 holds.** The clean oracle is written from §3.2's rules, one unit test per rule (P13).
+  Oracle = cpu = cuda on HI-Small (P13, A30), LI-Small and TransXion (P15). Oracle = cpu on HI-Medium
+  in trigger ranges (P15). All four were rechecked on the final code (D-124). The fuzz part ran on
+  the final code: 11,000 dense and 10,000 sparse `clean_all` graphs on cpu, and 10,000 sparse on
+  cuda, 0 mismatches (D-120). cuda dense stands from P13's A30 run (8.7 h, 0 mismatches), and E20's
+  L2 runs cuda over every graph within bound A at the final code. The metamorphic suite has
+  tie-permutation invariance (P13), and it passes in the fast gate.
+- **AC-V3-2 holds.** Every row of §3.1 has its decision (P13). E16 reports each change's effect on
+  instance counts, active rows and validation F1 (`results/e16_clean.{json,md}`, HI-Small;
+  `results/e16_clean_transxion.{json,md}`).
+- **AC-V3-3 holds.** §4.3's tools are pinned and each runs by one command (P14). Proof mutations
+  and code mutations are recorded apart: 73 of 73 and 57 of 57, both at the final code (D-125).
+  Each verify skill caught a cold mutation of its artifact at P14. Every §4.1 target has a passing
+  check, its bound, path hits and a coverage record (`results/e20_verification.{json,md}`,
+  `verify/lean/COVERAGE.md`, the skills' tables).
+- **AC-V3-4 holds.** §5.2's predicate held from `h8a` on. At `h15a` it reached 13.12× on
+  `clean_default` and 15.62× on `clean_wc_hi_medium`, with no guard regressed. The user stopped the
+  loop there under §5.6 (D-118), which lists the ideas left. Each kept change has its §4.4 evidence
+  (D-96 … D-117). `build/p16/decision.tsv` has all 26 attempts.
+- **AC-V3-5 holds.** LI-Small, HI-Medium and TransXion pass their `blz prepare` invariants (P15)
+  and have E17 rows (`results/e17_datasets_local.{json,md}`). E18 rows: validation F1, a freeze
+  committed before any test label was read (`73afb98`), and one test score each
+  (`results/e18_<dataset>.{json,md}`, D-120 … D-123). Test F1 ×100: HI-Medium 48.73 (the
+  paper's 51.1: GAP), LI-Small 10.36 (18.4: GAP), TransXion 39.66 (no paper number).
+
+Left open, none of it gating: D-122's three follow-ups for `bench/e18.py`, the D-111 … D-117
+nits, and D-118's ideas left.
 
 ---
 
@@ -1028,7 +1067,8 @@ of 0 gives skew and kurtosis 0 (D-58).
 | D-121 | **E18 on LI-Small and TransXion, validation only, 2026-12-02** (the user: train both without TransXion's attributes; `results/e18_{li_small,transxion}.{json,md}`). **LI-Small** (4,154,859 fit rows with 1,813 positives; 1,384,590 validation rows with 827): mining D 2.3 s, W 2.5 s, A 21.2 s. The ladder: base 0.48; D 2.38 (+1.90, kept base); W 3.08 (adopted); A 3.10; WX 4.49 (+1.41, kept W); W+vs 6.98 (adopted; vstats take 62 % of the gain); W+vs/S5 8.88 (+1.89, kept); W+vs/X7 4.46. That is 8 fits, and the incumbent is W+vs/R0 at 6.98 (precision 0.938, recall 0.036). **TransXion** (1,817,503 fit rows with 2,960 positives; 605,833 validation rows with 779): base 6.58; D 31.43 (adopted); W 31.58; A 31.48; WX 29.29; D+vs 32.98; D/S5 44.20 (adopted: precision 0.345, recall 0.616, PR-AUC 0.300); D/X7 25.33. The incumbent is D/S5 (44.199; HI-Medium's 44.201 is a coincidence, with other counts). Fits took 3–188 s with peak RSS at most 2.3 GB. Neither recipe is frozen. The user asked for a sol-loop review of `bench/e18.py` before any freeze. |
 | D-122 | **E18's tool review, 2026-12-02.** sol-loop on `bench/e18.py`: 3 rounds on gpt-6.2-sol (max, then xhigh twice). It ended at its budget without approval. Fixed: `freeze` needs the finished ladder and records the incumbent's ordered column names; `test` parses the freeze's bytes only when they equal HEAD's copy; `test` requires the freeze's rung, booster path, booster SHA-256 and fit key to equal the finished ledger's incumbent; `freeze` and `test` re-score the validation rows with that booster on today's columns (`reproduce()`) and require its saved scores bit for bit; `test` creates `features/e18/<dataset>/TEST_STARTED` atomically (O_EXCL) before it reads the first test label and never removes it; a rerun of `select` clears the old fit count; the unused hash of the whole `.blzg` is deleted (`0cedff7`, `15a527b`). Declined as nits: a half-finished mine needs manual cleanup, a cap below the base estimate crashes, and `report` opens the graph. The user had Gemini 4 Neon (high) arbitrate the three findings still disputed. **S4** (column order is not bound to the fit; Sol's fix was to refit with names and input fingerprints): ruled for neither side, a follow-up. Sol is right in general: `reproduce()` cannot tell apart columns that are equal on every validation row, and LI-Small's incumbent has such a pair. But `bench/e18.py` at `dacf5bc` and `7b6e81b`, where the three ladders ran, equals `98babc8`. `columns()`, `Source`, `BASE`, `FEATURE_SETS`, `bench/dg2/` and `configs/` are unchanged through HEAD, and all three incumbents pass `fit_key` and `reproduce()` today. **S6** (the 12-fit budget can be exceeded across interrupted resumes) and **S7** (a cache hit trusts the booster file by its existence): ruled for Sol, as follow-ups. The real ladders ran once each, uninterrupted, within budget, and neither `freeze` nor `test` calls `select`. Follow-ups: column names in each fit record, checked when present; a durable count of training starts and a keyed cache that survives partial replays; digests checked on cache hits. Gemini found no new blocker. |
 | D-123 | **E18's test scores (§6.4 step 3), scored once on 2026-12-02 from the freezes committed in `73afb98`.** The user ran `bench/e18.py test <dataset> --score-test` for the three datasets. Claude Code's auto mode had refused the command as irreversible. Each run passed every guard of D-122 and left its `TEST_STARTED` reservation. **HI-Medium** (W/S5; test rows [25,519,347, 31,898,238) with 10,640 positives): F1 48.73, precision 0.638, recall 0.394, PR-AUC 0.488 (validation 44.20). The paper's Table 2 gives 10.4 for XGB only and 51.1 for Fan+Degree+Cycle+SG: GAP, 2.4 points under. **LI-Small** (W+vs/R0; test rows [5,539,449, 6,924,049) with 925 positives): F1 10.36, precision 0.850, recall 0.055, PR-AUC 0.126 (validation 6.98). The paper gives 10.1 and 18.4: GAP, 8.0 points under its full set, at about its XGB-only score. **TransXion** (D/S5; test rows [2,423,336, 3,029,170) with 902 positives): F1 39.66, precision 0.314, recall 0.539, PR-AUC 0.248 (validation 44.20). The paper has no TransXion number. Not like for like: the paper fits on the first 80 % and scores the last 20 % (BlazingAML.md §7.2), with classifier settings and windows it does not give (§10). These recipes fit on the first 60 %, were chosen by §6.4's ladder on the next 20 %, and score the last 20 % at V2 D-17's timestamp boundary (§6.3). As with DG-2 on HI-Small, the gaps are recorded and not chased. Nothing changes after these scores (§6.4 step 4). |
-| D-124 | **AC-V3-1's dataset parts, rechecked on the final code, 2026-12-02** (`results/ac_v3_1_recheck_local.json`; P15's `results/ac_v3_1_datasets_local.json` is the reference, where oracle = cpu = cuda). No source, header or pattern file has changed since `827e51a` (`git diff 827e51a HEAD -- src include patterns` is empty), so the oracle is not run again. On TransXion and LI-Small, for `clean_default`, the dataset's W profile and `clean_all` over every row: the cpu `output_fnv1a` of E18's `blz mine` runs (`features/e18/<dataset>/<profile>/features.json`) and a fresh cuda `blz measure --reps 1 --triggers all` (1.0–14.4 s each) both equal P15's hash in all six cases. On HI-Medium, P15 checked oracle = cpu on three ranges per profile; a fresh cpu `blz measure` of the same six ranges (5.8–6.4 s each) gives P15's hashes in every block. On HI-Small, P13 checked oracle = cpu = cuda = hybrid over every row on the A30 (`results/p13_a30.json`); fresh cpu and cuda runs of `clean_default`, `clean_wc_hi_small` and `clean_all` on the 1650S (1.4–11.9 s each) give those hashes in every block. PASS. |
+| D-124 | **AC-V3-1's dataset parts, rechecked on the final code, 2026-12-02** (`results/ac_v3_1_recheck_local.json`, which names each reference's backends; P15's `results/ac_v3_1_datasets_local.json` is the reference). No source, header or pattern file has changed since `827e51a` (`git diff 827e51a HEAD -- src include patterns` is empty), so the oracle is not run again. On TransXion and LI-Small, for `clean_default`, the dataset's W profile and `clean_all` over every row: the cpu `output_fnv1a` of E18's `blz mine` runs (`features/e18/<dataset>/<profile>/features.json`) and a fresh cuda `blz measure --reps 1 --triggers all` (1.0–14.4 s each) both equal P15's hash in all six cases. P15's whole-stream hash is oracle = cpu = cuda for five of them. For `clean_wc_li_small` it is cpu = cuda, and the oracle matched in three ranges with 76.8 % of the triggers; an equal whole-stream hash gives those rows too. On HI-Medium, P15 checked oracle = cpu on three ranges per profile; a fresh cpu `blz measure` of the same six ranges (5.8–6.4 s each) gives P15's hashes in every block. On HI-Small, P13 checked oracle = cpu = cuda = hybrid over every row on the A30 (`results/p13_a30.json`); fresh cpu and cuda runs of `clean_default`, `clean_wc_hi_small` and `clean_all` on the 1650S (1.4–11.9 s each) give those hashes in every block. PASS. |
+| D-125 | **P17's verification at the final code, 2026-12-02.** Since H10's fused emitter copied the statement (D-118), the code mutant `order_keep_lt` (clean sg_ord's order keep `<=` written as `<`, D-108's target) matched two lines of `src/codegen/cpu_emitter.cpp`. `verify/mutants.py` now reads an `old` text that starts with spaces as its line's indent. `order_keep_lt` is pinned to the unfused copy, and the new `cpu_fuse_order_keep_lt` plants the same break in H10's fused kernel; `l2-smoke-cpu` catches both at 4 edges (`4d56755`). The four builds were rebuilt at `4d56755`, and `bench/e20.py run` ran every step there in 130 min (`results/e20_verification.{json,md}`). The foreign load averaged 2–8 % of a core per step, and 45 % during the 5 s `quick-l1`. The fast gate (`ctest --preset`, label `fast`): 205 of 205 tests on rel (661 s) and 190 of 190 on rel-cuda (787 s). L1: 55 main theorems and 73 of 73 proof mutants (56 s). L2 and T4: 17 of 17 checks of `verify/codegen.sh` on rel, rel-cuda, dev and rel-noopt (2,085 s), with every path counter nonzero, among them H10's fused rows, H11's marks, H12's batched rows, H13's bits and H14's multi-slab rows. L3: the fixed seeds on rel, rel-cuda and dev, and fresh seeds with ten times the cases on rel and rel-cuda. V-mut: 57 of 57 code mutants caught where recorded, with `--escape` (4,052 s). Both verify skills' sync commits move to `4d56755`. The commits after it change only `results/`, this spec's records and the skills' text: `git diff --stat 4d56755 HEAD -- src include patterns verify tests configs CMakeLists.txt` is empty. |
 
 ## Appendix E — planning prototypes (not normative)
 

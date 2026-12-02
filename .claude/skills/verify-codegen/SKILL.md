@@ -24,15 +24,17 @@ CBMC's m = 5 domain about 60× faster, on the code as it ships (SPEC_V3 §4.2).
 
 ## 1. Does my change touch covered code?
 
-Sync commit: `de899c3`. At it, after P17's prep deleted the legacy semantics, reachability
-pruning and the hybrid (SPEC_V3 D-105, D-106, D-108), the whole suite in section 2 passed: 17 of 17
-L2 checks on rel, rel-cuda, dev and rel-noopt, `l3_random` on rel-cuda, and 34 of 34 mutants of
-`verify/mutants.py` caught where recorded (SPEC_V3 D-109, logs in build/p17_verify/). Every path in
-the table below ran in that pass: the chunk driver and its sinks (P15), and P16's H1 slab SCC
-filter, H2 sg filter, H3 sweep fast paths and H8 parallel index builder. Run:
+Sync commit: `4d56755`. At it, after P16's H9 … H15 (SPEC_V3 D-111 … D-117) and P17's pin of
+`order_keep_lt` to the unfused order test (D-125), the whole suite in section 2 passed in E20
+(results/e20_verification.{json,md}, logs in build/e20/): 17 of 17 L2 and T4 checks on rel,
+rel-cuda, dev and rel-noopt, `l3_random` on rel and rel-cuda, and 57 of 57 mutants of
+`verify/mutants.py` caught where recorded, with `--escape`. Every path in the table below ran in
+that pass: the chunk driver and its sinks with H15's worker (P15, P16), and P16's H1 and H14 slab
+SCC filter, H2 sg filter, H3 sweep fast paths, H8 parallel index builder, H10 fused pass, H11
+marks, H12 batched rows and H13 binding bits. Run:
 
 ```
-git diff --stat de899c3 -- patterns include/blz src/dsl src/ir src/codegen \
+git diff --stat 4d56755 -- patterns include/blz src/dsl src/ir src/codegen \
   src/graph/index.cpp src/graph/index.hpp src/graph/exhaustive.cpp src/graph/index_contracts.cpp \
   src/runtime/{cpu_backend,cuda_backend,fusion,widen,triggers,profile,fuzz_diff}.* \
   src/runtime/{chunk_driver,block_sink}.* \
@@ -41,7 +43,7 @@ git diff --stat de899c3 -- patterns include/blz src/dsl src/ir src/codegen \
 ```
 
 This compares the sync commit with the working tree, so it lists uncommitted edits too. Don't
-write `de899c3..HEAD`: that compares commits only and misses a change that isn't committed yet.
+write `4d56755..HEAD`: that compares commits only and misses a change that isn't committed yet.
 If it lists nothing, the verification still describes the code. If it lists files, find them in
 the record:
 
@@ -81,13 +83,14 @@ desktop is shared, and other jobs move the seconds but not the verdicts.
 **Quick, on every change that touches covered code** (the times are E20's, at the sync commit):
 
 ```
-ctest --preset rel-cuda       # 630 s at 3a02e81 (E20), 573 s at 024be12 with the chunked tests
+ctest --preset rel-cuda       # 630 s at 3a02e81 (E20), 787 s for 190 tests at 4d56755 (E20)
 ```
 
-E20's times in this section are from before D-108 deleted the legacy profiles and the hybrid.
+The 3a02e81 times in this section are from before D-108 deleted the legacy profiles and the hybrid.
 `ctest --preset rel-cuda -L fast` ran 191 tests in 183 s at 48b7e0e.
 
-Without a GPU, or for a CPU-only change, `ctest --preset rel` (130 s at 3a02e81) runs the same checks
+Without a GPU, or for a CPU-only change, `ctest --preset rel` (130 s at 3a02e81, 661 s for 205
+tests at 4d56755) runs the same checks
 without the CUDA ones. Label `fast` holds the L2 smoke checks: every graph of m=4,n=4,t=3 (29,119 graphs; every block has
 nonzero rows) on clean_all, plain and at a work limit of 1, plus cuda and `--fuse --pack` in CUDA
 builds. The `l2_smoke_chunks_*` tests run the backends through the chunk driver in chunks of 1, 2
@@ -98,20 +101,21 @@ the snapshot tests.
 Run the quick check first on every change, an edit to an existing algorithm's code included. If it
 fails, the change is wrong, and the full run can't reverse that verdict. To confirm that a failure
 comes from your change and was not there before: at the sync commit the whole suite passed
-(SPEC_V3 D-109). If `git diff --stat de899c3 HEAD` lists no covered code, your edit
+(E20 at 4d56755). If `git diff --stat 4d56755 HEAD` lists no covered code, your edit
 is the only code that changed since.
 
 **Full, before you commit a new algorithm, lowering, optimised path or check, and at phase exits**
-(about 108 min at 3a02e81 in E20; 81 min at de899c3, after D-108):
+(about 108 min at 3a02e81 in E20; 81 min at de899c3, after D-108; 106 min at 4d56755 in E20):
 
 ```
 verify/codegen.sh && ctest --test-dir build/rel-cuda -L verify -R l3_random && verify/mutants.py --escape
 ```
 
 It stops at the first part that fails. The parts are L2 on every build present (51 min at
-3a02e81, 31 min at de899c3), L3 at fresh seeds with ten times the cases (26 s on rel, 90 s on
-rel-cuda at 3a02e81; 80 s on rel-cuda at de899c3), and V-mut, where every code mutant must be
-caught (53 min with --escape at 3a02e81, 47 min at de899c3). `bench/e20.py run` runs the same parts with L1, the fixed seeds on each build
+3a02e81, 31 min at de899c3, 35 min at 4d56755), L3 at fresh seeds with ten times the cases (26 s
+on rel, 90 s on rel-cuda at 3a02e81; 80 s on rel-cuda at de899c3; 18 s and 85 s at 4d56755), and
+V-mut, where every code mutant must be caught (53 min with --escape at 3a02e81, 47 min at de899c3,
+68 min for 57 mutants at 4d56755). `bench/e20.py run` runs the same parts with L1, the fixed seeds on each build
 and a load sampler, and `bench/e20.py report` writes results/e20_verification.{json,md}.
 
 - `verify/codegen.sh [--smoke] [rel] [rel-cuda] [dev] [rel-noopt]` runs the checks of each build
