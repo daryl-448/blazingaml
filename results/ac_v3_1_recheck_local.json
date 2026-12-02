@@ -127,6 +127,102 @@
     "rows": 6924049,
     "equal": true
    }
+  },
+  {
+   "dataset": "hi_medium",
+   "profile": "clean_default",
+   "selection": "range:0:2000000",
+   "reference_backends": [
+    "cpu",
+    "oracle"
+   ],
+   "cpu": {
+    "rc": 0,
+    "wall_s": 5.9,
+    "errors": 0,
+    "rows": 2000000,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_medium",
+   "profile": "clean_default",
+   "selection": "range:14949119:16949119",
+   "reference_backends": [
+    "cpu",
+    "oracle"
+   ],
+   "cpu": {
+    "rc": 0,
+    "wall_s": 5.8,
+    "errors": 0,
+    "rows": 2000000,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_medium",
+   "profile": "clean_default",
+   "selection": "range:29898238:31898238",
+   "reference_backends": [
+    "cpu",
+    "oracle"
+   ],
+   "cpu": {
+    "rc": 0,
+    "wall_s": 5.8,
+    "errors": 0,
+    "rows": 2000000,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_medium",
+   "profile": "clean_wc_hi_medium",
+   "selection": "range:0:214967",
+   "reference_backends": [
+    "cpu",
+    "oracle"
+   ],
+   "cpu": {
+    "rc": 0,
+    "wall_s": 6.3,
+    "errors": 0,
+    "rows": 214967,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_medium",
+   "profile": "clean_wc_hi_medium",
+   "selection": "range:15841635:16056602",
+   "reference_backends": [
+    "cpu",
+    "oracle"
+   ],
+   "cpu": {
+    "rc": 0,
+    "wall_s": 6.4,
+    "errors": 0,
+    "rows": 214967,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_medium",
+   "profile": "clean_wc_hi_medium",
+   "selection": "range:31683271:31898238",
+   "reference_backends": [
+    "cpu",
+    "oracle"
+   ],
+   "cpu": {
+    "rc": 0,
+    "wall_s": 6.3,
+    "errors": 0,
+    "rows": 214967,
+    "equal": true
+   }
   }
  ],
  "verdict": "PASS"
