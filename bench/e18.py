@@ -40,9 +40,11 @@ capacity limit and not fitted; it counts as no fit.
 
 Each fit saves its booster (UBJSON) and its validation scores under features/e18/<dataset>/fits/,
 so `test` scores the frozen booster itself, with no refit. Validation and test are scored the same
-way: inplace_predict on float32 batches. Only `test` reads a test label, and it refuses to run
-unless configs/e18_<dataset>_frozen.yaml is committed and unchanged at HEAD and the result has no
-test score yet.
+way: inplace_predict on float32 batches. `freeze` needs the finished ladder and records the
+incumbent's ordered column names. Only `test` reads a test label, and it refuses to run unless
+configs/e18_<dataset>_frozen.yaml equals HEAD's copy, names the finished ladder's incumbent and its
+columns, and no test score or started scoring (features/e18/<dataset>/TEST_STARTED, created
+atomically before the first test label is read and never removed) exists.
 """
 import argparse
 import hashlib
@@ -138,7 +140,6 @@ class Data(Lad.Data):
 
     def __init__(self, run):
         self.g = run.g
-        self.blzg_sha256 = Lad.file_sha256(ROOT / run.graph)
         self.csv_sha256 = run.g.csv_sha256
         self.splits = dict(run.splits)
         self._mgnn = None
@@ -393,12 +394,18 @@ def freeze(run):
     doc = run.doc()
     if not doc.get("incumbent") or doc.get("frozen"):
         raise SystemExit(f"{run.out}: nothing to freeze, or frozen already")
+    if not finished(doc):
+        raise SystemExit(f"{run.out}: the ladder did not finish; run `select` to its end first")
     inc = next(r for r in doc["ladder"] if r["rung"] == doc["incumbent"])
     if Lad.file_sha256(ROOT / inc["model"]) != inc["model_sha256"]:
         raise SystemExit(f"{inc['model']}: changed since its fit")
+    feats = [tuple(f) for f in inc["feats"]]
+    names = [c for c, _ in columns(Data(run), {k: Source(run, k) for k in run.profiles}, feats)]
+    if len(names) != inc["columns"]:
+        raise SystemExit("the incumbent's columns changed since its fit")
     rec = {"dataset": run.ds, "frozen": date.today().isoformat(), "rung": inc["rung"], "set": inc["set"],
            "xgb": inc["xgb"], "xgb_settings": XGB[inc["xgb"]], "base": BASE,
-           "blocks": [[k, b, run.profiles[k]] for k, b in inc["feats"]], "columns": inc["columns"],
+           "blocks": [[k, b, run.profiles[k]] for k, b in inc["feats"]], "columns": inc["columns"], "column_names": names,
            "validation": inc["metrics"], "model": inc["model"], "model_sha256": inc["model_sha256"],
            "fit_key": inc["key"], "ladder_git": doc["git"]}
     run.frozen.write_text("# E18 frozen recipe (SPEC v3 §6.4 step 2), written by bench/e18.py freeze before any\n"
@@ -409,11 +416,18 @@ def freeze(run):
     print(f"froze rung {inc['rung']} -> {run.frozen.relative_to(ROOT)}; commit it before `test`")
 
 
-def committed(path):
-    rel = str(path.relative_to(ROOT))
-    tracked = subprocess.run(["git", "-C", str(ROOT), "ls-files", "--error-unmatch", rel], capture_output=True).returncode == 0
-    clean = subprocess.run(["git", "-C", str(ROOT), "diff", "--quiet", "HEAD", "--", rel]).returncode == 0
-    return tracked and clean
+def finished(doc):
+    """Every rung of LADDER is in the ledger, in order, and select wrote its fit count at the end."""
+    return [r["rung"] for r in doc.get("ladder", [])] == [r[0] for r in LADDER] and "fits" in doc
+
+
+def committed_bytes(path):
+    """The file's bytes when they equal HEAD's copy of it, else None."""
+    head = subprocess.run(["git", "-C", str(ROOT), "show", f"HEAD:{path.relative_to(ROOT)}"], capture_output=True)
+    if head.returncode or not path.exists():
+        return None
+    data = path.read_bytes()
+    return data if data == head.stdout else None
 
 
 def test(run, score_test):
@@ -422,11 +436,15 @@ def test(run, score_test):
     if run.smoke:
         raise SystemExit("the smoke run has no test split")
     doc = run.doc()
-    if doc.get("test"):
-        raise SystemExit(f"{run.out}: the test split is scored already (§6.4 step 4)")
-    if not run.frozen.exists() or not committed(run.frozen):
+    started = run.feat / "TEST_STARTED"
+    if doc.get("test") or started.exists():
+        raise SystemExit(f"{run.out}: the test split is scored already, or a scoring started ({started}); §6.4 step 4")
+    frozen = committed_bytes(run.frozen)
+    if frozen is None:
         raise SystemExit(f"{run.frozen.relative_to(ROOT)}: missing, or not committed unchanged at HEAD")
-    fr = yaml.safe_load(run.frozen.read_text())
+    fr = yaml.safe_load(frozen)
+    if not finished(doc) or doc.get("incumbent") != fr["rung"] or doc.get("frozen", {}).get("rung") != fr["rung"]:
+        raise SystemExit("the freeze is not the finished ladder's incumbent")
     model = ROOT / fr["model"]
     if Lad.file_sha256(model) != fr["model_sha256"]:
         raise SystemExit(f"{model}: not the frozen booster")
@@ -439,9 +457,14 @@ def test(run, score_test):
     if fit_key(run, sources, feats, fr["xgb"]) != fr["fit_key"]:
         raise SystemExit("the mined blocks or the fit's inputs changed since the freeze")
     cols = columns(data, sources, feats)
-    if len(cols) != fr["columns"]:
-        raise SystemExit("column count changed since the freeze")
+    if [c for c, _ in cols] != fr["column_names"]:
+        raise SystemExit("the columns changed since the freeze")
     bst = xgb.Booster(model_file=str(model))
+    if bst.num_features() != len(cols):
+        raise SystemExit("the booster's feature count is not the columns'")
+    # The reservation: made atomically before any test label is read, and never removed, so an
+    # interrupted or concurrent second run refuses; what to do then is the user's decision.
+    os.close(os.open(started, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
     a, b = run._test
     t0 = time.time()
     s = score(bst, cols, a, b)
