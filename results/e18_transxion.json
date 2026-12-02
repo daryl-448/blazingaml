@@ -759,5 +759,30 @@
   "file": "configs/e18_transxion_frozen.yaml",
   "rung": "7",
   "date": "2026-12-02"
+ },
+ "test": {
+  "rung": "7",
+  "rows": [
+   2423336,
+   3029170
+  ],
+  "positives": 902,
+  "metrics": {
+   "f1_x100": 39.657282741738065,
+   "precision": 0.31375080697224017,
+   "recall": 0.5388026607538803,
+   "pr_auc": 0.24818715658057194,
+   "tp": 486,
+   "fp": 1063,
+   "fn": 416,
+   "tn": 603869
+  },
+  "scores": "features/e18/transxion/fits/test_scores.npy",
+  "seconds": 0.4,
+  "git": {
+   "sha": "73afb98713caeae43c54d5652a3dfac0ebd1c948",
+   "dirty": true
+  },
+  "date": "2026-12-02"
  }
 }

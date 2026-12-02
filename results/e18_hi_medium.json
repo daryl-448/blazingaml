@@ -731,5 +731,30 @@
   "file": "configs/e18_hi_medium_frozen.yaml",
   "rung": "7",
   "date": "2026-12-02"
+ },
+ "test": {
+  "rung": "7",
+  "rows": [
+   25519347,
+   31898238
+  ],
+  "positives": 10640,
+  "metrics": {
+   "f1_x100": 48.72777971418613,
+   "precision": 0.6379677517493155,
+   "recall": 0.39417293233082706,
+   "pr_auc": 0.48849631974175056,
+   "tp": 4194,
+   "fp": 2380,
+   "fn": 6446,
+   "tn": 6365871
+  },
+  "scores": "features/e18/hi_medium/fits/test_scores.npy",
+  "seconds": 5.0,
+  "git": {
+   "sha": "73afb98713caeae43c54d5652a3dfac0ebd1c948",
+   "dirty": false
+  },
+  "date": "2026-12-02"
  }
 }

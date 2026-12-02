@@ -22,3 +22,6 @@ Ladder fixed before any fit (bench/e18.py): V2 D-19's rule, adopt at +2.0 F1, ti
 | 8 | D | X7 | 40 | 25.33 | 0.246 | 0.261 | 0.166 | -18.87 | kept incumbent (-18.87 < 2.0) | 37 | 1,248 MiB |
 
 Incumbent: rung 7 (D/S5), validation F1 44.20. Gain share: D:fan_in 35%, D:deg_out 19%, D:tcyc 14%, base 14%, D:deg_in 14%, D:fan_out 3%.
+Frozen in `configs/e18_transxion_frozen.yaml` on 2026-12-02.
+
+**Test (scored once, rung 7):** F1 39.66, precision 0.314, recall 0.539, PR-AUC 0.248 on rows [2,423,336, 3,029,170) with 902 positives.

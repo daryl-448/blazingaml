@@ -22,3 +22,7 @@ Ladder fixed before any fit (bench/e18.py): V2 D-19's rule, adopt at +2.0 F1, ti
 | 8 | W+vs | X7 | 92 | 4.46 | 0.760 | 0.023 | 0.081 | -2.52 | kept incumbent (-2.52 < 2.0) | 188 | 2,273 MiB |
 
 Incumbent: rung 6 (W+vs/R0), validation F1 6.98. Gain share: A:vstats 62%, base 24%, W:fan_out 9%, W:fan_in 2%, W:deg_in 2%, W:deg_out 1%.
+Frozen in `configs/e18_li_small_frozen.yaml` on 2026-12-02.
+
+**Test (scored once, rung 6):** F1 10.36, precision 0.850, recall 0.055, PR-AUC 0.126 on rows [5,539,449, 6,924,049) with 925 positives.
+The paper's Table 2: XGB only 10.1, Fan+Degree+Cycle+SG 18.4.

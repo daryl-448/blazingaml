@@ -772,5 +772,30 @@
   "file": "configs/e18_li_small_frozen.yaml",
   "rung": "6",
   "date": "2026-12-02"
+ },
+ "test": {
+  "rung": "6",
+  "rows": [
+   5539449,
+   6924049
+  ],
+  "positives": 925,
+  "metrics": {
+   "f1_x100": 10.355329949238579,
+   "precision": 0.85,
+   "recall": 0.055135135135135134,
+   "pr_auc": 0.12570943032388718,
+   "tp": 51,
+   "fp": 9,
+   "fn": 874,
+   "tn": 1383666
+  },
+  "scores": "features/e18/li_small/fits/test_scores.npy",
+  "seconds": 2.4,
+  "git": {
+   "sha": "73afb98713caeae43c54d5652a3dfac0ebd1c948",
+   "dirty": true
+  },
+  "date": "2026-12-02"
  }
 }
