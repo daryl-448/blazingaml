@@ -1,7 +1,7 @@
 {
  "experiment": "AC-V3-1 dataset parts, rechecked on the final code (SPEC v3 D-124)",
  "git": "6d1500284fd3877c1f13cdf8f03795c11ae97862",
- "reference": "results/ac_v3_1_datasets_local.json (P15, oracle = cpu = cuda)",
+ "reference": "results/ac_v3_1_datasets_local.json (P15: oracle = cpu = cuda on TransXion and LI-Small, oracle = cpu on HI-Medium's ranges); results/p13_a30.json (P13: oracle = cpu = cuda = hybrid on HI-Small)",
  "items": [
   {
    "dataset": "transxion",
@@ -221,6 +221,75 @@
     "wall_s": 6.3,
     "errors": 0,
     "rows": 214967,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_small",
+   "profile": "clean_default",
+   "selection": "all",
+   "reference_backends": [
+    "oracle",
+    "cpu",
+    "cuda",
+    "hybrid"
+   ],
+   "cpu": {
+    "rc": 0,
+    "errors": 0,
+    "rows": 5078345,
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "errors": 0,
+    "rows": 5078345,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_small",
+   "profile": "clean_wc_hi_small",
+   "selection": "all",
+   "reference_backends": [
+    "oracle",
+    "cpu",
+    "cuda",
+    "hybrid"
+   ],
+   "cpu": {
+    "rc": 0,
+    "errors": 0,
+    "rows": 5078345,
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "errors": 0,
+    "rows": 5078345,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "hi_small",
+   "profile": "clean_all",
+   "selection": "all",
+   "reference_backends": [
+    "oracle",
+    "cpu",
+    "cuda",
+    "hybrid"
+   ],
+   "cpu": {
+    "rc": 0,
+    "errors": 0,
+    "rows": 5078345,
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "errors": 0,
+    "rows": 5078345,
     "equal": true
    }
   }
