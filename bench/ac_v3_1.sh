@@ -7,7 +7,8 @@
 # Writes $OUT.json (every run's summary) and $OUT/<run>.log; prints and returns the verdict.
 # CHUNKS=1,2,3 runs the fuzz-diff part through the chunk driver at those chunk sizes (fuzz-diff
 # --chunk-rows, SPEC v3 H7) instead of the backends' direct paths.
-# Usage: bench/ac_v3_1.sh [fd|mt|all]   (env: BLZ, OUT, N_DENSE, N_SPARSE, WL, CHUNKS)
+# FD_RUNS picks the fuzz-diff runs (default all four: cpu_dense cpu_sparse cuda_dense cuda_sparse).
+# Usage: bench/ac_v3_1.sh [fd|mt|all]   (env: BLZ, OUT, N_DENSE, N_SPARSE, WL, CHUNKS, FD_RUNS)
 cd "$(dirname "$0")/.." || exit 1
 B=${BLZ:-build/rel-cuda/blz}
 P=configs/profiles/clean_all.yaml
@@ -15,6 +16,7 @@ N_DENSE=${N_DENSE:-11000}
 N_SPARSE=${N_SPARSE:-10000}
 WL=${WL:-1000000}
 CHUNK_ARGS=(${CHUNKS:+--chunk-rows "$CHUNKS"})
+FD_RUNS=" ${FD_RUNS:-cpu_dense cpu_sparse cuda_dense cuda_sparse} "
 D=${OUT:-results/ac_v3_1}
 R=$D.json
 what=${1:-all}
@@ -30,8 +32,10 @@ run() {  # name, command...
 }
 if [[ $what == fd || $what == all ]]; then
   for be in cpu cuda; do
-    run fd_${be}_dense  "$B" fuzz-diff --backend $be --seeds 0:$N_DENSE --work-limit $WL "${CHUNK_ARGS[@]}"
-    run fd_${be}_sparse "$B" fuzz-diff --backend $be --seeds 0:$N_SPARSE --setting sparse "${CHUNK_ARGS[@]}"
+    [[ $FD_RUNS == *" ${be}_dense "* ]] &&
+      run fd_${be}_dense  "$B" fuzz-diff --backend $be --seeds 0:$N_DENSE --work-limit $WL "${CHUNK_ARGS[@]}"
+    [[ $FD_RUNS == *" ${be}_sparse "* ]] &&
+      run fd_${be}_sparse "$B" fuzz-diff --backend $be --seeds 0:$N_SPARSE --setting sparse "${CHUNK_ARGS[@]}"
   done
 fi
 if [[ $what == mt || $what == all ]]; then
