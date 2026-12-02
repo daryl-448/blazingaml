@@ -41,10 +41,13 @@ capacity limit and not fitted; it counts as no fit.
 Each fit saves its booster (UBJSON) and its validation scores under features/e18/<dataset>/fits/,
 so `test` scores the frozen booster itself, with no refit. Validation and test are scored the same
 way: inplace_predict on float32 batches. `freeze` needs the finished ladder and records the
-incumbent's ordered column names. Only `test` reads a test label, and it refuses to run unless
-configs/e18_<dataset>_frozen.yaml equals HEAD's copy, names the finished ladder's incumbent and its
-columns, and no test score or started scoring (features/e18/<dataset>/TEST_STARTED, created
-atomically before the first test label is read and never removed) exists.
+incumbent's ordered column names. `freeze` and `test` re-score the validation rows with the
+incumbent's booster on today's columns and require its saved validation scores bit for bit and its
+recorded metrics. Only `test` reads a test label, and it refuses to run unless
+configs/e18_<dataset>_frozen.yaml equals HEAD's copy, names the finished ladder's incumbent fit
+(rung, booster, digest, fit key) and its columns, and no test score or started scoring
+(features/e18/<dataset>/TEST_STARTED, created atomically before the first test label is read and
+never removed) exists.
 """
 import argparse
 import hashlib
@@ -327,6 +330,7 @@ def select(run):
     sources = {k: Source(run, k) for k in run.profiles}
     data = Data(run)
     cache = {r["rung"]: r for r in doc.get("ladder", []) if "key" in r}
+    doc.pop("fits", None)  # set again only when the ladder ends (finished())
     ladder, inc, fits = [], None, 0
     for rung, fset, xgb_id in LADDER:
         if fset == "inc":
@@ -399,10 +403,10 @@ def freeze(run):
     inc = next(r for r in doc["ladder"] if r["rung"] == doc["incumbent"])
     if Lad.file_sha256(ROOT / inc["model"]) != inc["model_sha256"]:
         raise SystemExit(f"{inc['model']}: changed since its fit")
-    feats = [tuple(f) for f in inc["feats"]]
-    names = [c for c, _ in columns(Data(run), {k: Source(run, k) for k in run.profiles}, feats)]
-    if len(names) != inc["columns"]:
-        raise SystemExit("the incumbent's columns changed since its fit")
+    data = Data(run)
+    cols = columns(data, {k: Source(run, k) for k in run.profiles}, [tuple(f) for f in inc["feats"]])
+    reproduce(run, data, inc, cols)
+    names = [c for c, _ in cols]
     rec = {"dataset": run.ds, "frozen": date.today().isoformat(), "rung": inc["rung"], "set": inc["set"],
            "xgb": inc["xgb"], "xgb_settings": XGB[inc["xgb"]], "base": BASE,
            "blocks": [[k, b, run.profiles[k]] for k, b in inc["feats"]], "columns": inc["columns"], "column_names": names,
@@ -414,6 +418,22 @@ def freeze(run):
     doc["frozen"] = {"file": str(run.frozen.relative_to(ROOT)), "rung": inc["rung"], "date": rec["frozen"]}
     run.write(doc)
     print(f"froze rung {inc['rung']} -> {run.frozen.relative_to(ROOT)}; commit it before `test`")
+
+
+def reproduce(run, data, inc, cols):
+    """The incumbent's booster on today's columns gives its saved validation scores bit for bit, and
+    they give its recorded metrics, so the columns (order and payload) are the ones it was fit and
+    scored on. Reads validation labels only."""
+    bst = xgb.Booster(model_file=str(ROOT / inc["model"]))
+    if bst.num_features() != len(cols):
+        raise SystemExit("the booster's feature count is not the columns'")
+    va, vb = run.splits["val"]
+    s = score(bst, cols, va, vb)
+    threshold = Lad.xgb_setup(dict(BASE, xgb=XGB[inc["xgb"]]))[2]
+    if not np.array_equal(s, np.load(ROOT / inc["val_scores"])) or \
+            Lad.metrics(s, data.labels("val"), threshold) != inc["metrics"]:
+        raise SystemExit("the incumbent's booster on today's columns does not reproduce its validation scores")
+    return bst
 
 
 def finished(doc):
@@ -443,7 +463,11 @@ def test(run, score_test):
     if frozen is None:
         raise SystemExit(f"{run.frozen.relative_to(ROOT)}: missing, or not committed unchanged at HEAD")
     fr = yaml.safe_load(frozen)
-    if not finished(doc) or doc.get("incumbent") != fr["rung"] or doc.get("frozen", {}).get("rung") != fr["rung"]:
+    if not finished(doc):
+        raise SystemExit(f"{run.out}: the ladder did not finish")
+    inc = next(r for r in doc["ladder"] if r["rung"] == doc["incumbent"])
+    if (fr["rung"], fr["model"], fr["model_sha256"], fr["fit_key"]) != (inc["rung"], inc["model"], inc["model_sha256"], inc["key"]) \
+            or doc.get("frozen", {}).get("rung") != fr["rung"]:
         raise SystemExit("the freeze is not the finished ladder's incumbent")
     model = ROOT / fr["model"]
     if Lad.file_sha256(model) != fr["model_sha256"]:
@@ -459,9 +483,7 @@ def test(run, score_test):
     cols = columns(data, sources, feats)
     if [c for c, _ in cols] != fr["column_names"]:
         raise SystemExit("the columns changed since the freeze")
-    bst = xgb.Booster(model_file=str(model))
-    if bst.num_features() != len(cols):
-        raise SystemExit("the booster's feature count is not the columns'")
+    bst = reproduce(run, data, inc, cols)
     # The reservation: made atomically before any test label is read, and never removed, so an
     # interrupted or concurrent second run refuses; what to do then is the user's decision.
     os.close(os.open(started, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
