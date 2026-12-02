@@ -422,8 +422,10 @@ def freeze(run):
 
 def reproduce(run, data, inc, cols):
     """The incumbent's booster on today's columns gives its saved validation scores bit for bit, and
-    they give its recorded metrics, so the columns (order and payload) are the ones it was fit and
-    scored on. Reads validation labels only."""
+    they give its recorded metrics. That catches a reorder or a changed payload of columns that
+    differ on some validation row, not a swap of columns equal on every validation row (LI-Small's
+    W:sg[8,10) and W:sg_ord[8,10) are); the fit records hold no column names (D-122). Reads
+    validation labels only."""
     bst = xgb.Booster(model_file=str(ROOT / inc["model"]))
     if bst.num_features() != len(cols):
         raise SystemExit("the booster's feature count is not the columns'")
