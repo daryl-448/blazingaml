@@ -1,0 +1,5 @@
+fuzz-diff cpu vs oracle, seeds 0:11000 (dense): 11000 graphs, 2251949 edges, 0 mismatching rows (7668.4 s)
+  lcyc: 10342 graphs completed, 658 reached the work limit of 1000000 bindings (inconclusive: their stop eids compared, not their rows)
+  path hits: 1044 of 11000 graphs with 2+ components (13901 in all); of 1962835 non-loop triggers, 682108 with a bound edge at t - delta, 792484 at t - delta + 1; 2218293 tied, 287375 duplicate (u, v, t) edges
+  nonzero rows: fan_in=1962835 fan_out=1962835 deg_in=1962835 deg_out=1962835 sg=1161498 sg_ord=897828 tcyc=1104517 lcyc=1180299 tchain=1638606 gs=1638606 fan_oneway_out=1733577 fan_total=1962835 vstats=2230382 (4960410 sides computed)
+  optimised paths: sweep rows 18015592 (direct 0, tie-skipped 4288832, range-rank 7851340, batched 0), slab-scc rows 4503898 (2022784 in runs of 2+ slabs; filtered 353144 triggers, 543890 bindings), sg-filter rows 18015592 (filtered 1045270 triggers, 2376676 bindings), sg-marks rows 18015592 (skipped 4805690 triggers), sg-bits rows 18015592 (skipped 118770 positions), cpu-fused rows 27023388 (13511694 triggers, 30713104 bindings)
