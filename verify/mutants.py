@@ -17,10 +17,11 @@ check fails: that check caught it. A mutant is
   CAUGHT   by the check its record names (`caught_by`),
   MOVED    by another check: the record is stale; update `caught_by`,
   ESCAPED  by none: every rung passed, so no check sees the bug,
-  BAD      when its `old` text is not on exactly one line, the mutant does not build, or a check
-           fails without a mismatch: an exit other than blz's 2 with a counterexample or violation
-           in its report, or an L3 failure that is not Catch2's exit 42 on a falsified property (a
-           property that threw, a crash, a timeout).
+  BAD      when its `old` text is not on exactly one line (an `old` that starts with spaces must
+           start the line, so its indent tells apart copies of one statement), the mutant does
+           not build, or a check fails without a mismatch: an exit other than blz's 2 with a
+           counterexample or violation in its report, or an L3 failure that is not Catch2's exit
+           42 on a falsified property (a property that threw, a crash, a timeout).
 
 --escape then runs each mutant's `escapes`, the full-bound L2 and T4 checks that run its code path,
 and requires that they pass: such a mutant is out of L2's reach, and only L3 sees it. A check that
@@ -108,7 +109,7 @@ LADDERS = {  # cheapest first; the smoke rungs take about a second each, L3 a fe
 class Mutant:
     name: str
     file: str
-    old: str              # must occur on exactly one line of `file`
+    old: str              # must occur on exactly one line of `file`; leading spaces pin that line's indent
     new: str | None       # replaces `old` on that line; None deletes the line
     build: str            # cpu or cuda
     caught_by: str        # the first rung of its build's ladder that fails
@@ -125,10 +126,11 @@ MUTANTS = [
            "if (b == a || std::int64_t(run_ts[b - 1]) <= lo_ts) return kNoTs;",
            "cpu", "t4-smoke", "pair_latest drops a latest entry whose ts equals lo", "L2 M1"),
     Mutant("order_keep_lt", "src/codegen/cpu_emitter.cpp",
-           "keep = dsl::cmp_text(r.keep);",
+           "      const std::string pw = id(\"pw_\", sid), sw = id(\"sw_\", sid), keep = dsl::cmp_text(r.keep);",
+           "      const std::string pw = id(\"pw_\", sid), sw = id(\"sw_\", sid), "
            "keep = dsl::cmp_text(r.keep == dsl::Expr::Cmp::le ? dsl::Expr::Cmp::lt : r.keep);",
            "cpu", "l2-smoke-cpu", "the emitter writes clean sg_ord's order keep `<=` as `<` (R6b)",
-           "L2 M2, retargeted from legacy's `<` at D-108"),
+           "L2 M2, retargeted from legacy's `<` at D-108, pinned to the unfused copy at P17"),
     Mutant("sweep_evict_le", "include/blz/sweep.hpp",
            "for (; lo < hi && std::int64_t(l.ts[lo]) < lo_ts; ++lo)",
            "for (; lo < hi && std::int64_t(l.ts[lo]) <= lo_ts; ++lo)",
@@ -323,6 +325,11 @@ MUTANTS = [
            'return pcsr(o.dir) + ".pair_exists(" + node(o.node) + ", " + elem + ", " + lo + ", " + hi + ", vis_e)";',
            "cpu", "l3", "H10 fused mirror branch probes scanned-side witness with pair_exists instead of pair_latest",
            "P16 H10", CPU_A),
+    Mutant("cpu_fuse_order_keep_lt", "src/codegen/cpu_emitter.cpp",
+           "    const std::string pw = id(\"pw_\", sid), sw = id(\"sw_\", sid), keep = dsl::cmp_text(r.keep);",
+           "    const std::string pw = id(\"pw_\", sid), sw = id(\"sw_\", sid), "
+           "keep = dsl::cmp_text(r.keep == dsl::Expr::Cmp::le ? dsl::Expr::Cmp::lt : r.keep);",
+           "cpu", "l2-smoke-cpu", "H10 fused kernel writes sg_ord's order keep `<=` as `<` (R6b)", "P17"),
     # SG trigger marks (SPEC v3 §5.3 H11, §4.4 V-mut).
     Mutant("sg_marks_hi_strict", "include/blz/sg_marks.hpp",
            "for (; hi < wb && std::int64_t(win.ts[hi]) <= t; ++hi)",
@@ -540,7 +547,8 @@ def apply(mutant):
     path = os.path.join(SRC, mutant.file)
     with open(path, encoding="utf-8") as f:
         lines = f.read().split("\n")
-    hits = [i for i, l in enumerate(lines) if mutant.old in l]
+    pinned = mutant.old.startswith(" ")
+    hits = [i for i, l in enumerate(lines) if (l.startswith(mutant.old) if pinned else mutant.old in l)]
     if len(hits) != 1:
         return None, f"`old` is on {len(hits)} lines of {mutant.file}"
     i = hits[0]
