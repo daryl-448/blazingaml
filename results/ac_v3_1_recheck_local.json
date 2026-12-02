@@ -1,0 +1,133 @@
+{
+ "experiment": "AC-V3-1 dataset parts, rechecked on the final code (SPEC v3 D-124)",
+ "git": "6d1500284fd3877c1f13cdf8f03795c11ae97862",
+ "reference": "results/ac_v3_1_datasets_local.json (P15, oracle = cpu = cuda)",
+ "items": [
+  {
+   "dataset": "transxion",
+   "profile": "clean_default",
+   "selection": "all",
+   "reference_backends": [
+    "cpu",
+    "cuda",
+    "oracle"
+   ],
+   "cpu": {
+    "source": "features/e18/transxion/clean_default/features.json (blz mine, E18, git 7b6e81b)",
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "wall_s": 1.0,
+    "errors": 0,
+    "rows": 3029170,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "transxion",
+   "profile": "clean_wc_hi_small",
+   "selection": "all",
+   "reference_backends": [
+    "cpu",
+    "cuda",
+    "oracle"
+   ],
+   "cpu": {
+    "source": "features/e18/transxion/clean_wc_hi_small/features.json (blz mine, E18, git 7b6e81b)",
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "wall_s": 1.2,
+    "errors": 0,
+    "rows": 3029170,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "transxion",
+   "profile": "clean_all",
+   "selection": "all",
+   "reference_backends": [
+    "cpu",
+    "cuda",
+    "oracle"
+   ],
+   "cpu": {
+    "source": "features/e18/transxion/clean_all/features.json (blz mine, E18, git 7b6e81b)",
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "wall_s": 2.1,
+    "errors": 0,
+    "rows": 3029170,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "li_small",
+   "profile": "clean_default",
+   "selection": "all",
+   "reference_backends": [
+    "cpu",
+    "cuda",
+    "oracle"
+   ],
+   "cpu": {
+    "source": "features/e18/li_small/clean_default/features.json (blz mine, E18, git 7b6e81b)",
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "wall_s": 2.3,
+    "errors": 0,
+    "rows": 6924049,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "li_small",
+   "profile": "clean_wc_li_small",
+   "selection": "all",
+   "reference_backends": [
+    "cpu",
+    "cuda"
+   ],
+   "cpu": {
+    "source": "features/e18/li_small/clean_wc_li_small/features.json (blz mine, E18, git 7b6e81b)",
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "wall_s": 3.3,
+    "errors": 0,
+    "rows": 6924049,
+    "equal": true
+   }
+  },
+  {
+   "dataset": "li_small",
+   "profile": "clean_all",
+   "selection": "all",
+   "reference_backends": [
+    "cpu",
+    "cuda",
+    "oracle"
+   ],
+   "cpu": {
+    "source": "features/e18/li_small/clean_all/features.json (blz mine, E18, git 7b6e81b)",
+    "equal": true
+   },
+   "cuda": {
+    "rc": 0,
+    "wall_s": 14.4,
+    "errors": 0,
+    "rows": 6924049,
+    "equal": true
+   }
+  }
+ ],
+ "verdict": "PASS"
+}
